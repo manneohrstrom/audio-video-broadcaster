@@ -2,7 +2,7 @@
 
 Everything that runs on each camera (`cam1`, `cam2` and so on: Raspberry Pi Zero 2 W + Camera Module 3 Wide). For parts and assembly, see the [main README](../README.md#what-you-need).
 
-A node does one thing at a time: **live** (streaming to OBS), **recording a take**, or taking a **still** for the hub's cameras view and calibration. It never does two at once. It does no heavy processing: the Zero 2 W has a slow CPU and only 2.4 GHz Wi-Fi, so it captures and stores, and the hub does the rest.
+A node does one thing at a time: **live** (streaming to OBS), **recording a take**, or taking a **still** for the hub's cameras view. It never does two at once. It does no heavy processing: the Zero 2 W has a slow CPU and only 2.4 GHz Wi-Fi, so it captures and stores, and the hub does the rest.
 
 ## What's here
 
@@ -21,7 +21,7 @@ A node does one thing at a time: **live** (streaming to OBS), **recording a take
 
 1. The hub sends `POST /take/arm` with a take id and a role: **client** for every camera except one, which is the **server**. Clients are started first and wait; the server starts last.
 2. camnode runs `rpicam-vid` with `--sync client` or `--sync server`. The cameras agree on a start time over the network, so their frames line up.
-3. Settings: 1080p30 H.264 at about 16 Mbps, the rig's one shutter (30 ms, `cam_shutter_us` in `deploy/group_vars/nodes.yml`, the same in LIVE), and `--denoise cdn_off` (the default denoise drops frames on the Zero). Gain, white balance gains and focus come with the arm request: the hub's settings for this camera, set by calibration or, for a camera never calibrated, the defaults. They stay fixed for the whole take.
+3. Settings: 1080p30 H.264 at about 16 Mbps, the rig's one shutter (30 ms, `cam_shutter_us` in `deploy/group_vars/nodes.yml`, the same in LIVE), and `--denoise cdn_off` (the default denoise drops frames on the Zero). Gain, white balance gains and focus come with the arm request: the hub's settings for this camera, the Pi picture set on the cameras view or, for a camera never set, the defaults. They stay fixed for the whole take.
 4. The take is written to `/var/lib/camnode/takes/<take_id>/`:
    - `video.h264`: the raw video. A raw stream survives a power cut better than an MP4.
    - `video.pts`: the exact time of every frame.
@@ -44,7 +44,7 @@ For the hub and tools only: a request with an `Origin` header (one from a web pa
 | `POST /take/arm`, `POST /take/stop` | Start and stop a take (see above) |
 | `POST /live/start`, `POST /live/stop` | Start and stop MediaMTX streaming |
 | `POST /live/settings` | Change gain, white balance gains or focus on the running live stream, without a gap (MediaMTX API) |
-| `POST /snapshot` | A still with given settings, or auto-metered (`{"auto": true}`) for calibration; returns the JPEG and the camera's metadata |
+| `POST /snapshot` | A still with given settings, or auto-metered (`{"auto": true}`, used by the card calibration, removed from the hub 2026-11-28); returns the JPEG and the camera's metadata |
 | `POST /takes/<id>/verified` | The hub reports it has a verified copy on the drive: the take is deleted |
 | `POST /takes/<id>/delete` | The archive's "delete take": delete this take, verified or not (never the one being recorded) |
 
@@ -54,7 +54,7 @@ A camera deletes a take as soon as the hub has marked it verified on the `STUDIO
 
 ## Image settings
 
-The hub keeps each camera's settings (`/var/lib/hubd/camera_settings.json`), set by calibration with the card and by "save focus" on the cameras view, and sends them with every arm, still and live start. The gain, white balance and focus in `deploy/host_vars/camN.yml` are only the starting point before a camera's first calibration (they also go into the MediaMTX config, which the hub overrides when LIVE starts). The shutter is not per camera and the hub doesn't set it: it comes from `deploy/group_vars/nodes.yml`.
+The hub keeps each camera's settings (`/var/lib/hubd/camera_settings.json`), set on the cameras view (the Pi picture sliders, "save focus"), and sends them with every arm, still and live start. The gain, white balance and focus in `deploy/host_vars/camN.yml` are only the starting point until the hub has settings for a camera (they also go into the MediaMTX config, which the hub overrides when LIVE starts). The shutter is not per camera and the hub doesn't set it: it comes from `deploy/group_vars/nodes.yml`.
 
 ## Tests
 

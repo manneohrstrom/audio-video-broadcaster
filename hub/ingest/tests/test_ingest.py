@@ -297,7 +297,7 @@ class IngestTest(Base):
 
     def test_snapshots_dont_block_ingest(self):
         self.rig.add_take("cam1")
-        self.rig.node_mode = "snapshot"          # calibration watcher taking a still
+        self.rig.node_mode = "snapshot"          # the cameras view taking a still
         self.command("start")
         self.assertEqual(self.ing.tick(), "ingested")
 

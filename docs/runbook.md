@@ -11,7 +11,7 @@ For a new camera spot, or after moving one. Everything except step 6 shows on th
 4. **Temperature:** under 70 °C at rest. Throttling starts at 80 °C.
 5. **Nothing in front of the lens:** check the picture on the cameras view (`/snap`). A mic or stand at the edge of the wide lens is easy to miss (cam2 and cam4 had one).
 6. **Focus:** on `/snap`, "find sharpest" on the spot where the players will be, then "save focus". The Pis have one fixed focus each.
-7. **Colour:** show the calibration card (`hub/calib/calibration-card.pdf`, printed A4 landscape at 100%) to the camera while a hub page is open; it locks on its own ("✓ calibrated"). The hub page sounds it out (click the page once first so the browser allows sound): a short blip when the card is found (hold still), a rising chime when done, a low falling buzz on a problem (the reason shows on the camera's card). To calibrate again (other light, other spot), lower the card for a few seconds and show it again: a camera recalibrates only after it has seen the card leave. Hold the card where the performers will be, in the session's light.
+7. **Colour:** on the cameras view, with a phone or two connected and the session's lights on, move the **Pi picture** sliders until the Pi tiles look like the phone tiles: warmth first (amber against blue), brightness, and tint only if something looks green or pink. Each slider sets all four Pis when let go, and every camera takes a new picture; **back** returns to where you started. It stays for every take and LIVE until changed. For a long session of tuning, turn LIVE on first: the pictures then come from the streams, and the cameras don't start and stop for every still.
 8. A short test take: no dropped frames on the card, and the take ingests.
 
 ## OBS (LIVE)
@@ -58,13 +58,13 @@ Once per phone, on top of the steps above:
 
 Then on the hub page, Monitor: give it a name with the pencil ("Left wide"). If you can't tell the phones apart, **identify** flashes that phone's screen white with its name for a few seconds.
 
-Each session: open the home-screen icon. It starts its camera by itself. The screen stays dark: the name and a saying when idle (the AIM key shows the picture with guides and a level), a cassette and counter while recording, a green DONE when the hub has the take. Turning the phone sideways (or back) reopens the camera the right way round by itself, between takes,. Focus is locked (the tripod page sets **focus locked**). If a phone misbehaves, **reload page** on its Monitor card reloads it between takes; it comes back and starts its camera by itself (tap once more for full screen unless it was opened from the home-screen icon). To get the full page on the phone, hold the screen for 3 s (between takes).
+Each session: open the home-screen icon. It starts its camera by itself. The screen stays dark: the name and a saying when idle (the AIM key shows the picture with guides and a level), a cassette and counter while recording, a green DONE when the hub has the take. Turning the phone sideways (or back) reopens the camera the right way round by itself, between takes,. Focus follows the people (continuous autofocus); exposure locks for each take at REC. If a phone misbehaves, **reload page** on its Monitor card reloads it between takes; it comes back and starts its camera by itself (tap once more for full screen unless it was opened from the home-screen icon). To get the full page on the phone, hold the screen for 3 s (between takes).
 
 **Handheld phones, each session**
 1. Plug the phone in and mount it in landscape.
 2. Open `http://studio-hub.local/phone` (or the **Handheld** QR code under **📱 Use a phone as a camera** on the hub page).
 3. Optionally type a name ("Paul's Pixel"); it's the same name as on the hub page. Tap **Start camera**.
-4. Set its focus switch: **focus locked** (on a tripod: measured once, then locked) or **focus follows** (handheld: continuous autofocus). Exposure and white balance are automatic, also during a take, so phones don't need the card. (With `hubd_phone_picture: locked` in `deploy/group_vars/hub.yml` they calibrate from the card instead, or lock at REC.)
+4. Focus, exposure and white balance are automatic (continuous autofocus), also during a take. A phone on a tripod for good belongs on the tripod page (`/phone/tripod`), which locks its exposure at REC.
 5. Leave the page in front with the screen on. Press REC/STOP on the hub page as usual; ready phones record with the cameras. A phone that opens late, reloads or loses Wi-Fi joins in by itself.
 
 **On the hub page** each phone has a card: recording, frames and drops, upload queue, picture, battery. Warnings (not charging, page not in front, slow Wi-Fi, low space) never stop REC.

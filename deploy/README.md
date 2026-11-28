@@ -104,7 +104,7 @@ Then do the one-off steps for phones, the editor, OBS and YouTube listed in the 
 | `group_vars/all.yml` | Settings for every host, including pinned package versions |
 | `group_vars/hub.yml` | Hub packages and settings: ingest, phones' picture, mic, recording light, where the YouTube login is |
 | `group_vars/nodes.yml` | Camera settings shared by all: shutter (takes and LIVE alike), bitrates, MediaMTX version |
-| `host_vars/camN.yml` | Each camera's starting gain, white balance and focus. The hub's calibrated settings replace them at every take and LIVE. |
+| `host_vars/camN.yml` | Each camera's starting gain, white balance and focus. The hub's settings (the Pi picture, each camera's focus) replace them at every take and LIVE. |
 | `roles/` | The building blocks, listed below |
 
 ### Roles

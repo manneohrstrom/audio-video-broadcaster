@@ -18,7 +18,6 @@ Studio Multicam is under the [GNU General Public License v3](LICENSE). The mater
 | Work | Where | License |
 |---|---|---|
 | [CSSgram](https://github.com/una/CSSgram), Copyright (c) 2015 Una Kravets | The classic filters' recipes in `hub/hubd/static/editor/looks.json`, applied by `grade.js` and `grade.py` (adapted) | [MIT](hub/hubd/static/shared/vendor/licenses/cssgram-MIT.txt) |
-| [OpenCV](https://github.com/opencv/opencv) ArUco dictionary `DICT_4X4_50` | The marker patterns in `hub/calib/card.json` and the printed card | [Apache 2.0](hub/hubd/static/shared/vendor/licenses/Apache-2.0.txt), [copyright](hub/hubd/static/shared/vendor/licenses/opencv-COPYRIGHT.txt) |
 
 ## Fonts
 

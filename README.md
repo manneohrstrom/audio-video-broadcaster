@@ -71,7 +71,7 @@ flowchart TB
 
 Everything below happens at **http://studio-hub.local/**. The page has four views: **deck** (REC, STOP, LIVE), **monitor** (health of each device), **cameras** (pictures and focus) and **archive** (takes, songs and videos).
 
-1. **Set up.** In *cameras*, check the framing and save each Pi camera's focus. With the page open, show each Pi camera the printed [calibration card](hub/calib/calibration-card.pdf); it sets exposure and colour and chimes when done. Both stay fixed during a take. For a phone, scan the QR code under *use a phone as a camera*; it sets its own exposure and colour, so it doesn't need the card.
+1. **Set up.** In *cameras*, check the framing and save each Pi camera's focus. Then set the Pis' picture by eye with the *Pi picture* sliders (warmth, tint, brightness) until they look like the phones beside them; it's the same for all four and stays fixed during a take. For a phone, scan the QR code under *use a phone as a camera*; it sets its own colour (and a tripod phone locks its exposure at REC).
 2. **Record.** Start recording in your DAW, press **REC** on the deck, and clap once in view of the cameras as a fallback for syncing by hand. Play as many songs as you like, with the music audible to the hub's mic. Press **STOP** at the end.
 3. **Ingest.** Leave everything powered and the drive plugged in. After 30 minutes idle, or when you press **ingest now** in the archive, the hub copies each camera's video to the drive and checks it. Only then does the camera delete its own copy.
 4. **Add the mix.** Export each song from the DAW (a *bounce*) and upload it with **add a bounce** on the take. WAV, AIFF, FLAC, MP3 and M4A work. A newer mix of the same song becomes a new version.
@@ -131,7 +131,6 @@ STUDIO/takes/2026-11-21_20261121-184414/
 - **A computer to install from.** A Mac is what has been tested.
 - **A computer with Chrome** for editing.
 - **Your normal audio setup:** DAW, interface, microphones.
-- **A colour printer and matte paper** for the calibration card.
 
 ### Optional
 
@@ -197,8 +196,7 @@ The Pis are set up from your computer with Ansible. In outline:
 2. **Format** the USB drive as exFAT with the name `STUDIO`.
 3. **Adapt the config** to your studio: camera list, network range, time zone, mains frequency, and the recording light.
 4. **Run the playbooks:** `bootstrap.yml` once, then `site.yml`.
-5. **Print** the [calibration card](hub/calib/calibration-card.pdf) on A4 landscape at 100% and glue it to something flat.
-6. **Open** http://studio-hub.local/ and record a short test take.
+5. **Open** http://studio-hub.local/ and record a short test take.
 
 **Follow [deploy/README.md](deploy/README.md) for the commands.** Don't skip step 3: the settings in this repo are the original studio's.
 
@@ -228,7 +226,7 @@ Some things need a one-off step of their own:
 |---|---|
 | Synchronised takes, LIVE, ingest to the drive | Working, tested on four Pi cameras |
 | Phones as cameras | Working on the Pixels listed above |
-| Calibration, focus page, recording light | Working |
+| Pi picture and focus on the cameras view, recording light | Working |
 | Editor and render | Working |
 | Automatic audio sync | Built and accurate on a test take; not proven on a full-band session |
 | Automatic cut | Built, using simple rules; not judged on a full-band session |
