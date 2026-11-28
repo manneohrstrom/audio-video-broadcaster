@@ -15,6 +15,15 @@ and I'll just basically eyeball"). So, replacing baseline 1-3 and 8 and steps 1-
   (`static/hub/js/picture.js`); a slider is sent when it's let go (`POST /api/picture`), every
   camera takes a new picture, "back" returns to the picture the view opened with. Kept for
   every take and LIVE (a running LIVE stream takes it at once). Not during a take.
+- **Match to a phone** (user, 2026-11-28, hubd 0.70.0): in the panel, pick a Pi and a phone that
+  see the same part of the room and click the same spots on both pictures (about five pairs,
+  matte surfaces). **Match** sets all three sliders, always (user: no checkbox, "all of this
+  feature is doing is to set up the sliders"): the median difference of the pairs in linear
+  light (R/G, B/G, luminance), corrected in up to four rounds of set, new Pi still, measure, the
+  colour steps divided by a measured sensitivity (the camera's colour matrix mixes the
+  channels). The phone's picture the points were picked on is the target. The points are kept
+  in the browser per pair. Then check by eye and tweak (`static/hub/js/picture-match.js`,
+  `components/MatchDialog.js`).
 - **The card calibration is gone:** `calibrate.py` (the watcher, the warm target, reconcile),
   `calib.py`'s card reader (its sharpness for focus help is now `sharpness.py`), the card
   itself (`hub/calib/`), `/api/calib/measure`, the calibration chimes and status, the phone

@@ -18,6 +18,7 @@ import { identifyPhone } from "../api.js";
 import { EditableName, Name, givenCameraName } from "../names.js";
 import { RoleButton } from "./CameraRole.js";
 import { PicturePanel } from "./PicturePanel.js";
+import { cameraStill, phoneStill } from "../stills.js";
 
 // Focus is stored as libcamera's lens position (dioptres, 1 / metres) and shown in metres.
 // The nudges step in dioptres too: the same step moves far focus a lot in metres and near
@@ -30,19 +31,6 @@ const NUDGES = [
 ];
 const REFRESH_MS = 5000;            // a new still from every camera this often...
 const REFRESH_FOR_MS = 2 * 60000;   // ...for this long after the view opens or "refresh all"
-
-/** A still from a Pi camera, at a lens position (or its saved one): { url, info }. */
-async function cameraStill(camera, lens) {
-  const response = await fetch(`/api/snap/${camera}.jpg${lens == null ? "" : "?lens=" + lens.toFixed(3)}`);
-  if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || response.status);
-  return { url: URL.createObjectURL(await response.blob()), info: JSON.parse(response.headers.get("X-Snap-Info") || "{}") };
-}
-
-async function phoneStill(phoneId) {
-  const response = await fetch(`/api/snap/phone/${encodeURIComponent(phoneId)}.jpg`);
-  if (!response.ok) return null;
-  return { url: URL.createObjectURL(await response.blob()), info: JSON.parse(response.headers.get("X-Snap-Info") || "{}") };
-}
 
 /** The picture, with the middle third marked (that's what the loupe and sharpness look at). */
 function Picture({ still, onLoad }) {
