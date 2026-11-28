@@ -3,7 +3,7 @@
 // Warmth, tint and brightness, all three, every time; the sliders then stay for checking by eye
 // and tweaking. The points are kept in this browser for each Pi and phone pair: the cameras
 // don't move, so the next match can reuse them.
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { html } from "shared/html.js";
 import { Icon } from "shared/icons.js";
 import { setPicture } from "../api.js";
@@ -11,11 +11,11 @@ import { cameraName } from "../names.js";
 import { cameraStill, freshPhoneStill } from "../stills.js";
 import {
   DIGITAL_GAIN_FROM, ROUNDS, START_SENSITIVITY, closeEnough, difference, differenceText,
-  measuredSensitivity, nextSettings, samplePatch,
+  measuredSensitivity, nextSettings, patchHalf, samplePatch,
 } from "../picture-match.js";
 
 const MIN_PAIRS = 3;
-const NEAR = 0.03;                 // a click this close to a point (0..1 of the width) removes it
+const NEAR = 0.012;                // a click this close to a point (0..1 of the width) removes it
 
 /** The picture's pixels: { data, width, height }, read through a canvas. */
 async function pixelsOf(url) {
@@ -40,23 +40,52 @@ function savePoints(pi, phone, points) {
   try { localStorage.setItem(storageKey(pi, phone), JSON.stringify(points)); } catch { /* not kept: fine */ }
 }
 
-/** One picture with its numbered points; a click adds a point or removes the one under it. */
-function PointPicture({ label, still, points, patches, onClick, waiting }) {
-  function click(event) {
+const LOUPE = 180;                 // the magnifier's size on screen (px)
+const ZOOM = 4;                    // how much it enlarges the picture's own pixels
+
+/** One picture with its points, each drawn as the square that is measured, and a magnifier
+ * under the cursor. A click adds a point or removes the one under it. */
+function PointPicture({ label, still, size, points, patches, onClick, waiting }) {
+  const imageRef = useRef(null);
+  const loupeRef = useRef(null);
+  const [loupe, setLoupe] = useState(null);              // { left, top } in the frame (px), or null
+  const where = event => {
     const box = event.currentTarget.getBoundingClientRect();
-    onClick((event.clientX - box.left) / box.width, (event.clientY - box.top) / box.height);
+    return { box, x: (event.clientX - box.left) / box.width, y: (event.clientY - box.top) / box.height };
+  };
+  function move(event) {
+    const image = imageRef.current, canvas = loupeRef.current;
+    if (!image || !canvas || !image.naturalWidth) return;
+    const { box, x, y } = where(event);
+    const source = LOUPE / ZOOM, half = patchHalf(image.naturalWidth);
+    const context = canvas.getContext("2d");
+    context.imageSmoothingEnabled = false;
+    context.fillStyle = "#000";
+    context.fillRect(0, 0, LOUPE, LOUPE);
+    context.drawImage(image, x * image.naturalWidth - source / 2, y * image.naturalHeight - source / 2, source, source, 0, 0, LOUPE, LOUPE);
+    const side = (2 * half + 1) * ZOOM;                  // the square a point here would measure
+    context.strokeStyle = "#fff";
+    context.lineWidth = 1;
+    context.strokeRect(LOUPE / 2 - side / 2, LOUPE / 2 - side / 2, side, side);
+    const right = event.clientX - box.left + 24 + LOUPE < box.width;
+    const below = event.clientY - box.top + 24 + LOUPE < box.height;
+    setLoupe({ left: event.clientX - box.left + (right ? 24 : -24 - LOUPE), top: event.clientY - box.top + (below ? 24 : -24 - LOUPE) });
   }
+  const square = size ? `${((2 * patchHalf(size) + 1) / size) * 100}%` : "1%";
   return html`
     <figure class="match-picture">
       <figcaption>${label}</figcaption>
-      <div class="match-frame" onClick=${still ? click : null}>
-        ${still ? html`<img src=${still.url} alt="" draggable="false" />` : html`<span class="still-none">${waiting ? "taking a picture…" : "no picture"}</span>`}
+      <div class="match-frame" onClick=${still ? event => { const { x, y } = where(event); onClick(x, y); } : null}
+           onMouseMove=${still ? move : null} onMouseLeave=${() => setLoupe(null)}>
+        ${still ? html`<img ref=${imageRef} src=${still.url} alt="" draggable="false" />` : html`<span class="still-none">${waiting ? "taking a picture…" : "no picture"}</span>`}
         ${points.map(([x, y], i) => {
           const patch = patches && patches[i];
           const problem = patch && (patch.clipped ? "blown out: pick a less bright spot" : patch.dark ? "too dark: pick a brighter spot" : "");
-          return html`<span class=${"match-dot" + (problem ? " bad" : "")} style=${{ left: `${x * 100}%`, top: `${y * 100}%` }}
-                            title=${problem || "click to remove"}>${i + 1}</span>`;
+          return html`<span class=${"match-point" + (problem ? " bad" : "")} style=${{ left: `${x * 100}%`, top: `${y * 100}%`, width: square }}
+                            title=${problem || "click to remove"}><b>${i + 1}</b></span>`;
         })}
+        <canvas ref=${loupeRef} class="match-loupe" width=${LOUPE} height=${LOUPE} hidden=${!loupe}
+                style=${loupe ? { left: `${loupe.left}px`, top: `${loupe.top}px` } : {}}></canvas>
       </div>
     </figure>`;
 }
@@ -179,11 +208,11 @@ export function MatchDialog({ status, say, refreshStatus, onChanged, onClose }) 
               ${phones.map(id => html`<option value=${id}>${cameraName(status.names, id, status.phones[id].label)}</option>`)}</select></label>
             <button class="key small" disabled=${loading || !!matching} onClick=${takePictures}><${Icon} name="camera" size=${14} />new pictures</button>
           </div>
-          <p class="note">Click a spot in one picture, then the same spot in the other: matte surfaces seen by both (a wall, wood, fabric), not lamps, shiny or very dark spots. ${MIN_PAIRS} pairs or more, about five is best. Click a point to remove it.</p>
+          <p class="note">Click a spot in one picture, then the same spot in the other: matte surfaces seen by both (a wall, wood, fabric), not lamps, shiny or very dark spots. ${MIN_PAIRS} pairs or more, about five is best. The magnifier shows the square a point measures. Click a point to remove it.</p>
           <div class="match-pictures">
-            <${PointPicture} label=${piName} still=${stills.pi} points=${points.pi} patches=${piPatches} waiting=${loading}
+            <${PointPicture} label=${piName} still=${stills.pi} size=${pixels.pi && pixels.pi.width} points=${points.pi} patches=${piPatches} waiting=${loading}
                              onClick=${(x, y) => clickOn("pi", x, y)} />
-            <${PointPicture} label=${phoneName} still=${stills.phone} points=${points.phone} patches=${phonePatches} waiting=${loading}
+            <${PointPicture} label=${phoneName} still=${stills.phone} size=${pixels.phone && pixels.phone.width} points=${points.phone} patches=${phonePatches} waiting=${loading}
                              onClick=${(x, y) => clickOn("phone", x, y)} />
           </div>
           ${badPoints && html`<p class="note warn">A red point is blown out or too dark: move it for a better match.</p>`}

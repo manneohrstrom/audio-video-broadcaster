@@ -37,9 +37,10 @@ export function toLinear(level) {
   return (Math.max(level, 0.5) / 255) ** GAMMA;
 }
 
-/** Half the side of the square averaged around a point: 0.6 % of the picture's width. */
+/** Half the side of the square averaged around a point: 0.3 % of the picture's width (small,
+ * because the Pis' wide lens shows a surface much smaller than a phone does). */
 export function patchHalf(width) {
-  return Math.max(3, Math.round(width * 0.006));
+  return Math.max(2, Math.round(width * 0.003));
 }
 
 /**

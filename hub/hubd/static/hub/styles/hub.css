@@ -361,9 +361,15 @@ code { font-size: 13px; color: var(--color-text-muted); }
 .match-frame { position: relative; aspect-ratio: 16 / 9; border-radius: var(--radius); overflow: hidden; background: var(--color-well); cursor: crosshair; user-select: none; }
 .match-frame img { display: block; width: 100%; height: 100%; object-fit: fill; }
 .match-frame .still-none { position: absolute; inset: 0; display: grid; place-items: center; color: var(--color-text-muted); font-size: 13px; }
-.match-dot { position: absolute; transform: translate(-50%, -50%); width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
-  font-size: 12px; font-weight: 700; color: #111; background: var(--color-cream); box-shadow: 0 0 0 2px #111, 0 0 0 3px var(--color-cream); pointer-events: none; }
-.match-dot.bad { background: var(--color-warning); }
+/* A point: the square it measures (at least 5 px, so it stays visible), outlined light on dark */
+.match-point { position: absolute; transform: translate(-50%, -50%); min-width: 5px; aspect-ratio: 1; box-sizing: border-box;
+  border: 1px solid #fff; outline: 1px solid #000; pointer-events: none; }
+.match-point b { position: absolute; left: calc(100% + 3px); bottom: calc(100% + 1px); font-size: 11px; font-weight: 700; line-height: 1;
+  color: #fff; text-shadow: 0 0 2px #000, 0 0 2px #000; }
+.match-point.bad { border-color: var(--color-warning); }
+.match-point.bad b { color: var(--color-warning); }
+.match-loupe { position: absolute; width: 180px; height: 180px; border-radius: 8px; box-shadow: 0 0 0 2px #fff, 0 4px 14px rgba(0, 0, 0, 0.6); pointer-events: none; }
+.match-loupe[hidden] { display: none; }
 .tile-bar { display: flex; align-items: center; gap: 8px; padding: 2px 6px 4px; min-width: 0; font-size: 13px; }
 .tile-bar b { font-weight: 600; }
 .tile-note { flex: 1; min-width: 0; color: var(--color-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
