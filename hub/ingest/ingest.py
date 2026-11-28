@@ -44,8 +44,9 @@ import title_render  # noqa: E402
 import youtube_upload  # noqa: E402
 import drive_records  # noqa: E402
 import motion  # noqa: E402
+import phone_join  # noqa: E402
 
-VERSION = "0.41.0"
+VERSION = "0.42.0"
 FPS = 30
 TIMESCALE = 90000            # mov track and movie timescale for rewrapped (real-timing) files
 TIME_TOLERANCE_MS = 1.0      # rewrap verify: each frame's time against the manifest (editor plan E1)
@@ -119,8 +120,9 @@ DEFAULT_CONFIG = {
     # "real": -c copy, every frame at its real capture time (docs/editor-plan.md, M-E1);
     # the render conforms the final cut instead. Default since spike E1 passed (2026-11-16).
     "video_timing": "real",
-    # Phone cameras (docs/phone-plan.md): hubd stages their takes here, already in the
-    # camera layout, so a phone's "pull" is a hard link and its "mark" deletes the staging copy.
+    # Phone cameras (docs/phone-plan.md): hubd stages their uploaded pieces here; a phone's
+    # "pull" joins them in place (phone_join.py) and hard-links the result, and its "mark"
+    # deletes the staging copy.
     "phones_dir": "/var/lib/hubd/phones",
     # Bounce uploads and hub mic recordings staged by hubd (hub/hubd/audio.py, scratch.py),
     # per take, in the layout they get under STUDIO/takes/<take folder>/audio/.
@@ -752,8 +754,9 @@ class Ingest:
         return dict(sorted(out.items()))
 
     def phone_takes(self):
-        """(take_id, part, manifest) for every complete phone recording staged by hubd.
-        Incomplete ones (pieces still on the phone) wait until the phone sends the rest."""
+        """(take_id, part, manifest) for every complete phone recording staged by hubd (every
+        piece on the hub, joined or not yet). Incomplete ones (pieces still on the phone) wait
+        until the phone sends the rest."""
         root = self.cfg.get("phones_dir")
         if not root or not os.path.isdir(root):
             return []
@@ -802,7 +805,9 @@ class Ingest:
         self.mark(take_id, cam, "pulled")
 
     def pull_phone(self, take_id, cam, src):
-        """Already on the hub: hard-link into the work folder (same filesystem, no copy)."""
+        """Already on the hub, in pieces: join them in the staging folder (phone_join.py), then
+        hard-link the result into the work folder (same filesystem, no copy)."""
+        phone_join.join(src, progress=lambda frac: self.progress(take_id, cam, frac))
         d = self.cam_dir(take_id, cam)
         for n in ("video.h264", "video.pts", "manifest.json"):
             dst = os.path.join(d, n)
@@ -1983,6 +1988,12 @@ class Ingest:
             raise Paused()
         for c, e in errs.items():
             self.cam_state(take_id, c).update(error="pull: %s" % e, step=None, progress=None)
+        for c in todo:                      # a phone's manifest is complete once its pieces are joined
+            src = self.phone_src(take_id, c)
+            if src and c not in errs:
+                with open(os.path.join(src, "manifest.json")) as f:
+                    cams[c] = json.load(f)
+                self.register({take_id: {c: cams[c]}})
         self.save()
         for c in todo:
             if c in errs:

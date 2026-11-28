@@ -927,6 +927,25 @@ class PhoneIngestTest(Base):
         self.assertFalse(os.path.exists(os.path.dirname(src)))
         self.assertEqual(self.ing.tick(), "nothing to ingest")
 
+    def test_ingest_joins_a_phones_pieces(self):
+        """The join is ingest's first step for a phone (phone_join.py): a phone staged in pieces
+        right after STOP is joined, lined up with the Pis and written in the same run."""
+        from test_phone_join import stage_pieces
+        self.rig.add_take("cam1")
+        src = os.path.join(self.ing.cfg["phones_dir"], TAKE, "pauls-pixel")
+        stage_pieces(src, n=10, per=30, t0=WC0 - 6 * 10**9 + 44_000_000, label="Paul's Pixel", take_id=TAKE)
+        self.command("start")
+        self.assertEqual(self.ing.tick(), "ingested")
+        self.assertEqual(sorted(os.listdir(self.folder())), ["cam1.mov", "pauls-pixel.mov", "take.json"])
+        doc = self.load_take()
+        man = doc["manifests"]["pauls-pixel"]
+        self.assertEqual((man["joined"], man["frames"]), (True, 300))
+        # first frame at WC0 + 44 ms + 4 ms delivery - 40 ms capture delay: 8 ms after cam1's
+        self.assertAlmostEqual(man["first_frame_wallclock_ns"] - WC0, 8_000_000, delta=1000)
+        self.assertEqual(doc["cameras"]["pauls-pixel"]["timecode"], doc["cameras"]["cam1"]["timecode"])
+        self.assertEqual(doc["cameras"]["pauls-pixel"]["frames_cam"], 300)
+        self.assertFalse(os.path.exists(src))                                          # staging copy freed
+
     def test_incomplete_phone_waits(self):
         add_phone(self.ing.cfg["phones_dir"], complete=False)
         self.command("start")

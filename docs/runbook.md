@@ -69,7 +69,7 @@ Each session: open the home-screen icon. It starts its camera by itself. The scr
 
 **On the hub page** each phone has a card: recording, frames and drops, upload queue, picture, battery. Warnings (not charging, page not in front, slow Wi-Fi, low space) never stop REC.
 
-**Afterwards** the phone finishes uploading by itself (keep the page open until its card says up to date). Ingest turns it into `<id>.mov` (e.g. `phone-k7q2.mov`) next to `cam1.mov` on `STUDIO`, on the same timecode. If the phone rejoined mid-take, the extra piece is `<id>-part2.mov`.
+**Afterwards** the phone finishes uploading by itself (keep the page open until its card says up to date). Ingest joins its pieces (the phone's **Join** step) and turns it into `<id>.mov` (e.g. `phone-k7q2.mov`) next to `cam1.mov` on `STUDIO`, on the same timecode. If the phone rejoined mid-take, the extra piece is `<id>-part2.mov`.
 
 **Troubleshooting**
 - "Camera blocked": the Chrome flag (step 2) is missing or lists the wrong address.

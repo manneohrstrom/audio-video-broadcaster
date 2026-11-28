@@ -40,6 +40,13 @@
     mode: "0644"
   notify: Restart hub-ingest
 
+- name: hub-ingest phone recordings joined from their uploaded pieces (ingest's first step for a phone)
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../hub/ingest/phone_join.py"
+    dest: /opt/hub-ingest/phone_join.py
+    mode: "0644"
+  notify: Restart hub-ingest
+
 - name: hub-ingest editing proxies for the editor
   ansible.builtin.copy:
     src: "{{ playbook_dir }}/../hub/ingest/proxies.py"

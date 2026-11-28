@@ -22,14 +22,15 @@ autofocus; a tripod phone locks its exposure for each take at the rig's shutter
 page does all of it; the hub only tells it the shutter.
 
 Footage: the page uploads ~2 s chunks (H.264 Annex B + frame timestamps) while it
-records, to <phones_dir>/<take>/<phone>/chunks/. At finish the chunks are joined
-into the Pi camera layout (video.h264, video.pts, manifest.json) and deleted.
+records, to <phones_dir>/<take>/<phone>/chunks/. At finish the hub only checks that every
+piece is there and writes finish.json and a staged manifest.json (complete, "joined":
+false, frames and length from the pieces' frame lists). Joining the pieces into the Pi
+camera layout, with the phone's timing, is ingest's first step for a phone
+(hub/ingest/phone_join.py; user, 2026-11-28), as pulling is for a Pi.
 """
 import json
 import os
 import re
-import shutil
-import sys
 import threading
 import time
 
@@ -53,40 +54,8 @@ class PhoneError(ValueError):
     pass
 
 
-def median(v):
-    s = sorted(v)
-    return s[len(s) // 2] if s else None
-
-
-def fit_clock(samples):
-    """Map the page clock (performance.now(), ms) to hub wall clock (ns).
-
-    samples: [{"perf_ms": ping midpoint, "hub_ns": hub time, "rtt_ms": round trip}].
-    Uses the lowest-RTT half. Fits offset, and rate (drift) when the samples span
-    more than a minute. Returns (fn, info)."""
-    good = sorted((s for s in samples or [] if s.get("rtt_ms") is not None and s.get("hub_ns")),
-                  key=lambda s: s["rtt_ms"])
-    if not good:
-        raise PhoneError("no clock samples")
-    good = good[:max(1, (len(good) + 1) // 2)]
-    xs = [float(s["perf_ms"]) for s in good]
-    ref = int(good[0]["hub_ns"])             # work relative to one sample: hub ns don't fit a float exactly
-    ys = [(int(s["hub_ns"]) - ref) / 1e6 - float(s["perf_ms"]) for s in good]
-    n = len(xs)
-    mx, my = sum(xs) / n, sum(ys) / n
-    sxx = sum((x - mx) ** 2 for x in xs)
-    slope = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / sxx if sxx > 60000 ** 2 else 0.0
-
-    def fn(perf_ms):
-        return ref + int(round((perf_ms + my + slope * (perf_ms - mx)) * 1e6))
-    resid = [y - (my + slope * (x - mx)) for x, y in zip(xs, ys)]
-    return fn, {"samples": len(samples), "used": n, "drift_ppm": round(slope * 1e6, 2),
-                "best_rtt_ms": round(good[0]["rtt_ms"], 2), "max_rtt_used_ms": round(good[-1]["rtt_ms"], 2),
-                "resid_ms_max": round(max(abs(r) for r in resid), 3)}
-
-
 def find_gaps(pts_ms, nominal=NOMINAL_MS):
-    """Same rule as camnode: a frame interval over 1.5 frames is a gap."""
+    """Same rule as camnode and ingest's phone_join: a frame interval over 1.5 frames is a gap."""
     gaps = []
     for i in range(1, len(pts_ms)):
         d = pts_ms[i] - pts_ms[i - 1]
@@ -123,7 +92,7 @@ def missing_chunks(d, meta):
 
 def quick_summary(d, seqs):
     """What the phone shows when the hub has every piece (frames, length, dropped), read
-    from the chunks' small frame lists without joining the video: the join runs after."""
+    from the chunks' small frame lists without joining the video: ingest joins it."""
     frames = []
     for s in seqs:
         with open(os.path.join(d, "chunks", "%06d.json" % s)) as f:
@@ -136,82 +105,25 @@ def quick_summary(d, seqs):
             "dropped_frames": sum(g["missing"] for g in find_gaps(pts))}
 
 
-def assemble(d, meta, delay_table):
-    """Join d/chunks into video.h264 + video.pts + manifest.json.
-
-    Each chunk is <seq>.h264 plus <seq>.json ({"frames": [{"ts_us", "arr_ms", "key"}]}),
-    the .json written last. If chunks are missing (still on the phone), only the
-    manifest is written, with complete=false, and the chunks are kept so the phone
-    can send the rest and finish again. When complete, the chunks are deleted."""
-    cdir = os.path.join(d, "chunks")
+def stage(d, meta):
+    """The staged manifest.json for a phone's part folder d, from what the phone sent at the
+    end (meta, also kept as finish.json). complete: every piece is on the hub; then frames,
+    length and dropped frames come from the pieces' frame lists, and ingest joins it
+    ("joined": false). Otherwise the pieces are kept so the phone can send the rest and
+    finish again."""
     seqs, missing = missing_chunks(d, meta)
-    model = (meta.get("info") or {}).get("model")
     man = {"schema": 1, "camera": meta.get("phone"), "label": meta.get("label"), "take_id": meta.get("take_id"), "source": "phone",
-           "phone_model": model, "complete": not missing, "chunks": len(seqs), "missing_chunks": missing,
-           "mount": meta.get("mount"),     # tripod | handheld, as set on the hub page when the phone finished
+           "phone_model": (meta.get("info") or {}).get("model"), "complete": not missing, "joined": False,
+           "chunks": len(seqs), "missing_chunks": missing,
+           "mount": meta.get("mount"),     # tripod | handheld: the page the phone was on
+           "capture_delay_ms": meta.get("capture_delay_ms"),
            "settings": meta.get("settings"), "encoder": meta.get("encoder"), "phone": meta.get("info"),
            "page_stats": meta.get("stats"), "finished_at": time.time()}
     if missing:
         man.update(frames=None, first_frame_wallclock_ns=None, gaps=[], dropped_frames=None)
-        write_json(os.path.join(d, "manifest.json"), man)
-        return man
-
-    frames = []
-    tmp = os.path.join(d, "video.h264.part")
-    with open(tmp, "wb") as out:
-        for s in seqs:
-            with open(os.path.join(cdir, "%06d.json" % s)) as f:
-                frames += json.load(f)["frames"]
-            with open(os.path.join(cdir, "%06d.h264" % s), "rb") as f:
-                shutil.copyfileobj(f, out, 1 << 20)
-        out.flush()
-        os.fsync(out.fileno())
-    os.replace(tmp, os.path.join(d, "video.h264"))
-    if not frames:
-        man.update(frames=0, first_frame_wallclock_ns=None, duration_s=0, gaps=[], dropped_frames=0)
-        write_json(os.path.join(d, "manifest.json"), man)
-        shutil.rmtree(cdir, ignore_errors=True)
-        return man
-
-    ts0 = frames[0]["ts_us"]
-    pts = [(f["ts_us"] - ts0) / 1000.0 for f in frames]
-    with open(os.path.join(d, "video.pts.part"), "w") as f:
-        f.write("# timecode format v2\n")
-        for t in pts:
-            f.write("%.3f\n" % t)
-    os.replace(os.path.join(d, "video.pts.part"), os.path.join(d, "video.pts"))
-
-    # VideoFrame.timestamp is on the camera's own clock with a constant offset to
-    # performance.now() (spike). Its earliest arrival is the capture time plus the
-    # page's delivery delay; the fixed capture->page delay is corrected per model.
-    lat = [f["arr_ms"] - f["ts_us"] / 1000.0 for f in frames if f.get("arr_ms") is not None]
-    if not lat:
-        raise PhoneError("frames have no arrival times")
-    clock_fn, clock_info = fit_clock(meta.get("clock"))
-    delay = capture_delay_ms(delay_table, model)
-    first_perf = ts0 / 1000.0 + min(lat)
-    raw_ns = clock_fn(first_perf)
-    gaps = find_gaps(pts)
-    dur = pts[-1] / 1000.0
-    man.update({
-        "first_frame_wallclock_ns": raw_ns - int(delay * 1e6),
-        "first_frame_wallclock_raw_ns": raw_ns,
-        "capture_delay_ms": delay,
-        "last_frame_wallclock_ns": raw_ns - int(delay * 1e6) + int(pts[-1] * 1e6),
-        "delivery_delay_ms": {"median": round(median(lat) - min(lat), 2), "max": round(max(lat) - min(lat), 2)},
-        "clock_fit": clock_info,
-        "frames": len(frames),
-        "duration_s": round(dur, 3),
-        "fps_measured": round((len(pts) - 1) / dur, 4) if dur > 0 else None,
-        "keyframes": sum(1 for f in frames if f.get("key")),
-        "gaps": gaps,
-        "dropped_frames": sum(g["missing"] for g in gaps),
-        "pts_source": "webcodecs",
-        "exit_code": 0,
-        "files": {n: os.path.getsize(os.path.join(d, n)) for n in ("video.h264", "video.pts")},
-    })
+    else:
+        man.update(quick_summary(d, seqs))
     write_json(os.path.join(d, "manifest.json"), man)
-    shutil.rmtree(cdir, ignore_errors=True)
     return man
 
 
@@ -237,14 +149,7 @@ class Phones:
         except (OSError, ValueError):
             self.mounts = {}
         self.identify_until = {}    # device id -> time: flash its screen until then
-        # Joining a phone's pieces into one file takes minutes on the SD card for a long take
-        # (more while ingest reads the disk). The phone's part is done once every piece is on
-        # the hub, so the join runs in the background (user, 2026-11-21: the phone should say
-        # it's done as soon as it isn't needed). Tests can turn it off.
-        self.join_in_background = cfg.get("phone_join_in_background", True)
-        self.joining = {}           # part folder -> thread joining its pieces
         os.makedirs(self.dir, exist_ok=True)
-        self.resume_joins()
 
     # -- registry
     def _online(self, p, now):
@@ -435,7 +340,7 @@ class Phones:
         if length > MAX_CHUNK:
             raise PhoneError("chunk too large")
         d = self.take_dir(take_id, phone)
-        if os.path.exists(os.path.join(d, "manifest.json")) and not os.path.isdir(os.path.join(d, "chunks")):
+        if (self.manifest(take_id, phone) or {}).get("complete"):
             return {"ok": True, "already_complete": True}
         cdir = os.path.join(d, "chunks")
         os.makedirs(cdir, exist_ok=True)
@@ -467,79 +372,23 @@ class Phones:
         cdir = os.path.join(d, "chunks")
         man = self.manifest(take_id, phone)
         have = sorted(int(f[:-5]) for f in os.listdir(cdir) if f.endswith(".json")) if os.path.isdir(cdir) else []
-        return {"have": have, "complete": bool(man and man.get("complete")) or self.is_joining(take_id, phone)}
+        return {"have": have, "complete": bool(man and man.get("complete"))}
 
     def finish(self, take_id, phone, meta):
-        """phone is the part folder (phone1, phone1-2 …). With every piece on the hub the
-        answer is complete at once (frames and length from the pieces' frame lists) and the
-        video is joined in the background; the manifest is written when that's done."""
+        """phone is the part folder (phone1, phone1-2 …). The answer is the staged manifest:
+        complete at once when every piece is on the hub (user, 2026-11-21: the phone should say
+        it's done as soon as it isn't needed); ingest joins the pieces later."""
         d = self.take_dir(take_id, phone)
         old = self.manifest(take_id, phone)
         if old and old.get("complete"):
             return old
         os.makedirs(d, exist_ok=True)
-        with self.lock:
-            busy = d in self.joining
-        if busy:                                   # a retry while it joins: the pieces are all here
-            return dict(quick_summary(d, missing_chunks(d, {})[0]), complete=True, joining=True)
         device = re.sub(r"-part\d{1,2}$", "", phone)
-        meta = dict(meta, phone=phone, take_id=take_id, mount=self.mounts.get(device, "tripod"))
+        model = (meta.get("info") or {}).get("model")
+        meta = dict(meta, phone=phone, take_id=take_id, mount=self.mounts.get(device, "tripod"),
+                    capture_delay_ms=capture_delay_ms(self.delay, model))
         write_json(os.path.join(d, "finish.json"), meta)
-        seqs, missing = missing_chunks(d, meta)
-        if missing or not self.join_in_background:
-            return assemble(d, meta, self.delay)
-        summary = quick_summary(d, seqs)
-        self._join_later(d, meta)
-        return dict(summary, complete=True, joining=True, missing_chunks=[])
-
-    def _join_later(self, d, meta):
-        def run():
-            try:
-                assemble(d, meta, self.delay)
-            except Exception as e:  # noqa: BLE001 - logged; the chunks stay for the next start
-                sys.stderr.write("phone join %s: %s\n" % (d, e))
-            finally:
-                with self.lock:
-                    self.joining.pop(d, None)
-        t = threading.Thread(target=run, name="phone-join", daemon=True)
-        with self.lock:
-            self.joining[d] = t
-        t.start()
-
-    def is_joining(self, take_id, phone):
-        with self.lock:
-            return self.take_dir(take_id, phone) in self.joining
-
-    def wait_joins(self, timeout=None):
-        """Wait for the background joins (tests)."""
-        with self.lock:
-            threads = list(self.joining.values())
-        for t in threads:
-            t.join(timeout)
-
-    def resume_joins(self):
-        """After a restart: finish the joins that were cut off (every piece there, the phone
-        finished, no complete manifest yet)."""
-        if not self.join_in_background or not os.path.isdir(self.dir):
-            return
-        for take_id in sorted(os.listdir(self.dir)):
-            if not TAKE.match(take_id):
-                continue
-            for part in sorted(os.listdir(os.path.join(self.dir, take_id))):
-                d = os.path.join(self.dir, take_id, part)
-                if not PART.match(part) or not os.path.isfile(os.path.join(d, "finish.json")):
-                    continue
-                man = self.manifest(take_id, part)
-                if man and man.get("complete"):
-                    continue
-                try:
-                    with open(os.path.join(d, "finish.json")) as f:
-                        meta = json.load(f)
-                except (OSError, ValueError):
-                    continue
-                if missing_chunks(d, meta)[1] or not os.path.isdir(os.path.join(d, "chunks")):
-                    continue
-                self._join_later(d, meta)
+        return stage(d, meta)
 
     def manifest(self, take_id, phone):
         try:

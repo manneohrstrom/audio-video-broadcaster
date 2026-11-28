@@ -20,7 +20,7 @@ The hub is also the **clock** for the whole rig (chrony, `chrony/studio-hub.conf
 |---|---|
 | `hubd.py` | Control service, port 80 (IPv4 and IPv6) |
 | `request_guard.py` | Refuses requests from other websites (Host and Origin checks) |
-| `phones.py` | Phone cameras: who's ready, chunk uploads during a take, joining each phone's video |
+| `phones.py` | Phone cameras: who's ready, chunk uploads during a take, checking every piece arrived |
 | `sharpness.py` | Focus help: how sharp the middle of a still is (OpenCV) |
 | `budget.py` | Record-time estimate; stops a take that runs out of space |
 | `audio.py` | Bounce uploads: songs and versions per take, resumable |
@@ -42,6 +42,7 @@ The hub is also the **clock** for the whole rig (chrony, `chrony/studio-hub.conf
 | Path | What it is |
 |---|---|
 | `ingest.py` | The worker: ingest, drive handling and the job queue |
+| `phone_join.py` | A phone's first ingest step: its uploaded pieces joined into one recording, with the timing that lines it up with the Pis |
 | `audiosync.py` | Places a bounce on the take by matching it to the hub mic's recording |
 | `beats.py`, `motion.py` | Analysis for the automatic cut: beats and bars, movement per camera |
 | `thumbnails.py`, `proxies.py` | Timeline thumbnails and 540p editing copies, kept on the hub's SD card |

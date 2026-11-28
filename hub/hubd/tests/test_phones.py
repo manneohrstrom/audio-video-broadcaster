@@ -3,7 +3,6 @@ import json
 import os
 import sys
 import tempfile
-import threading
 import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -40,7 +39,7 @@ class PhonesTest(unittest.TestCase):
     def setUp(self):
         self.now = [1000.0]
         cfg = hubd.load_config(None)
-        cfg.update(state_dir=tempfile.mkdtemp(), phone_join_in_background=False)   # joins in the call (see below)
+        cfg.update(state_dir=tempfile.mkdtemp())
         self.cfg = cfg
         self.ph = phones.Phones(cfg, clock=lambda: self.now[0])
         self.rig = {"state": "idle", "take_id": None}
@@ -48,39 +47,21 @@ class PhonesTest(unittest.TestCase):
     def poll(self, name="phone-aaaa", page="pageAAAAAAAA", **st):
         return self.ph.poll(dict({"device": name, "page": page, "state": "ready"}, **st), self.rig)
 
-    def test_fit_clock_offset_and_drift(self):
-        fn, info = phones.fit_clock(clock_samples())
-        self.assertEqual(fn(6000.0), T0 + 6_000_000_000)
-        self.assertEqual(info["drift_ppm"], 0.0)
-        drift = [dict(s, hub_ns=s["hub_ns"] + int(s["perf_ms"] * 10)) for s in clock_samples(200)]   # +10 ppm
-        _, info = phones.fit_clock(drift)
-        self.assertAlmostEqual(info["drift_ppm"], 10.0, delta=0.5)
-        with self.assertRaises(phones.PhoneError):
-            phones.fit_clock([])
-
-    def test_assemble_corrects_delay_and_finds_gaps(self):
+    def test_finish_stages_the_pieces_for_ingest(self):
+        """The hub checks every piece is there and answers at once; ingest joins them (phone_join.py)."""
         chunks(self.ph, "20261116-100000", "phone1", drop_at=100)
         man = self.ph.finish("20261116-100000", "phone1", {"clock": clock_samples(), "chunks": 3,
                                                            "info": {"model": "Pixel 3"}})
-        self.assertTrue(man["complete"])
-        self.assertEqual(man["frames"], 180)
-        self.assertEqual(man["dropped_frames"], 2)
-        self.assertEqual(man["gaps"][0]["after_frame"], 99)
-        # first frame captured at perf 6000 ms; the earliest arrival is 4 ms later, and the
-        # fixed 40 ms capture delay is subtracted on top of that.
-        self.assertAlmostEqual(man["first_frame_wallclock_raw_ns"], T0 + 6_004_000_000, delta=1000)   # µs-rounded test frames
-        self.assertEqual(man["first_frame_wallclock_raw_ns"] - man["first_frame_wallclock_ns"], 40_000_000)
+        self.assertEqual((man["complete"], man["joined"], man["frames"], man["dropped_frames"]), (True, False, 180, 2))
+        self.assertEqual((man["chunks"], man["capture_delay_ms"], man["mount"]), (3, 40.0, "tripod"))
         d = self.ph.take_dir("20261116-100000", "phone1")
-        self.assertFalse(os.path.exists(os.path.join(d, "chunks")))         # joined, then deleted
-        with open(os.path.join(d, "video.pts")) as f:
-            lines = f.read().split("\n")
-        self.assertEqual(lines[0], "# timecode format v2")
-        self.assertEqual(len([l for l in lines[1:] if l]), 180)
-        self.assertEqual(os.path.getsize(os.path.join(d, "video.h264")), 3 * 54)
-        # finishing again (a retry from the phone) returns the same result
-        self.assertEqual(self.ph.finish("20261116-100000", "phone1", {})["frames"], 180)
-        self.assertTrue(self.ph.have("20261116-100000", "phone1")["complete"])
-        self.assertEqual(man["mount"], "tripod")                            # the hub's default
+        self.assertEqual(sorted(os.listdir(d)), ["chunks", "finish.json", "manifest.json"])   # nothing joined
+        with open(os.path.join(d, "finish.json")) as f:
+            self.assertEqual(json.load(f)["capture_delay_ms"], 40.0)          # for ingest's timing
+        self.assertEqual(self.ph.manifest("20261116-100000", "phone1"), man)
+        self.assertEqual(self.ph.finish("20261116-100000", "phone1", {}), man)   # a retry from the phone
+        self.assertTrue(self.ph.have("20261116-100000", "phone1")["complete"])   # the phone won't resend
+        self.assertTrue(self.ph.put_chunk("20261116-100000", "phone1", 0, "h264", None, 10)["already_complete"])
 
     def test_the_manifest_records_the_page_the_phone_was_on(self):
         self.poll(name="phone-k7q2", mode="handheld")                     # /phone: a handheld phone
@@ -88,37 +69,6 @@ class PhonesTest(unittest.TestCase):
             chunks(self.ph, "20261116-100000", part)
             man = self.ph.finish("20261116-100000", part, {"clock": clock_samples(), "chunks": 3})
             self.assertEqual(man["mount"], "handheld")
-
-    def test_finish_answers_at_once_and_joins_in_the_background(self):
-        # user, 2026-11-21: the phone is done as soon as every piece is on the hub
-        ph = phones.Phones(dict(self.cfg, phone_join_in_background=True), clock=lambda: self.now[0])
-        chunks(ph, "20261116-100000", "phone1", drop_at=100)
-        gate = threading.Event()
-        real = phones.assemble
-        phones.assemble = lambda *a: (gate.wait(5), real(*a))[1]
-        try:
-            quick = ph.finish("20261116-100000", "phone1", {"clock": clock_samples(), "chunks": 3})
-            self.assertEqual((quick["complete"], quick["joining"], quick["frames"], quick["dropped_frames"]), (True, True, 180, 2))
-            self.assertTrue(ph.is_joining("20261116-100000", "phone1"))
-            self.assertIsNone(ph.manifest("20261116-100000", "phone1"))          # ingest waits for this
-            self.assertTrue(ph.have("20261116-100000", "phone1")["complete"])    # the phone won't resend
-            self.assertTrue(ph.finish("20261116-100000", "phone1", {})["joining"])   # a retry meanwhile
-        finally:
-            gate.set()
-            ph.wait_joins(5)
-            phones.assemble = real
-        man = ph.manifest("20261116-100000", "phone1")
-        self.assertEqual((man["complete"], man["frames"]), (True, 180))
-        self.assertFalse(ph.is_joining("20261116-100000", "phone1"))
-
-    def test_a_join_cut_off_by_a_restart_is_finished_on_start(self):
-        chunks(self.ph, "20261116-100000", "phone1")
-        d = self.ph.take_dir("20261116-100000", "phone1")
-        phones.write_json(os.path.join(d, "finish.json"), {"clock": clock_samples(), "chunks": 3,
-                                                           "phone": "phone1", "take_id": "20261116-100000"})
-        ph = phones.Phones(dict(self.cfg, phone_join_in_background=True), clock=lambda: self.now[0])
-        ph.wait_joins(5)
-        self.assertEqual(ph.manifest("20261116-100000", "phone1")["frames"], 180)
 
     def test_delay_per_model(self):
         self.assertEqual(phones.capture_delay_ms({"default": 40, "Pixel 9": 25}, "Pixel 9"), 25)
@@ -286,7 +236,6 @@ class HubPhonesTest(unittest.TestCase):
         self.assertTrue(cams["phone-0001"]["uploading"])
         chunks(self.hub.phones, take["take_id"], "phone-0001")
         self.hub.phones.finish(take["take_id"], "phone-0001", {"clock": clock_samples(), "chunks": 3})
-        self.hub.phones.wait_joins(5)
         cams = self.hub.ingest_state()["takes"][take["take_id"]]["recorded"]["cameras"]
         self.assertEqual((cams["phone-0001"]["frames"], cams["phone-0001"]["uploading"]), (180, False))
         self.assertIn("cam1", cams)
