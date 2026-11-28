@@ -54,15 +54,19 @@
     mode: "0644"
   notify: Restart hubd
 
-- name: hubd calibration card reader and card layout
+- name: hubd focus help (sharpness of a still)
   ansible.builtin.copy:
-    src: "{{ playbook_dir }}/../{{ item.src }}"
-    dest: "/opt/hubd/{{ item.dest }}"
+    src: "{{ playbook_dir }}/../hub/hubd/sharpness.py"
+    dest: /opt/hubd/sharpness.py
     mode: "0644"
-  loop:
-    - {src: hub/hubd/calib.py, dest: calib.py}
-    - {src: hub/hubd/calibrate.py, dest: calibrate.py}
-    - {src: hub/calib/card.json, dest: card.json}
+  notify: Restart hubd
+
+# The card calibration is gone (docs/colour-plan.md, 2026-11-28): the Pis' picture is set by eye.
+- name: Old calibration modules removed
+  ansible.builtin.file:
+    path: "/opt/hubd/{{ item }}"
+    state: absent
+  loop: [calib.py, calibrate.py, card.json]
   notify: Restart hubd
 
 # The AI cut's Gemini key (docs/ai-cut-plan.md): ai_studio_key in the repo folder on the Mac

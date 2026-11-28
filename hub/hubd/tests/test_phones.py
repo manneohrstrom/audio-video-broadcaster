@@ -236,10 +236,9 @@ class PhonesTest(unittest.TestCase):
 
     def test_phones_are_never_asked_for_the_card(self):
         """Phones keep their automatic colour (docs/colour-plan.md): no picture mode, no card."""
-        r = self.poll(state="ready")
+        self.poll(state="ready")
         snap = self.ph.snapshot(free_gb=100)["phone-aaaa"]
         self.assertNotIn("picture", snap)
-        self.assertNotIn("calib_watch", r)
         self.assertEqual([p for p in snap["problems"] if "calibrated" in p or "card" in p], [])
 
     def test_problems_are_warnings(self):

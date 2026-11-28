@@ -1,28 +1,12 @@
 // The monitor: one panel per device (the hub, each Pi camera, each phone) with its health,
-// calibration, and small charts of the last 30 minutes (Trend.js).
+// picture settings, and small charts of the last 30 minutes (Trend.js).
 import { html } from "shared/html.js";
 import { Icon } from "shared/icons.js";
 import { fmt, hms, shownMode, when } from "../format.js";
+import { pictureText } from "../picture.js";
 import { identifyPhone, reloadPhone } from "../api.js";
 import { Trends } from "./Trend.js";
 import { EditableName, cameraName, givenCameraName } from "../names.js";
-
-/** Calibration (Phase 4 Track B): each Pi camera waits for the card and calibrates itself.
- *  Phones aren't calibrated: they keep their automatic colour (docs/colour-plan.md). */
-function CalibrationLine({ entry, watching }) {
-  if (!entry) return null;
-  const at = entry.at ? when(entry.at) : "";
-  const values = entry.gain ? ` · gain ${entry.gain.toFixed(1)} · WB ${entry.awb_gains.map(x => x.toFixed(2)).join("/")}`
-      + (entry.light_k ? ` · light ≈ ${entry.light_k} K` : "")
-      + (entry.highlights_limited ? " · gain lowered to keep the highlights" : "") : "";
-  let text, tone = "";
-  if (entry.status === "calibrating") { text = "calibrating…"; tone = "warn"; }
-  else if (entry.at && (entry.status === "calibrated" || entry.status === "waiting")) {
-    text = `✓ calibrated ${at}${values}` + (entry.status === "waiting" && watching ? " · show the card to recalibrate" : "");
-    tone = "good";
-  } else text = watching ? "Waiting for the card: show it to this camera" : "Not calibrated" + (entry.at ? ` (last ${at})` : "");
-  return html`<p class=${"calibration " + tone}>${text}${entry.message && html` <span class="warn">${entry.message}</span>`}</p>`;
-}
 
 /** A panel: a status LED, the name, what it's doing, then rows of name / value.
  * shooting (cameras only): true while the camera takes a still; false keeps the icon's
@@ -31,7 +15,7 @@ function Panel({ tone, name, heading, mode, shooting, children }) {
   return html`
     <article class=${"panel " + tone}>
       <header><i class=${"led " + LED_FOR[tone]} aria-hidden="true"></i><h2>${heading || name}</h2>
-        ${shooting != null && html`<span class=${"shooting" + (shooting ? " on" : "")} title=${shooting ? `${name} is taking a still (the calibration check)` : ""}><${Icon} name="camera" size=${16} /></span>`}
+        ${shooting != null && html`<span class=${"shooting" + (shooting ? " on" : "")} title=${shooting ? `${name} is taking a still` : ""}><${Icon} name="camera" size=${16} /></span>`}
         <span class="mode">${mode}</span></header>
       ${children}
     </article>`;
@@ -68,7 +52,7 @@ function DeviceName({ id, label, names, say, refresh }) {
                                say=${say} onSaved=${refresh} />`;
 }
 
-function CameraPanel({ name, node, calibration, history, names, say, refresh }) {
+function CameraPanel({ name, node, settings, history, names, say, refresh }) {
   const heading = html`<${DeviceName} id=${name} names=${names} say=${say} refresh=${refresh} />`;
   const shownName = cameraName(names, name);
   if (!node.online) {
@@ -92,10 +76,10 @@ function CameraPanel({ name, node, calibration, history, names, say, refresh }) 
       ["clock", `${st.clock_synced ? "synced" : "not synced"} · ${fmt(st.clock_offset_ms, " ms", 3)}`, st.clock_synced ? "" : "bad"],
       ["Wi-Fi", `${fmt(st.wifi_dbm, " dBm", 0)}${st.wifi_mbps != null ? " · " + fmt(st.wifi_mbps, " Mbit/s", 0) : ""} · power save ${st.wifi_powersave === false ? "off" : "ON"}`,
        (st.wifi_dbm != null && st.wifi_dbm < -65) || st.wifi_powersave !== false ? "bad" : ""],
+      ["picture", pictureText(settings)],
       st.last_error && ["error", st.last_error, "bad"],
     ]} />
     <${Trends} scope="camera" id=${name} history=${history} />
-    <${CalibrationLine} entry=${(calibration.devices || {})[name]} watching=${calibration.watching} />
     ${node.slow && html`<p class="note warn">Slow to answer (busy Wi-Fi?): showing its last status.</p>`}
     ${(node.problems || []).length > 0 && mode !== "recording" && html`<p class="note warn">${node.problems.join(" · ")}</p>`}
     <a class=${"key small" + (mode === "live" ? "" : " off")} href=${`http://${name}.local:8889/cam/`} target="_blank" rel="noopener"
@@ -147,13 +131,12 @@ function PhonePanel({ id, phone, names, say, refresh }) {
 
 export function Monitor({ status, history, say, refreshStatus }) {
   if (!status) return html`<p class="empty">Warming up the valves…</p>`;
-  const calibration = status.calibration || {};
   const naming = { names: status.names, say, refresh: refreshStatus };
   return html`
     <section class="monitor" aria-label="Monitor">
       <${HubPanel} hub=${status.hub} history=${history} />
       ${Object.entries(status.nodes || {}).map(([name, node]) =>
-        html`<${CameraPanel} key=${name} name=${name} node=${node} calibration=${calibration} history=${history} ...${naming} />`)}
+        html`<${CameraPanel} key=${name} name=${name} node=${node} settings=${(status.camera_settings || {})[name]} history=${history} ...${naming} />`)}
       ${Object.entries(status.phones || {}).map(([id, phone]) =>
         html`<${PhonePanel} key=${id} id=${id} phone=${phone} ...${naming} />`)}
     </section>`;

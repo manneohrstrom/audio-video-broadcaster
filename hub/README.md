@@ -6,7 +6,7 @@ It runs three independent services, so slow work can never disturb a take:
 
 | Service | Code | Job |
 |---|---|---|
-| **`hubd`** | `hubd/` | The web pages and control API: REC / STOP / LIVE, phones, calibration, health, names, bounce uploads, editor projects and the automatic cut, the hub mic, the recording light |
+| **`hubd`** | `hubd/` | The web pages and control API: REC / STOP / LIVE, phones, the Pis' picture, health, names, bounce uploads, editor projects and the automatic cut, the hub mic, the recording light |
 | **`hub-ingest`** | `ingest/ingest.py` and its modules | Pulls takes, verifies them and writes them to the drive; syncs bounces; finds beats and movement; makes thumbnails and editing proxies; renders videos; deletes takes when asked |
 | **`hub-upload`** | `ingest/youtube_upload.py` | Uploads finished videos marked "YouTube", one at a time, as private videos |
 
@@ -21,7 +21,7 @@ The hub is also the **clock** for the whole rig (chrony, `chrony/studio-hub.conf
 | `hubd.py` | Control service, port 80 (IPv4 and IPv6) |
 | `request_guard.py` | Refuses requests from other websites (Host and Origin checks) |
 | `phones.py` | Phone cameras: who's ready, chunk uploads during a take, joining each phone's video |
-| `calibrate.py`, `calib.py` | Calibration: watches for the card, reads it (OpenCV ArUco), sets gain and colour gains |
+| `sharpness.py` | Focus help: how sharp the middle of a still is (OpenCV) |
 | `budget.py` | Record-time estimate; stops a take that runs out of space |
 | `audio.py` | Bounce uploads: songs and versions per take, resumable |
 | `scratch.py` | The hub mic: records every take, stamped with the hub's clock |
@@ -57,7 +57,6 @@ The hub is also the **clock** for the whole rig (chrony, `chrony/studio-hub.conf
 
 | Path | What it is |
 |---|---|
-| `calib/` | The calibration card: `card.json` (layout), `calibration-card.pdf` (print A4 landscape at 100%, colour, matte), `make_card.py` (regenerates the PDF) |
 | `brand/` | The source logo for the video border |
 | `tools/clap_check.py`, `tools/sync_check.py` | Sync checks from claps |
 | `tools/beat_clicks.py` | Hear what the beat finder found |
@@ -70,9 +69,9 @@ The hub is also the **clock** for the whole rig (chrony, `chrony/studio-hub.conf
 ## hubd: what happens when you press REC
 
 1. **Checks:** offline cameras are left out with a warning, and at least one must be online. Each online camera must be clock-synced, under 70 °C, not throttled, with Wi-Fi power saving off and an hour of free space, and there must be at least 2 minutes of recording space overall. If a check fails, REC is refused and the page says which camera and why. Phones never block REC.
-2. Live mode is stopped if it was on, and no new calibration stills are taken.
+2. Live mode is stopped if it was on, and no new stills are taken.
 3. The hub mic starts recording (if one is plugged in).
-4. All cameras except one are armed as sync **clients**, each with the hub's settings for that camera (calibrated gain, colour gains, focus). After 2 s the last one is armed as the sync **server** (cam1 by default). Ready phones start too.
+4. All cameras except one are armed as sync **clients**, each with the hub's settings for that camera (the shared gain and colour gains, its focus). After 2 s the last one is armed as the sync **server** (cam1 by default). Ready phones start too.
 5. hubd waits until every camera reports recording. If sync doesn't happen within 20 s, the take is aborted. If a camera started more than a frame out, hubd restarts the take by itself, up to twice, then records with a warning.
 6. **STOP** stops all cameras in parallel, then the mic, and shows a summary: start spread, frame counts, dropped frames and sync warnings.
 
@@ -84,13 +83,14 @@ The routes are all in `hubd/hubd.py`. None need a login. A request is answered o
 
 | Call | What it does |
 |---|---|
-| `GET /api/status` | Rig state, every camera's and phone's status, record-time estimate, calibration, hub mic, recording light |
+| `GET /api/status` | Rig state, every camera's and phone's status, record-time estimate, camera settings, hub mic, recording light |
 | `GET /api/history` | Recent health readings |
 | `GET /api/takes`, `GET /api/ingest` | Take log; ingest, drive, audio, render and upload status |
 | `POST /api/rec`, `POST /api/stop` | Start and stop a synced take |
 | `POST /api/live` | Live mode on or off (`{"on": true}`) |
 | `GET /api/snap/camN.jpg` | A still from a camera, with its settings |
 | `POST /api/camera/camN/settings` | Change a camera's focus, gain or colour gains |
+| `POST /api/picture` | The Pis' picture: the same gain and colour gains (`{"gain", "awb_gains": [red, blue]}`) for every Pi; idle or LIVE only |
 | `POST /api/names` | Name a camera or take |
 | `POST /api/ingest/start`, `POST /api/drive/eject` | "ingest now"; eject the drive |
 | `POST /api/takes/<take>/delete` | Delete a take from the drive, the hub and the cameras |

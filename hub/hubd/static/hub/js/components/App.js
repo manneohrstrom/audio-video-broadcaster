@@ -23,7 +23,6 @@ import { QrDialog } from "./QrDialog.js";
 import { AudioDialog } from "./AudioDialog.js";
 import { DeleteTakeDialog } from "./DeleteTakeDialog.js";
 import { Player } from "./Player.js";
-import { useCalibrationChime } from "../chime.js";
 import { notIngested } from "../takes.js";
 import { pickQuote } from "../quotes.js";
 import { applyTheme, saveChoice, savedChoice, themeFor } from "../themes.js";
@@ -69,18 +68,11 @@ function usePolling(load, ms, onError) {
   return [value, refresh];
 }
 
-/** True while a Pi camera is calibrating from the card (between the start blip and the chime). */
-function anyCalibrating(calibration) {
-  if (!calibration) return false;
-  return Object.values(calibration.devices || {}).some(entry => entry && entry.status === "calibrating");
-}
-
-/** What the segment display says: IDLE, LIVE, CALIBRATING, REC 00:12:03, STARTING, … */
+/** What the segment display says: IDLE, LIVE, REC 00:12:03, STARTING, … */
 function rigLabel(status) {
   if (!status) return "HELLO";
   const live = Object.values(status.nodes || {}).some(node => node.status && node.status.mode === "live");
   if (status.state === "recording" && status.take) return "REC " + hms(Date.now() / 1000 - status.take.recording_at);
-  if (status.state === "idle" && anyCalibrating(status.calibration)) return "CALIBRATING";
   if (status.state === "idle" && live) return "LIVE";
   return String(status.state || "?").toUpperCase();
 }
@@ -96,11 +88,10 @@ export function App() {
   const [theme, setTheme] = useState(() => themeFor(savedChoice()));   // the monitor is keyed by it: charts read colours once
   const wide = useWideScreen();
 
-  const fetchStatus = useCallback(() => loadStatus(!document.hidden).then(status => { setUnreachable(false); return status; }), []);
+  const fetchStatus = useCallback(() => loadStatus().then(status => { setUnreachable(false); return status; }), []);
   const [status, refreshStatus] = usePolling(fetchStatus, 1000, () => setUnreachable(true));
   const [ingest, refreshIngest] = usePolling(loadIngest, 3000);
   const [history] = usePolling(loadHistory, 10000);
-  useCalibrationChime(status);
 
   useEffect(() => {
     const onHash = () => setView(viewFromHash());

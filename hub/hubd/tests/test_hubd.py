@@ -630,8 +630,31 @@ class SnapshotTest(unittest.TestCase):
     def test_no_new_stills_while_rec_or_live_takes_the_cameras(self):
         with self.hub.holding_cameras():
             with self.assertRaises(hubd.Refused):
-                self.hub.still("cam1", auto=True)
-        self.hub.still("cam1", auto=True)          # free again afterwards
+                self.hub.still("cam1")
+        self.hub.still("cam1")                     # free again afterwards
+
+    def test_the_picture_is_the_same_for_every_pi(self):
+        """One gain and colour gains for all the Pis, set by eye (docs/colour-plan.md); focus stays each camera's."""
+        self.hub.set_camera_settings("cam2", {"lens_position": 1.5, "gain": 3.0})
+        self.hub.set_picture({"gain": 8.0, "awb_gains": [1.4, 2.9]})
+        for cam in self.cfg["nodes"]:
+            self.assertEqual(self.hub.cam_settings[cam]["gain"], 8.0)
+            self.assertEqual(self.hub.cam_settings[cam]["awb_gains"], [1.4, 2.9])
+        self.assertEqual(self.hub.cam_settings["cam2"]["lens_position"], 1.5)
+        with open(self.hub.cam_settings_path) as f:
+            self.assertEqual(json.load(f)["cam1"]["gain"], 8.0)
+
+    def test_a_bad_picture_changes_nothing(self):
+        self.hub.set_picture({"gain": 8.0})
+        for body in ({"gain": 99}, {"awb_gains": [1.0]}, {"lens_position": 1.0}, {}):
+            with self.assertRaises(ValueError):
+                self.hub.set_picture(body)
+        self.assertEqual({s["gain"] for s in self.hub.cam_settings.values()}, {8.0})
+
+    def test_the_picture_stays_fixed_during_a_take(self):
+        self.hub.state = "recording"
+        with self.assertRaises(hubd.Refused):
+            self.hub.set_picture({"gain": 4.0})
 
     def test_phones_get_the_rigs_shutter(self):
         """A tripod phone locks its exposure for a take at the Pis' shutter (docs/colour-plan.md)."""

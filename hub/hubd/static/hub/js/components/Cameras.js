@@ -9,6 +9,7 @@
 // 2026-11-17). Each still starts and stops the camera, and cam2's driver froze after ~590
 // of those (2026-11-16): the pause keeps a view left open from wearing the cameras out.
 // Stills pause while the rig records. Phones send their picture on their next poll (~1 s).
+// Above the grid, the Pis' picture (PicturePanel.js): set by eye against the phones' tiles.
 import { useEffect, useRef, useState } from "preact/hooks";
 import { html } from "shared/html.js";
 import { Icon } from "shared/icons.js";
@@ -16,6 +17,7 @@ import { focusDistance, focusParts, shownMode } from "../format.js";
 import { identifyPhone } from "../api.js";
 import { EditableName, Name, givenCameraName } from "../names.js";
 import { RoleButton } from "./CameraRole.js";
+import { PicturePanel } from "./PicturePanel.js";
 
 // Focus is stored as libcamera's lens position (dioptres, 1 / metres) and shown in metres.
 // The nudges step in dioptres too: the same step moves far focus a lot in metres and near
@@ -82,7 +84,7 @@ function CameraTile({ id, node, savedLens, rigIdle, shotRequest, say, onSaved, n
 
   const cameraMode = (node.status || {}).mode;
   const mode = !node.online ? "offline" : shownMode(cameraMode) || "?";
-  const shooting = busy || !!node.shooting || cameraMode === "snapshot";   // this view's still, the calibration watcher's (hub-reported)
+  const shooting = busy || !!node.shooting || cameraMode === "snapshot";   // this view's still, or one the hub reports
   const canShoot = rigIdle && node.online;
 
   /** Take one still at `at`; remembers the sharpest seen. Returns its info or null. */
@@ -280,6 +282,7 @@ export function Cameras({ status, say, refreshStatus }) {
           <button class="key" disabled=${!rigIdle} onClick=${refreshAll}><${Icon} name="camera" size=${18} />refresh all</button>
         </div>
       </div>
+      <${PicturePanel} status=${status} rigIdle=${rigIdle} say=${say} refreshStatus=${refreshStatus} onChanged=${refreshAll} />
       <div class="camera-grid" style=${{ "--columns": columns, "--rows": Math.ceil(count / columns) || 1 }}>
         ${nodes.map(([id, node]) => html`
           <${CameraTile} key=${id} id=${id} node=${node} savedLens=${(settings[id] || {}).lens_position}

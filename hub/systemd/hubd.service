@@ -8,7 +8,7 @@ Wants=network-online.target
 User=studio
 Group=studio
 Environment=HUBD_CONFIG=/etc/hubd/config.json
-# Few malloc arenas: with many threads (HTTP requests, the calibration watcher) glibc kept
+# Few malloc arenas: with many threads (HTTP requests, the poll loop) glibc kept
 # freed memory per thread and hubd grew past 1 GB within the hour (2026-11-16).
 Environment=MALLOC_ARENA_MAX=2
 ExecStart=/usr/bin/python3 -u /opt/hubd/hubd.py

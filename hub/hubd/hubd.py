@@ -25,8 +25,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import audio  # noqa: E402
 import budget  # noqa: E402
-import calib  # noqa: E402
-import calibrate  # noqa: E402
 import ai_cut  # noqa: E402
 import camera_tags  # noqa: E402
 import gemini  # noqa: E402
@@ -34,11 +32,12 @@ import lamp  # noqa: E402
 import names  # noqa: E402
 import phones  # noqa: E402
 import request_guard  # noqa: E402
+import sharpness  # noqa: E402
 import scratch  # noqa: E402
 import editor_projects  # noqa: E402
 import health_history  # noqa: E402
 
-VERSION = "0.67.0"
+VERSION = "0.68.0"
 SHOT_LINGER_S = 1.5         # the camera icon stays on this long after a still
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -229,8 +228,8 @@ def log(msg):
 
 def arm_problems(name, st, checks, still_is_idle=False):
     """Reasons a node may not start a take. st is its last /status or None.
-    still_is_idle: a still being taken ("snapshot": the calibration watcher, every 15 s
-    while a hub page is open) is no problem. True for the status the page shows (it made
+    still_is_idle: a still being taken ("snapshot": the cameras view, every 5 s while it is
+    open) is no problem. True for the status the page shows (it made
     the cards grow and shrink); REC itself stays strict, after waiting for stills to end."""
     if st is None:
         return ["%s offline" % name]
@@ -360,7 +359,7 @@ class Hub:
         # What each camera shows (docs/ai-cut-plan.md): current ones, and per take.
         self.tags = camera_tags.CameraTags(os.path.join(cfg["state_dir"], "camera_tags.json"))
         self.budget = budget.limits(None, 0, {}, {})
-        self.card, self.calib_lock = None, threading.Lock()
+        self.sharpness_lock = threading.Lock()   # one at a time: OpenCV on a full-HD still uses ~50 MB
         self.snaps_in_flight = 0            # camera snapshots running (REC waits for them)
         # The camera icon on the page: the hub starts every still itself, so it says when a
         # camera is taking one. The camera's own "snapshot" mode is over too quickly for the
@@ -375,7 +374,6 @@ class Hub:
                 self.cam_settings = json.load(f)
         except (OSError, ValueError):
             self.cam_settings = {}
-        self.calibrator = calibrate.Calibrator(self, clock=clock)
         self.phones.given_name = self.names.camera
         # Background work started from the poll loop (tests run it inline).
         self.spawn = lambda fn, *a: threading.Thread(target=fn, args=a, daemon=True).start()
@@ -503,7 +501,6 @@ class Hub:
                 statuses = dict(self.status)
             self.history.maybe_record(self.health, statuses)
             self.check_budget()
-            self.calibrator.tick()
             stop.wait(max(0.1, self.cfg["poll_s"] - (time.monotonic() - t)))
 
     def snapshot(self):
@@ -518,7 +515,7 @@ class Hub:
                               for n in self.cfg["nodes"]},
                     "phones": self.phones.snapshot(self.health.get("free_gb")),
                     "budget": self.budget, "camera_settings": self.cam_settings,
-                    "calibration": self.calibrator.status(), "lamp": self.lamp.status(),
+                    "lamp": self.lamp.status(),
                     "scratch": self.scratch.status(), "names": self.names.all(),
                     "camera_tags": dict(self.tags.vocabulary(), cameras=self.tags.current()),
                     "last_take": self.last_take()}
@@ -669,7 +666,11 @@ class Hub:
                             % (take_id, "the hub" if by == "hub" else by))
 
     # -- per-camera settings kept on the hub, sent with every arm and snapshot (Track B)
-    SETTING_RANGES = {"lens_position": (0.0, 15.0), "gain": (1.0, calibrate.MAX_GAIN), "awb_gains": (0.3, 10.0)}
+    # The IMX708's analogue gain stops at 16; above that the camera makes up the rest with
+    # digital gain (checked on cam4, 2026-11-19). Up to 2x digital for the dim studio (user,
+    # 2026-11-19): more noise, and lamps in the picture clip sooner, so no further.
+    MAX_GAIN = 32.0
+    SETTING_RANGES = {"lens_position": (0.0, 15.0), "gain": (1.0, MAX_GAIN), "awb_gains": (0.3, 10.0)}
 
     def set_camera_settings(self, cam, body):
         if cam not in self.cfg["nodes"]:
@@ -701,6 +702,25 @@ class Hub:
                 log("live settings for %s not applied: %s" % (cam, e))
         return out
 
+    # The Pis' picture (docs/colour-plan.md, user 2026-11-28): one gain and one pair of colour
+    # gains for all of them, set by eye on the cameras view against the phones (which keep
+    # their automatic picture). No card, no calibration: the four Pis are the same camera in
+    # the same light, so one setting fits them all.
+    PICTURE_KEYS = ("gain", "awb_gains")
+
+    def set_picture(self, body):
+        """Give every Pi the same gain and/or colour gains; their focus stays their own."""
+        new = dict(body or {})
+        if not new or set(new) - set(self.PICTURE_KEYS):
+            raise ValueError("the picture is gain and awb_gains")
+        with self.lock:
+            if self.state != "idle":
+                raise Refused(["rig is %s: the picture stays fixed during a take" % self.state])
+        out = {}
+        for cam in self.cfg["nodes"]:      # checked on the first: a bad value changes nothing
+            out = self.set_camera_settings(cam, new)
+        return out
+
     LIVE_KEYS = ("gain", "awb_gains", "lens_position")
 
     def push_live(self, cam, settings=None):
@@ -727,14 +747,15 @@ class Hub:
             source, settings = "still", meta.get("settings", {})
         info = {"camera": cam, "source": source, "ms": round((time.monotonic() - t0) * 1000), "settings": settings}
         try:
-            info["sharpness"] = calib.sharpness(jpg)
+            with self.sharpness_lock:
+                info["sharpness"] = sharpness.sharpness(jpg)
         except Exception as e:  # noqa: BLE001 - the picture still helps without the number
             info["sharpness_error"] = str(e)
         return jpg, info
 
-    def still(self, cam, settings=None, auto=False):
-        """(jpeg, metadata) from an idle camera: the hub's settings for it plus `settings`,
-        or auto-metered. One per camera at a time; REC waits for any in flight."""
+    def still(self, cam, settings=None):
+        """(jpeg, metadata) from an idle camera: the hub's settings for it plus `settings`.
+        One per camera at a time; REC waits for any in flight."""
         if cam not in self.cfg["nodes"]:
             raise ValueError("unknown camera %s" % cam)
         with self.lock:
@@ -745,7 +766,7 @@ class Hub:
             if self.status[cam] is None:
                 raise Refused(["%s is offline" % cam])
             self.snaps_in_flight += 1
-            body = {"settings": dict(self.cam_settings.get(cam, {}), **(settings or {})), "auto": auto}
+            body = {"settings": dict(self.cam_settings.get(cam, {}), **(settings or {})), "auto": False}
         try:
             with self.cam_locks[cam], self.taking_still(cam):
                 return self.nodes.still(cam, body)
@@ -789,7 +810,7 @@ class Hub:
         return b
 
     def holding_cameras(self):
-        """Context: stop new stills (calibration watching, snapshot page) and wait for the
+        """Context: stop new stills (the cameras view) and wait for the
         ones in flight, so REC/LIVE find every camera free."""
         hub = self
 
@@ -808,19 +829,6 @@ class Hub:
         end = time.monotonic() + timeout
         while self.snaps_in_flight and time.monotonic() < end:
             time.sleep(0.05)
-
-    # -- calibration card (Track B; calib.py)
-    def measure_card(self, jpeg):
-        """Read the card in one picture. Never during a take (settings must not change)."""
-        with self.lock:
-            if self.state != "idle":
-                raise Refused(["rig is %s: the card is ignored during takes" % self.state])
-        if not jpeg:
-            raise ValueError("no picture (or over 8 MB)")
-        if self.card is None:
-            self.card = calib.load_card(self.cfg.get("card_json"))
-        with self.calib_lock:           # one at a time: OpenCV on a full-HD frame uses ~50 MB
-            return calib.measure(jpeg, self.card)
 
     # -- REC
     def rec(self, names=None):
@@ -873,7 +881,6 @@ class Hub:
             self.take = {"take_id": take_id, "nodes": names, "server": server,
                          "started_at": self.clock(), "missing": missing,
                          "limit_s": bud["total_s"],
-                         "calibration": {n: self.calibrator.records.get(n) for n in names},
                          # Each camera's role as it was at REC (camera_tags.py); the take keeps it.
                          "camera_tags": self.tags.current()}
             self.message = None
@@ -960,7 +967,6 @@ class Hub:
             active = [n for n in names if (self.status[n] or {}).get("mode") in ("armed", "recording")]
         manifests, errors = self._parallel(active, lambda n: self.nodes.post(n, "/take/stop", timeout=40))
         summary = take_summary(take.get("take_id"), manifests, errors, self.cfg["max_sync_difference_us"])
-        summary.update(calibration=dict(take.get("calibration") or {}))     # the Pis' (phones keep auto colour)
         summary.update(phones=self.phones.phones_in(take.get("take_id")),
                        server=take.get("server"), missing=take.get("missing", []),
                        started_at=take.get("started_at"),
@@ -1310,7 +1316,7 @@ class Hub:
                 ok, err = self._parallel(names, lambda n: self.nodes.post(n, path, timeout=25))
             if on:
                 # MediaMTX starts from mediamtx.yml: give each stream the hub's settings
-                # (calibration, focus), which it otherwise forgets on every restart.
+                # (picture, focus), which it otherwise forgets on every restart.
                 _, err2 = self._parallel(sorted(ok), self.push_live)
                 err.update({n: "settings: %s" % e for n, e in err2.items()})
             self.poll_once()
@@ -1385,7 +1391,7 @@ class Handler(BaseHTTPRequestHandler):
     P_AUDIO_PIECE = re.compile(r"^/api/audio/(\d{8}-\d{6})/([a-z0-9-]+)/v(\d+)\?offset=(\d+)$")
     P_AUDIO_FINISH = re.compile(r"^/api/audio/(\d{8}-\d{6})/([a-z0-9-]+)/v(\d+)/finish$")
     P_AUDIO_CHOOSE = re.compile(r"^/api/audio/(\d{8}-\d{6})/([a-z0-9-]+)/choose$")
-    QUIET = ("/api/status", "/api/time", "/api/phone/poll", "/api/phone/chunk", "/api/phone/log", "/api/calib/measure",
+    QUIET = ("/api/status", "/api/time", "/api/phone/poll", "/api/phone/chunk", "/api/phone/log",
              "/api/snap/", "/api/phone/snap/")
 
     def parse_request(self):
@@ -1551,8 +1557,6 @@ class Handler(BaseHTTPRequestHandler):
             if self.path.split("?")[0] in ("/" + app, "/" + app + "/") or self.path.startswith("/" + app + "/"):
                 return self._app_static(app)
         if self.path.split("?")[0] == "/api/status":
-            if "watch=1" in self.path:
-                h.calibrator.page_open()      # a page is open: watch for the card
             return self._send(200, h.snapshot())
         if self.path == "/api/history":                 # sparklines: the last hour, one point per 10 s
             return self._send(200, h.history.as_dict())
@@ -1680,9 +1684,6 @@ class Handler(BaseHTTPRequestHandler):
                 if n > 4 << 20:
                     raise ValueError("picture too large")
                 return self._send(200, h.phones.put_snap(m.group(1), self.rfile.read(n)))
-            if self.path == "/api/calib/measure":
-                return self._send(200, h.measure_card(self.rfile.read(int(self.headers.get("Content-Length") or 0))
-                                                      if int(self.headers.get("Content-Length") or 0) <= 8 << 20 else b""))
             b = self._body()
             if self.path.startswith("/api/ai-cut/"):
                 return self._ai_cut("POST", b)
@@ -1703,6 +1704,8 @@ class Handler(BaseHTTPRequestHandler):
             m = self.P_CAM_SETTINGS.match(self.path)
             if m:
                 return self._send(200, h.set_camera_settings(m.group(1), b))
+            if self.path == "/api/picture":        # {"gain", "awb_gains"}: the same for every Pi
+                return self._send(200, h.set_picture(b))
             m = self.P_PHONE_DO.match(self.path)
             if m:                                  # from the hub page: flash its screen, or reload its page
                 return self._send(200, getattr(h.phones, m.group(2))(m.group(1)))

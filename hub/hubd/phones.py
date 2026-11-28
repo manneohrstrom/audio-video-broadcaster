@@ -16,7 +16,7 @@ decides the mode (user, 2026-11-28): it's kept as the phone's mount, which goes 
 take metadata (the smart cut's camera table says "handheld (it shakes)").
 
 Picture (docs/colour-plan.md, user 2026-11-28): every phone keeps its own automatic white
-balance (the rig's look: the Pi cameras are calibrated to match it) and continuous
+balance (the rig's look: the Pi cameras are set by eye to match it) and continuous
 autofocus; a tripod phone locks its exposure for each take at the rig's shutter
 (phone_shutter_us, the Pis' cam_shutter_us), a handheld one keeps automatic exposure. The
 page does all of it; the hub only tells it the shutter.

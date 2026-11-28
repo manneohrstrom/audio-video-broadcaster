@@ -591,8 +591,7 @@ class Ingest:
     def rig_busy(self):
         st = self.rig_status()
         busy = st is None or st.get("state") != "idle" or any(
-            # "snapshot": a still for focus help or the calibration watcher (every 15 s while a hub
-            # page is open). It doesn't touch the files ingest pulls, so it mustn't pause ingest.
+            # "snapshot": a still for the hub's cameras view (focus help, the Pis' picture). It doesn't touch the files ingest pulls, so it mustn't pause ingest.
             (n.get("status") or {}).get("mode") not in (None, "idle", "snapshot") for n in st.get("nodes", {}).values())
         if busy:
             self.last_busy = self.clock()

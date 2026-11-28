@@ -15,8 +15,11 @@ async function request(method, url, body) {
   return payload;
 }
 
-/** The rig: nodes, phones, hub health, state, budget. watch=1 lets hubd poll the cameras often. */
-export const loadStatus = watch => request("GET", "/api/status" + (watch ? "?watch=1" : ""));
+/** The rig: nodes, phones, hub health, state, budget. */
+export const loadStatus = () => request("GET", "/api/status");
+
+/** The Pis' picture, the same for all of them: { gain, awb_gains: [red, blue] } (either or both). */
+export const setPicture = picture => request("POST", "/api/picture", picture);
 /** hub-ingest: takes, their steps, songs and videos, the drive. */
 export const loadIngest = () => request("GET", "/api/ingest");
 /** The last 30 minutes of health values, one point per 10 s. */

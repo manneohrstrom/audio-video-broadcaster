@@ -2,6 +2,41 @@
 
 Plan, 2026-11-28 (user: "proceed with the plan"); built step by step. The findings behind it are in `docs/progress.md` (2026-11-28, evening: the studio test).
 
+## As built (2026-11-28, late): no card, the Pis set by eye
+
+Step 0's measurement (below) showed the card can't do what the plan asked of it, and the user
+proposed the simpler way (2026-11-28: "what's wrong with just a completely manual approach ...
+skip the card altogether ... I can look at the preview and I can compare it with the phone ...
+and I'll just basically eyeball"). So, replacing baseline 1-3 and 8 and steps 1-2:
+
+- **The Pis' picture is one setting for all four, set by eye** on the hub's cameras view, where
+  the Pi tiles and the phone tiles sit side by side. "Pi picture": three sliders, warmth
+  (red against blue), tint (both against green) and brightness (gain), in stops
+  (`static/hub/js/picture.js`); a slider is sent when it's let go (`POST /api/picture`), every
+  camera takes a new picture, "back" returns to the picture the view opened with. Kept for
+  every take and LIVE (a running LIVE stream takes it at once). Not during a take.
+- **The card calibration is gone:** `calibrate.py` (the watcher, the warm target, reconcile),
+  `calib.py`'s card reader (its sharpness for focus help is now `sharpness.py`), the card
+  itself (`hub/calib/`), `/api/calib/measure`, the calibration chimes and status, the phone
+  page's card test, and step 0's `card_check.py`. Takes no longer carry calibration records.
+- **Phones as built in step 3** (baseline 4-7): automatic white balance, continuous
+  autofocus, the page decides the mode, tripod exposure locked at REC (hubd 0.67.0).
+- Saturation and contrast: sliders only if, once the colour matches, the Pis still look more
+  saturated or contrasty than the phones (both camnode and `mediamtx.yml`: LIVE looks like a take).
+- Left as is: the light changing (other bulbs, daylight) means tuning again by eye; the phones
+  follow it by themselves.
+
+**Why the card couldn't do it** (step 0, take 20261128-185654: the card shown ~15 s to each of
+four phones, with Pis seeing it too; read every 2 s from the recorded video; median same-moment
+ratios, 1.000 = the same): two Pixel 3a phones B/G 1.49 and R/G 0.75 apart (each phone's auto
+white balance adapts to its own view, so there is no single phone reading of the card); cam1
+against cam4, nearly the same settings, B/G 0.62 (the card only 20-35 px in the Pis' wide
+pictures, where noise and compression dominate the grey). And the card readings of Pis and
+phones overlapped while the Pis' whole pictures were much warmer (B/G 0.28-0.38 against
+0.57-0.72): the difference is how each renders the room, which a grey patch doesn't show.
+
+The rest of this file is the plan as it was written.
+
 ## Why
 
 In take 20261127-192905 the five phones look alike and the four Pis look different: warmer
