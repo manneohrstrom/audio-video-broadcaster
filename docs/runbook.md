@@ -4,7 +4,7 @@ Short how-tos for running the rig.
 
 ## Mounting a Pi camera (checklist)
 
-For a new camera spot, or after moving one. Everything except step 6 shows on the camera's card on the hub page.
+For a new camera spot, or after moving one. Steps 1-4 show on the camera's card on the monitor view, 5-7 are on the cameras view.
 1. **Power:** its own proper supply. The card must not show throttling (`throttled` `0x0`, or `0x50000` = happened once since boot).
 2. **Wi-Fi:** −60 dBm or better at the spot (red on the card below −65), and a link rate of tens of Mbit/s. A weak spot (cam1 at −72 dBm once) gives multi-second pings and dropped live frames. Move the camera or the access point before anything else. Power save must show **off**.
 3. **Clock:** "synced", offset well under 1 ms (chrony; takes a minute after boot).
@@ -12,7 +12,8 @@ For a new camera spot, or after moving one. Everything except step 6 shows on th
 5. **Nothing in front of the lens:** check the picture on the cameras view (`/snap`). A mic or stand at the edge of the wide lens is easy to miss (cam2 and cam4 had one).
 6. **Focus:** on `/snap`, "find sharpest" on the spot where the players will be, then "save focus". The Pis have one fixed focus each.
 7. **Colour:** on the cameras view, with a phone or two connected and the session's lights on, move the **Pi picture** sliders until the Pi tiles look like the phone tiles: warmth first (amber against blue), brightness, and tint only if something looks green or pink. Each slider sets all four Pis when let go, and every camera takes a new picture; **back** returns to where you started. It stays for every take and LIVE until changed. For a long session of tuning, turn LIVE on first: the pictures then come from the streams, and the cameras don't start and stop for every still.
-8. A short test take: no dropped frames on the card, and the take ingests.
+8. **Role:** the **role** button on its tile: what it shows (instruments or the whole band) and the shot (wide, medium, close). The smart cut reads it; the take keeps the roles it had at REC.
+9. A short test take: no dropped frames on the card, and the take ingests.
 
 ## OBS (LIVE)
 
@@ -34,11 +35,12 @@ For a new camera spot, or after moving one. Everything except step 6 shows on th
 - **Sync** runs by itself once the upload is in. "needs sync" means it wasn't sure: sync by hand in the editor, on a clap or a drum hit.
 - The hub copies bounces (and the hub mic recording) to the drive with the next ingest: `takes/<take>/audio/<song>/v<N>/`.
 - **Make video** is in the editor. The hub renders as soon as the rig is quiet, with the take's drive plugged in; a take or LIVE pauses it. The video lands in `takes/<take>/edits/<song>/`; watch or download it from the archive. Making it again gives a new video next to the old one.
+- **Smart cut** (the Cut step, needs the AI Studio key on the hub): Gemini listens to the mix and cuts the song using each camera's role (the **role** button on the cameras view: what it shows, wide or close). The settings hold the standing direction; the button asks for a direction for this run only ("an even spread over the cameras"). Each run's cost is shown; any earlier run's cut can be used again, and undo takes a run back. Camera moves (**Move**, next to it: still, in, out, ←, →) are per shot, and the smart cut sets some itself.
 - **Instagram story:** the editor's **Story** step. Drag on the video to place the 9:16 slice for the camera that's showing (or use the sliders), under **Cuts** each cut dissolves between the two slices unless you switch it to glide (the slice moves to the next camera's place), set the story's start and end with <kbd>I</kbd> and <kbd>O</kbd>, then **Make story**. It shows in the archive as "story N · 9:16 story": open the hub page on the phone, download it, post it from the phone's files. A 1080x1920 slice of a 1080p camera is scaled up about 1.8 times, so it's softer than the YouTube video.
 
 ## Phone as a camera (offline takes)
 
-Any Android phone with an up-to-date Chrome works (tested: Pixel 3, Pixel 9a). iPhones don't: every iOS browser lacks the capture feature the page uses.
+Any Android phone with an up-to-date Chrome works (tested: Pixel 3, 3a and 9a). iPhones don't: every iOS browser lacks the capture feature the page uses.
 
 **Once per phone**
 1. Update Chrome.
@@ -58,7 +60,7 @@ Once per phone, on top of the steps above:
 
 Then on the hub page, Monitor: give it a name with the pencil ("Left wide"). If you can't tell the phones apart, **identify** flashes that phone's screen white with its name for a few seconds.
 
-Each session: open the home-screen icon. It starts its camera by itself. The screen stays dark: the name and a saying when idle (the AIM key shows the picture with guides and a level), a cassette and counter while recording, a green DONE when the hub has the take. Turning the phone sideways (or back) reopens the camera the right way round by itself, between takes,. Focus follows the people (continuous autofocus); exposure locks for each take at REC. If a phone misbehaves, **reload page** on its Monitor card reloads it between takes; it comes back and starts its camera by itself (tap once more for full screen unless it was opened from the home-screen icon). To get the full page on the phone, hold the screen for 3 s (between takes).
+Each session: open the home-screen icon. It starts its camera by itself. The screen stays dark: the name and a saying when idle (the AIM key shows the picture with guides and a level), a cassette and counter while recording, a green DONE when the hub has the take. Turning the phone sideways (or back) reopens the camera the right way round by itself, between takes. Focus follows the people (continuous autofocus); exposure locks for each take at REC. If a phone misbehaves, **reload page** on its Monitor card reloads it between takes; it comes back and starts its camera by itself (tap once more for full screen unless it was opened from the home-screen icon). To get the full page on the phone, hold the screen for 3 s (between takes).
 
 **Handheld phones, each session**
 1. Plug the phone in and mount it in landscape.

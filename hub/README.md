@@ -6,8 +6,8 @@ It runs three independent services, so slow work can never disturb a take:
 
 | Service | Code | Job |
 |---|---|---|
-| **`hubd`** | `hubd/` | The web pages and control API: REC / STOP / LIVE, phones, the Pis' picture, health, names, bounce uploads, editor projects and the automatic cut, the hub mic, the recording light |
-| **`hub-ingest`** | `ingest/ingest.py` and its modules | Pulls takes, verifies them and writes them to the drive; syncs bounces; finds beats and movement; makes thumbnails and editing proxies; renders videos; deletes takes when asked |
+| **`hubd`** | `hubd/` | The web pages and control API: REC / STOP / LIVE, phones, the Pis' picture, health, names, camera roles, bounce uploads, editor projects and the smart cut, the hub mic, the recording light |
+| **`hub-ingest`** | `ingest/ingest.py` and its modules | Pulls takes (and joins phones' pieces), verifies them and writes them to the drive; syncs bounces; finds beats and movement; makes thumbnails and editing proxies; renders videos; deletes takes when asked |
 | **`hub-upload`** | `ingest/youtube_upload.py` | Uploads finished videos marked "YouTube", one at a time, as private videos |
 
 The hub is also the **clock** for the whole rig (chrony, `chrony/studio-hub.conf`). Every camera and phone stamps its frames against the hub's time, which is what lets takes from different cameras line up.
@@ -26,16 +26,17 @@ The hub is also the **clock** for the whole rig (chrony, `chrony/studio-hub.conf
 | `audio.py` | Bounce uploads: songs and versions per take, resumable |
 | `scratch.py` | The hub mic: records every take, stamped with the hub's clock |
 | `editor_projects.py` | What the editor loads and saves for each song |
-| `auto_cut.py` | The automatic cut: rules on beats, movement and rough sections |
+| `ai_cut.py`, `ai_cut_prompts.py`, `ai_cut_place.py`, `gemini.py` | The smart cut: Gemini listens to the bounce and cuts the song; the prompts and schemas; its cuts placed on bars and beats; the AI Studio client |
+| `camera_tags.py` | What each camera shows (instruments, shot, note), now and per take |
 | `hand_sync.py` | Sync by hand from the editor |
 | `names.py` | Names given to cameras, phones and takes |
 | `health_history.py` | Recent health readings for the monitor's charts |
 | `lamp.py` | The recording light (Tasmota or ESPHome bulb) |
 | `static/hub/` | The hub page (Preact + htm): deck, monitor, cameras and archive views |
-| `static/editor/` | The editor (Preact + htm): Cut, Look and Title steps, and Sync mode |
+| `static/editor/` | The editor (Preact + htm): Cut, Look, Title and Story steps, and Sync mode |
 | `static/shared/` | What the two share: design tokens, icons, vendored libraries and fonts |
 | `static/phone.html` | The phone page (plain JS): `/phone` for handheld, `/phone/tripod` for phones in brackets |
-| `tests/` | Unit tests with fake cameras, phones and mic; `tests/editor/` tests the editor's JavaScript |
+| `tests/` | Unit tests with fake cameras, phones and mic; `tests/editor/` and `tests/hub/` test the editor's and the hub page's JavaScript |
 
 ### `ingest/`: the slow work
 
@@ -44,9 +45,10 @@ The hub is also the **clock** for the whole rig (chrony, `chrony/studio-hub.conf
 | `ingest.py` | The worker: ingest, drive handling and the job queue |
 | `phone_join.py` | A phone's first ingest step: its uploaded pieces joined into one recording, with the timing that lines it up with the Pis |
 | `audiosync.py` | Places a bounce on the take by matching it to the hub mic's recording |
-| `beats.py`, `motion.py` | Analysis for the automatic cut: beats and bars, movement per camera |
+| `beats.py`, `motion.py` | Beats and bars of each bounce (the smart cut places its cuts on them); movement per camera (still made with ingest; nothing reads it since the rule-based cut was removed) |
 | `thumbnails.py`, `proxies.py` | Timeline thumbnails and 540p editing copies, kept on the hub's SD card |
 | `edit_render.py` | Renders the editor's edit |
+| `camera_move.py` | Camera moves: a shot's slow push in, pull out or drift, in the render |
 | `story_render.py` | Its Instagram story: the same render, a 9:16 slice per camera, 1080x1920 |
 | `look_render.py`, `grade.py`, `title_render.py` | The look and the title in the render, matching the editor's preview |
 | `render.py` | The older quick mix: a new camera every 10 s |
@@ -92,12 +94,16 @@ The routes are all in `hubd/hubd.py`. None need a login. A request is answered o
 | `GET /api/snap/camN.jpg` | A still from a camera, with its settings |
 | `POST /api/camera/camN/settings` | Change a camera's focus, gain or colour gains |
 | `POST /api/picture` | The Pis' picture: the same gain and colour gains (`{"gain", "awb_gains": [red, blue]}`) for every Pi; idle or LIVE only |
+| `POST /api/snap/phones`, `GET /api/snap/phone/<id>.jpg` | Ask the phones for a still; fetch one |
+| `POST /api/phone/<id>/identify`, `POST /api/phone/<id>/reload` | Flash a phone's screen; reload its page between takes |
 | `POST /api/names` | Name a camera or take |
+| `POST /api/camera-tags`, `/api/camera-tags/instrument`, `/api/camera-tags/take` | A camera's role now; a new instrument to pick from; a camera's role in one take |
 | `POST /api/ingest/start`, `POST /api/drive/eject` | "ingest now"; eject the drive |
 | `POST /api/takes/<take>/delete` | Delete a take from the drive, the hub and the cameras |
 | `/api/audio/<take>/...` | Bounce upload (see `hubd/audio.py`) |
 | `POST /api/sync` | Run the automatic sync again |
-| `/api/editor/...` | The editor: project, save, sync by hand, waveform, Make video |
+| `/api/editor/...` | The editor: project, save, sync by hand, waveform, Make video and Make story |
+| `/api/ai-cut/...` | The smart cut: settings, models, a song's prompt preview, runs |
 | `POST /api/render` | The older quick mix (no button on the hub page) |
 | `GET /api/youtube` | Whether the hub is signed in to YouTube |
 | `GET /api/lamp`, `POST /api/lamp/preview` | Recording light status; show a look for a few seconds |
@@ -108,8 +114,8 @@ The routes are all in `hubd/hubd.py`. None need a login. A request is answered o
 
 It starts after 30 minutes with no take or live session, or when you press **ingest now**, and only with the `STUDIO` drive plugged in. Without the drive, Pi takes wait on the cameras. For each take and each camera, it does the steps below. Each step is saved, so it resumes after a pause, a crash or a pulled drive.
 
-1. **Pull** the take with `rsync` over SSH, from all cameras in parallel. The hub's key can only *read* the takes folder on the cameras. Phones' takes are already on the hub.
-2. **Check** the video against the camera's sha256.
+1. **Pull** the take with `rsync` over SSH, from all cameras in parallel. The hub's key can only *read* the takes folder on the cameras. A phone's take is already on the hub, in the pieces it uploaded: its first step (**Join** in the archive, `phone_join.py`) joins them into one recording and works out its timing against the hub clock.
+2. **Check** the video against the camera's sha256 (a phone's: its frame count against its manifest).
 3. **Convert** (the "conformed" step): copy the H.264 into a `.mov` without re-encoding, with **every frame at its real capture time** and a time-of-day timecode. This is the subtle part:
    - The sensor really runs at about 30.011 fps, and Wi-Fi hiccups occasionally drop frames.
    - Stamping every frame as exactly 1/30 s would drift about 1.3 s per hour against the studio audio, and each dropped frame would shift everything after it.
@@ -164,5 +170,5 @@ From the repo root. They need Python 3 with NumPy and Pillow, ffmpeg, and Node.j
 ```sh
 (cd hub/hubd   && python3 -m unittest discover -s tests)
 (cd hub/ingest && python3 -m unittest discover -s tests)
-(cd hub/hubd   && node --test tests/editor/*.test.mjs)
+(cd hub/hubd   && node --test tests/editor/*.test.mjs tests/hub/*.test.mjs)
 ```

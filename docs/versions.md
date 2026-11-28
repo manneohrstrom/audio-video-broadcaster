@@ -36,7 +36,7 @@ These are the versions verified working in Phase 1 (2026-11-14). Provisioning (A
 | chrony | 4.6.1-3+deb13u2 |
 | iperf3 | 3.18-2+deb13u2 |
 | python3 | 3.13.5-1 |
-| python3-opencv | 4.10.0+dfsg-5 (ArUco detection of the calibration card, Track B) |
+| python3-opencv | 4.10.0+dfsg-5 (focus help: `hub/hubd/sharpness.py`; until 2026-11-28 also the calibration card's ArUco markers) |
 | python3-numpy | 1:2.2.4+ds-1 (the editor's render, the shared grade maths, `hub/tools/add_overlay.py`; pinned and held 2026-11-17) |
 | python3-pil | 11.1.0-5+deb13u4 (the title sequence's cards, `hub/ingest/title_render.py`; pinned 2026-11-21) |
 | libraqm0 | 0.10.2-1 (Pillow's text shaping, for the title sequence) |

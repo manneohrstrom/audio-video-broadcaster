@@ -144,8 +144,8 @@ After STOP the hub does everything; your only step is pressing Eject and moving 
 Mismatched colour and brightness between angles is the most visible flaw in a multicam cut, and per-camera auto modes guarantee it. So every camera runs locked settings during a take, set once from the hub.
 
 - **White balance:** fixed gains (`--awbgains`), the same for every Pi, set by eye on the hub's cameras view to match the phones, which keep their own automatic white balance (user decision 2026-11-28, `docs/colour-plan.md`; until then each Pi calibrated itself from a card, `docs/phase4-plan.md` Track B).
-- **Exposure:** fixed shutter and gain (`--shutter`, `--gain`). 1/50 s (the default) lets in twice the light, which helps the small sensor, and gives softer motion blur; 1/100 s is crisper. Both are whole multiples of the 100 Hz flicker from UK mains lighting, so no banding.
-- **Focus:** a manual lens position per camera, set from a snapshot in the hub UI. Autofocus hunting mid-take is worse than slight softness, and the wide lens has deep depth of field. The Pis are fixed on the wall, so this is set once and kept; handheld phones use continuous autofocus, tripod phones lock focus (2026-11-16).
+- **Exposure:** fixed shutter and gain (`--shutter`, `--gain`). The shutter is 30 ms for every Pi, in takes and LIVE (`cam_shutter_us`, user decision 2026-11-21; it was 1/50 s): more light for the small sensor in a dim studio, and still a whole multiple of the 100 Hz flicker from UK mains lighting, so no banding. The gain is part of the Pis' shared picture. Tripod phones lock their exposure for each take at the same shutter; handheld phones stay automatic.
+- **Focus:** a manual lens position per camera, set from a snapshot in the hub UI. Autofocus hunting mid-take is worse than slight softness, and the wide lens has deep depth of field. The Pis are fixed on the wall, so this is set once and kept; phones use continuous autofocus, tripod and handheld alike (user, 2026-11-28).
 - **Profiles:** settings live on the hub per camera and are pushed when arming, so a moved camera keeps its look.
 - **Left out of v1:** HDR mode (limited to 30 fps and untested with sync) and lens-distortion correction (the editor can add it if needed).
 
@@ -198,11 +198,11 @@ Four phases, each ending in something usable. Phase 1 is a go/no-go on the two r
    - Gate: under one frame of offset after an hour, and 30 Mbps of combined live traffic without drops (two nodes at 15 Mbps each, standing in for six at 5 Mbps).
 2. **Phase 2, control.** Node agent (Python, systemd), hub API and web UI (REC/STOP, LIVE, status), chrony, mDNS, Ansible provisioning for nodes and hub. You get synced takes on SD and live feeds in OBS.
 3. **Phase 3, ingest.** Pull, rewrap with timecode, verify, lazy delete, exFAT swap-drive handling (mount on demand, Eject), optional network share and Mac auto-pull. You get the full loop from the REC button to files ready to edit.
-4. **Phase 4 and after.** Calibration and focus help, the recording light, phones as cameras, bounce upload and automatic sync, the editor and render, and YouTube upload. What was built is described in the [main README](../README.md); what was dropped is in [release-1.0.md](release-1.0.md).
+4. **Phase 4 and after.** Calibration (replaced by setting the picture by eye, 2026-11-28) and focus help, the recording light, phones as cameras, bounce upload and automatic sync, the editor and render, and YouTube upload. What was built is described in the [main README](../README.md); what was dropped is in [release-1.0.md](release-1.0.md).
 
 ### Editing
 
-The editor is our own (user decision 2026-11-15). It runs in the browser; the hub stores, cuts and renders. Its inputs all come from the rig: every camera on one clock and timecode, each camera's gaps and rough sections, the synced bounce, beats and movement. The automatic cut uses rules. Besides the YouTube video it makes Instagram stories: a 9:16 slice of the same video, placed per camera (user, 2026-11-24). See [editor-plan.md](editor-plan.md).
+The editor is our own (user decision 2026-11-15). It runs in the browser; the hub stores, cuts and renders. Its inputs all come from the rig: every camera on one clock and timecode, each camera's gaps and rough sections, the synced bounce, beats and movement. The cut is made by hand, or by the smart cut (Gemini listening to the bounce, user 2026-11-28, [ai-cut-plan.md](ai-cut-plan.md); it replaced the rule-based automatic cut), and a shot can have a slow camera move ([camera-moves.md](camera-moves.md)). Besides the YouTube video it makes Instagram stories: a 9:16 slice of the same video, placed per camera (user, 2026-11-24). See [editor-plan.md](editor-plan.md).
 
 One repository:
 

@@ -4,7 +4,7 @@
 
 Studio Multicam turns Raspberry Pi cameras and Android phones into a synchronised video rig for a home music studio. A Raspberry Pi 5, the *hub*, runs everything from a web page: it records every camera, collects the footage, lines up your studio mix, gives you a multicam editor in the browser, and renders the finished video. It can also send that video to YouTube as a private upload.
 
-There is no app to install and no cloud service in the middle. You record your sound as usual in your DAW (Logic, Reaper, Ableton and so on); this system does the pictures.
+There is no app to install and no cloud service in the middle (the YouTube upload and the smart cut, which uses Google's Gemini, are optional). You record your sound as usual in your DAW (Logic, Reaper, Ableton and so on); this system does the pictures.
 
 > [!NOTE]
 > **Version 1.0: the project is finished.** It was built for one studio and is shared in case it's useful. It is not a packaged product: setting it up takes some Linux, SSH and Ansible. See [Status and limits](#status-and-limits).
@@ -73,14 +73,15 @@ Everything below happens at **http://studio-hub.local/**. The page has four view
 
 1. **Set up.** In *cameras*, check the framing and save each Pi camera's focus. Then set the Pis' picture by eye with the *Pi picture* sliders (warmth, tint, brightness) until they look like the phones beside them; it's the same for all four and stays fixed during a take. For a phone, scan the QR code under *use a phone as a camera*; it sets its own colour (and a tripod phone locks its exposure at REC).
 2. **Record.** Start recording in your DAW, press **REC** on the deck, and clap once in view of the cameras as a fallback for syncing by hand. Play as many songs as you like, with the music audible to the hub's mic. Press **STOP** at the end.
-3. **Ingest.** Leave everything powered and the drive plugged in. After 30 minutes idle, or when you press **ingest now** in the archive, the hub copies each camera's video to the drive and checks it. Only then does the camera delete its own copy.
+3. **Ingest.** Leave everything powered and the drive plugged in. After 30 minutes idle, or when you press **ingest now** in the archive, the hub copies each camera's video to the drive and checks it (a phone's, uploaded to the hub during the take, is joined from its pieces first). Only then does the camera delete its own copy.
 4. **Add the mix.** Export each song from the DAW (a *bounce*) and upload it with **add a bounce** on the take. WAV, AIFF, FLAC, MP3 and M4A work. A newer mix of the same song becomes a new version.
 5. **Sync.** The hub finds the song in the room recording and lines it up. If it isn't sure, it says **needs sync**, and you drag the mix into place in the editor.
-6. **Edit.** Press **edit video**. The editor has three steps:
-   - **Cut:** start from an automatic cut on the beat, then choose which camera shows when.
+6. **Edit.** Press **edit video**. The editor has four steps:
+   - **Cut:** choose which camera shows when, from the first camera for the whole song, or press **Smart cut** to have Gemini listen to the mix and cut it (optional, needs a key). A shot can have a slow camera move (push in, pull out, drift).
    - **Look:** one filter and any effects for the whole song.
    - **Title:** an opening title, the players' names, and where the video starts and ends.
-7. **Make video.** The hub renders a 1080p30 file with your mix as the soundtrack and writes it to the drive. Rendering can take several times the length of the song. With YouTube set up, it then uploads the video as **private**, for you to check and publish.
+   - **Story:** a vertical 9:16 version for Instagram, with its own start and end.
+7. **Make video.** The hub renders a 1080p30 file with your mix as the soundtrack and writes it to the drive (**Make story** does the same for the vertical version, which is never uploaded). Rendering can take several times the length of the song. With YouTube set up, it then uploads the video as **private**, for you to check and publish.
 
 Recording always has priority: ingest, renders and uploads pause during a take or LIVE, and carry on afterwards.
 
@@ -209,6 +210,7 @@ Some things need a one-off step of their own:
 | LIVE in OBS | Add each camera as a media source: [runbook](docs/runbook.md#obs-live) |
 | Recording light | Join the bulb to Wi-Fi and set its address: [runbook](docs/runbook.md#recording-light-smart-bulb) |
 | YouTube | A one-time sign-in: [YouTube setup](docs/youtube-plan.md#setting-it-up-once-about-15-minutes) |
+| Smart cut | A Google AI Studio API key in a file `ai_studio_key` at the repo root (ignored by git); the hub deploy copies it to the hub. See [the smart cut](docs/ai-cut-plan.md). |
 
 ## Security
 
@@ -219,6 +221,7 @@ Some things need a one-off step of their own:
 - The installer gives the `studio` user passwordless sudo on every Pi.
 - The Chrome setting for phones and editing tells that browser to treat the hub's plain HTTP address as secure. Set it for that address only.
 - If you use YouTube, an upload-only login is stored on the hub.
+- If you use the smart cut, your AI Studio key is stored on the hub, and each run sends the song's mix to Google.
 
 ## Status and limits
 
@@ -229,7 +232,8 @@ Some things need a one-off step of their own:
 | Pi picture and focus on the cameras view, recording light | Working |
 | Editor and render | Working |
 | Automatic audio sync | Built and accurate on a test take; not proven on a full-band session |
-| Automatic cut | Built, using simple rules; not judged on a full-band session |
+| Smart cut | Built and used on real takes; each run uses Gemini credit (about $0.03 to $0.25 so far) |
+| Camera moves, stories | Working |
 | YouTube upload | Built; see the [setup and limits](docs/youtube-plan.md) |
 
 Limits to know about before you buy anything:
@@ -237,7 +241,7 @@ Limits to know about before you buy anything:
 - **1080p30 maximum.** That is the Zero 2 W's encoder limit.
 - **One to four Pi cameras tested.** It is designed for up to six, which hasn't been tried. At least one Pi camera is needed, as phones can't record on their own.
 - **Copying is slow.** The cameras' 2.4 GHz Wi-Fi means a long session can take hours to ingest.
-- **Phones match less well.** They use automatic exposure and white balance, and nothing colour-matches them to the Pi cameras.
+- **Colour is matched by eye.** Phones use their own automatic white balance; the Pi cameras share one setting, set by eye to look like them. When the light changes, set the Pis again. A phone carried around can still shift colour as it moves.
 - **The branding is built in.** The original band's name and logo, "Brockley Live", appear on the hub page, in the title sequence and in the optional border. Changing them means [editing the source](hub/README.md#branding).
 - **A fresh install is untested.** The playbooks grew with one rig and have not been run end to end on blank cards.
 
@@ -261,7 +265,7 @@ To run the tests on your computer (no Pi needed) you need Python 3 with NumPy an
 (cd node/camnode && python3 -m unittest discover -s tests)
 (cd hub/hubd     && python3 -m unittest discover -s tests)
 (cd hub/ingest   && python3 -m unittest discover -s tests)
-(cd hub/hubd     && node --test tests/editor/*.test.mjs)
+(cd hub/hubd     && node --test tests/editor/*.test.mjs tests/hub/*.test.mjs)
 ```
 
 ## License

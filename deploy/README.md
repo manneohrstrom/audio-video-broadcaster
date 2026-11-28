@@ -92,7 +92,7 @@ Then do the one-off steps for phones, the editor, OBS and YouTube listed in the 
 - **A second run should report `changed=0`.**
 - **There's a safety guard:** the first step asks the hub whether a take or live session is running and refuses to deploy if so. It runs whatever `--limit` you use, so the hub must be on. `-e force_deploy=true` overrides it; use that only if you're sure.
 - **Cameras can be off for a hub deploy:** with `--limit hub`, cameras that don't answer are skipped with a warning.
-- **Deleted files stay on the Pis:** the copy tasks don't remove files that have left the repo.
+- **Deleted files stay on the Pis:** the copy tasks don't remove files that have left the repo, except where a role removes an old module by name (as `hubd` does for the card calibration's).
 
 ## What's here
 
@@ -102,7 +102,7 @@ Then do the one-off steps for phones, the editor, OBS and YouTube listed in the 
 | `bootstrap.yml` | One-time passwordless sudo for a new Pi |
 | `inventory.yml` | The hosts |
 | `group_vars/all.yml` | Settings for every host, including pinned package versions |
-| `group_vars/hub.yml` | Hub packages and settings: ingest, phones' picture, mic, recording light, where the YouTube login is |
+| `group_vars/hub.yml` | Hub packages and settings: ingest, mic, recording light, where the YouTube login is |
 | `group_vars/nodes.yml` | Camera settings shared by all: shutter (takes and LIVE alike), bitrates, MediaMTX version |
 | `host_vars/camN.yml` | Each camera's starting gain, white balance and focus. The hub's settings (the Pi picture, each camera's focus) replace them at every take and LIVE. |
 | `roles/` | The building blocks, listed below |
