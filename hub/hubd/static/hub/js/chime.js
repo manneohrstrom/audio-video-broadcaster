@@ -38,11 +38,10 @@ const SOUNDS = {
   problem: () => playNotes([392, 262], { type: "triangle", step: 0.22, length: 0.3, volume: 0.35 }),
 };
 
-/** Every device's calibration entry, keyed so Pis and phones can't clash. */
+/** Every Pi camera's calibration entry (phones keep their automatic colour: docs/colour-plan.md). */
 function devicesOf(calibration) {
   const out = {};
   Object.entries(calibration.devices || {}).forEach(([name, entry]) => { out["cam:" + name] = entry; });
-  Object.entries(calibration.phones || {}).forEach(([name, entry]) => { out["phone:" + name] = entry; });
   return out;
 }
 

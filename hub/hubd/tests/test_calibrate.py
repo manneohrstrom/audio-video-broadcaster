@@ -402,37 +402,19 @@ class PhoneCalibrationTest(unittest.TestCase):
         self.hub = hubd.Hub(self.cfg, nodes=self.rig, clock=lambda: self.now[0], sleep=lambda s: None)
         self.body = {"device": "phone-pp01", "page": "abcdefgh1", "state": "ready"}
 
-    def test_poll_tells_the_phone_when_to_watch_and_its_mount(self):
+    def test_phones_are_not_calibrated(self):
+        """Phones keep their automatic colour (docs/colour-plan.md): the calibration lists the Pi
+        cameras only, the poll has nothing about the card, and a take keeps no phone calibration."""
         r = self.hub.phone_poll(self.body)
-        self.assertEqual((r["calib_watch"], r["mount"]), (False, "tripod"))
+        self.assertNotIn("calib_watch", r)
         self.hub.calibrator.page_open()
-        self.assertTrue(self.hub.phone_poll(self.body)["calib_watch"])
-        self.hub.phones.set_mount("phone-pp01", "handheld")
-        self.assertEqual(self.hub.phone_poll(self.body)["mount"], "handheld")
-        with self.assertRaises(ValueError):
-            self.hub.phones.set_mount("phone-pp01", "gimbal")
-        again = hubd.Hub(self.cfg, nodes=self.rig, sleep=lambda s: None)
-        self.assertEqual(again.phones.mounts, {"phone-pp01": "handheld"})
-
-    def test_phone_reports_and_take_keeps_its_record(self):
-        cal = self.hub.calibrator
-        self.hub.phone_poll(self.body)
-        self.assertEqual(cal.status()["phones"]["phone-pp01"]["status"], "waiting")
-        cal.phone_report("phone-pp01", {"status": "calibrating", "message": "hold the card still"})
-        self.assertEqual(cal.status()["phones"]["phone-pp01"]["status"], "calibrating")
-        with self.assertRaises(ValueError):
-            cal.phone_report("phone-pp01", {"status": "calibrated"})          # no record
-        cal.phone_report("phone-pp01", {"status": "calibrated", "record": {
-            "iso": 170, "k": 2850, "light_ok": True, "grey": [120, 119, 118], "patches": {"white": [140, 139, 138]}}})
-        self.assertEqual(cal.status()["phones"]["phone-pp01"]["message"], calibrate.UNEVEN_CARD)   # kept with the record
-        cal.phone_report("phone-pp01", {"status": "calibrated", "record": {"iso": 170, "k": 2850, "light_ok": True}})
-        st = cal.status()
-        self.assertEqual((st["seq"], st["phones"]["phone-pp01"]["iso"]), (2, 170))   # two reports
+        self.assertNotIn("calib_watch", self.hub.phone_poll(self.body))
+        self.assertNotIn("phones", self.hub.calibrator.status())
         self.hub.poll_once()
         self.hub.rec()
         self.hub.phone_poll(self.body)          # the phone is told to record
         s = self.hub.stop()
-        self.assertEqual(s["calibration"]["phone:phone-pp01"]["k"], 2850)
+        self.assertFalse([key for key in s["calibration"] if key.startswith("phone:")])
 
 
 class LiveCalibrationTest(unittest.TestCase):

@@ -82,8 +82,8 @@ class PhonesTest(unittest.TestCase):
         self.assertTrue(self.ph.have("20261116-100000", "phone1")["complete"])
         self.assertEqual(man["mount"], "tripod")                            # the hub's default
 
-    def test_the_manifest_records_the_mount_set_on_the_hub_page(self):
-        self.ph.set_mount("phone-k7q2", "handheld")
+    def test_the_manifest_records_the_page_the_phone_was_on(self):
+        self.poll(name="phone-k7q2", mode="handheld")                     # /phone: a handheld phone
         for part in ("phone-k7q2", "phone-k7q2-part2"):                    # a second part after a reload too
             chunks(self.ph, "20261116-100000", part)
             man = self.ph.finish("20261116-100000", part, {"clock": clock_samples(), "chunks": 3})
@@ -181,16 +181,17 @@ class PhonesTest(unittest.TestCase):
         with self.assertRaises(phones.PhoneError):
             self.ph.me("../x")
 
-    def test_tripod_page_means_focus_locked(self):
-        self.ph.set_mount("phone-aaaa", "handheld")
+    def test_the_page_decides_the_mount(self):
+        """user, 2026-11-28: /phone/tripod is a tripod phone, /phone a handheld one; it's kept."""
         self.poll(mode="handheld")
         self.assertEqual(self.ph.snapshot(None)["phone-aaaa"]["mount"], "handheld")
         self.now[0] += 10
-        r = self.poll(page="pageBBBBBBBB", mode="tripod", state="off")
-        self.assertEqual(r["mount"], "tripod")
+        self.poll(page="pageBBBBBBBB", mode="tripod", state="off")
+        self.assertEqual(self.ph.snapshot(None)["phone-aaaa"]["mount"], "tripod")
         self.assertEqual(self.ph.snapshot(None)["phone-aaaa"]["mode"], "tripod")
-        self.ph.set_mount("phone-aaaa", "handheld")             # the hub page can still change it
-        self.assertEqual(self.poll(page="pageBBBBBBBB", mode="tripod")["mount"], "handheld")
+        again = phones.Phones(self.cfg, clock=lambda: self.now[0])
+        self.assertEqual(again.mounts, {"phone-aaaa": "tripod"})
+        self.assertFalse(hasattr(self.ph, "set_mount"))         # no switch on the hub page any more
 
     def test_page_open_twice(self):
         self.poll()
@@ -233,18 +234,19 @@ class PhonesTest(unittest.TestCase):
         self.assertFalse(self.poll()["reload"])                              # once
         self.poll(page="pageBBBBBBBB")                                       # the reloaded page takes over at once
 
-    def test_automatic_picture_never_asks_for_the_card(self):
-        self.poll(state="ready", locked=False)
+    def test_phones_are_never_asked_for_the_card(self):
+        """Phones keep their automatic colour (docs/colour-plan.md): no picture mode, no card."""
+        r = self.poll(state="ready")
         snap = self.ph.snapshot(free_gb=100)["phone-aaaa"]
-        self.assertEqual(snap["picture"], "auto")
+        self.assertNotIn("picture", snap)
+        self.assertNotIn("calib_watch", r)
         self.assertEqual([p for p in snap["problems"] if "calibrated" in p or "card" in p], [])
 
     def test_problems_are_warnings(self):
-        self.ph.picture = "locked"                                           # "not calibrated" is this mode's warning
-        self.poll(charging=False, battery=30, visible="hidden", locked=False, rtt_ms=90, storage_free_gb=2)
+        self.poll(charging=False, battery=30, visible="hidden", rtt_ms=90, storage_free_gb=2)
         p = self.ph.snapshot(free_gb=3.0)["phone-aaaa"]["problems"]
         text = " | ".join(p)
-        for want in ("phone-aaaa not charging", "not in front", "not calibrated", "Wi-Fi slow", "hub has room for 0.4 h", "phone storage low"):
+        for want in ("phone-aaaa not charging", "not in front", "Wi-Fi slow", "hub has room for 0.4 h", "phone storage low"):
             self.assertIn(want, text)
         self.ph.given_name = lambda name: "Left wide"
         self.assertIn("Left wide not charging", " | ".join(self.ph.snapshot(free_gb=3.0)["phone-aaaa"]["problems"]))

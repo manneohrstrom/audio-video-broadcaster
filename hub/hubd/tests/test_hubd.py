@@ -633,11 +633,13 @@ class SnapshotTest(unittest.TestCase):
                 self.hub.still("cam1", auto=True)
         self.hub.still("cam1", auto=True)          # free again afterwards
 
-    def test_phone_picture_comes_from_the_config(self):
+    def test_phones_get_the_rigs_shutter(self):
+        """A tripod phone locks its exposure for a take at the Pis' shutter (docs/colour-plan.md)."""
         body = {"device": "phone-pp01", "page": "abcdefgh1", "state": "ready"}
-        self.assertEqual(self.hub.phone_poll(body)["picture"], "auto")      # the default
-        self.cfg["phone_picture"] = "locked"
-        self.assertEqual(self.hub.phone_poll(body)["picture"], "locked")
+        self.assertEqual(self.hub.phone_poll(body)["shutter_us"], 30000)      # the default
+        self.cfg["phone_shutter_us"] = 20000
+        self.assertEqual(self.hub.phone_poll(body)["shutter_us"], 20000)
+        self.assertNotIn("picture", self.hub.phone_poll(body))
 
     def test_phone_stills(self):
         ph = self.hub.phones

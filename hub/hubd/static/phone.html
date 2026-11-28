@@ -19,7 +19,7 @@
 <style>
   /* Layout: the viewfinder and the controls. Landscape (how the phone records) puts them side
      by side so every control is on screen without scrolling (user, 2026-11-17); portrait
-     stacks them. The script below only relies on the element ids and the mount radios. */
+     stacks them. The script below only relies on the element ids. */
   * { box-sizing: border-box; }
   body { font-size: 15px; min-height: 100dvh; }
   .cam { display: grid; grid-template-rows: auto 1fr; min-height: 100dvh; }
@@ -69,20 +69,13 @@
   input { font: inherit; width: 6.5em; color: var(--color-text); background: var(--color-well); border: 0; border-radius: 10px; padding: 7px 9px; box-shadow: var(--well-depth); }
   input:disabled { color: var(--color-text-muted); }
 
-  /* Tripod / handheld: the radios as a two-position switch */
-  #mountrow { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 3px; border-radius: 12px; background: var(--color-well); box-shadow: var(--well-depth); }
-  #mountrow label { display: grid; place-items: center; min-height: 38px; border-radius: 9px; color: var(--color-text-muted); font-weight: 500; cursor: pointer; }
-  #mountrow input { position: absolute; opacity: 0; pointer-events: none; }
-  #mountrow label:has(input:checked) { background: var(--color-cream); color: var(--color-well); box-shadow: var(--key-depth); }
-  #mountrow label:has(input:focus-visible) { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 
   .section-title { margin: 2px 0 0; font-weight: 600; }
   .section-title small { font-weight: 400; color: var(--color-text-muted); }
   #msg { margin: 0; color: var(--color-warning); white-space: pre-line; }
   #msg:empty { display: none; }
   #msg.err { color: var(--color-problem); }
-  .dim, #calstate { color: var(--color-text-muted); font-size: 13px; }
-  #calstate:empty { display: none; }
+  .dim { color: var(--color-text-muted); font-size: 13px; }
 
   /* Numbers: a display set into the body, two columns of name / value */
   .kv { display: grid; grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr); gap: 2px 10px; padding: 9px 12px; border-radius: var(--radius); background: var(--color-well); box-shadow: var(--well-depth); font-size: 13px; font-variant-numeric: tabular-nums; }
@@ -252,23 +245,9 @@
       <button id="disconnect" hidden title="Stop the camera, leave full screen and go back to the start">disconnect</button>
     </div>
     <p id="msg"></p>
-    <p class="dim" id="picturehelp"></p>
-    <div id="mountrow" role="radiogroup" aria-label="Focus">
-      <label title="On a tripod: focus measured once, then locked"><input type="radio" name="mount" value="tripod"> focus locked</label>
-      <label title="Handheld: the phone keeps refocusing"><input type="radio" name="mount" value="handheld"> focus follows</label>
-    </div>
-    <div id="calstate"></div>
     <div class="kv" id="stats"></div>
     <p class="dim help">REC and STOP come from the hub. Keep this page in front, the screen on and the phone plugged in.</p>
-    <details><summary>manual values</summary>
-      <div class="dim">exposure in 100 µs units: 200 = 1/50 s (the rig's shutter)</div>
-      <div class="row">
-        <label>exp <input id="exposureTime" type="number" value="200"></label>
-        <label>ISO <input id="iso" type="number"></label>
-        <label>WB K <input id="colorTemperature" type="number"></label>
-        <label>focus m <input id="focusDistance" type="number" step="0.01"></label>
-        <button id="lock">lock these</button>
-      </div>
+    <details><summary>camera details</summary>
       <pre id="caps"></pre>
     </details>
     <div id="cardtest" hidden>
@@ -305,7 +284,9 @@ const S = {
   name: "", nameEdited: false, starting: false, id: null, stream: null, track: null, state: "off", take: null, part: null, seq: 0, buf: [], bufFrames: [],
   encoded: 0, missing: 0, lastTs: null, pendingMeta: new Map(), encoder: null, encCfg: null, reader: null,
   clock: [], doneCmd: null, queue: [], uploaded: 0, bytesUp: 0, uploading: false, chunkDir: null,
-  battery: null, lastErr: "", hidden: 0, wake: null, opfs: null, maxGapMs: 0, lastArr: null, locked: false,
+  battery: null, lastErr: "", hidden: 0, wake: null, opfs: null, maxGapMs: 0, lastArr: null,
+  exposureLocked: false,  // a tripod phone's exposure, locked for the take (lockExposureAtRec)
+  shutterUs: 30000,       // the rig's shutter, from the hub
   model: null, storageFreeGb: null, rig: null, hubOk: false, recStart: 0,
   lastDone: null,         // {take, length_s, at}: the hub has every piece of this phone's last take
 };
@@ -373,14 +354,13 @@ function portrait() { const s = S.track && S.track.getSettings(); return !!s && 
 
 // Turned sideways, or back (user, 2026-11-21: no reloading a phone in a clamp): Chrome's
 // picture follows the screen only when the camera is opened again, so the page opens it
-// again by itself, between takes, and puts the locked picture back (calibration or manual
-// values). Checked on every rotation and every few seconds (a turn during a take is
+// again by itself, between takes, and sets its picture to automatic again. Checked on every rotation and every few seconds (a turn during a take is
 // handled when the take ends).
 let reopening = false;
 async function followOrientation() {
   // Not while the page is off screen: a locked screen turns the page round too, and Chrome
   // refuses the camera to a hidden page (2026-11-21, Pixel 3a: reopened, then refused).
-  if (reopening || S.state !== "ready" || !S.track || S.cal.running || document.visibilityState !== "visible") return;
+  if (reopening || S.state !== "ready" || !S.track || document.visibilityState !== "visible") return;
   reopening = true;
   try {
     await wait(700);                                        // let the rotation settle
@@ -396,9 +376,9 @@ async function followOrientation() {
     S.stream = stream; S.track = stream.getVideoTracks()[0];
     $("preview").srcObject = stream;
     $("preview").play().catch(() => {});
-    if (S.locked) await reapplyLock();
+    await pictureAuto();
     msg(portrait() ? TURN : "", portrait());
-    hublog({ev: "reopened", settings: S.track.getSettings(), locked: S.locked});
+    hublog({ev: "reopened", settings: S.track.getSettings()});
   } catch (e) {
     // The old camera is already stopped: say so instead of looking ready. The tripod page
     // starts it again by itself; the handheld page's start camera does.
@@ -410,16 +390,6 @@ async function followOrientation() {
     setState("off");
     msg("Camera: " + e.name + " " + e.message, true);
   } finally { reopening = false; }
-}
-/** The locked picture again on a newly opened camera: the values calibration or "lock these" left. */
-async function reapplyLock() {
-  const caps = S.track.getCapabilities ? S.track.getCapabilities() : {};
-  if (caps.exposureMode && num("iso")) await setC({exposureMode: "manual", exposureTime: num("exposureTime") || 200, iso: num("iso")});
-  if (caps.whiteBalanceMode && num("colorTemperature")) await setC({whiteBalanceMode: "manual", colorTemperature: num("colorTemperature")});
-  if (caps.focusMode) {
-    if (S.mount !== "handheld" && num("focusDistance") !== undefined) await setC({focusMode: "manual", focusDistance: num("focusDistance")});
-    else if (caps.focusMode.includes("continuous")) await setC({focusMode: "continuous"});
-  }
 }
 if (screen.orientation) screen.orientation.addEventListener("change", followOrientation);
 addEventListener("resize", followOrientation);
@@ -447,6 +417,7 @@ async function startCamera() {
   setState("ready"); msg("");
   if (portrait()) msg(TURN, true);
   showCaps(true);
+  pictureAuto().catch(e => hublog({ev: "picture_auto_err", err: String(e)}));
   wakeLock();
   if (navigator.getBattery) { try { S.battery = await navigator.getBattery(); } catch (e) {} }
   try { S.opfs = await navigator.storage.getDirectory(); } catch (e) { S.opfs = null; }
@@ -468,11 +439,10 @@ async function disconnect() {
   try { if (S.wake) await S.wake.release(); } catch (e) {}
   try { screen.orientation.unlock(); } catch (e) {}
   try { if (document.fullscreenElement) await document.exitFullscreen(); } catch (e) {}
-  Object.assign(S, {stream: null, track: null, wake: null, locked: false, lockedAtRec: false, id: null, hubOk: false, mount: null});
-  S.cal = {inView: false, running: false};
+  Object.assign(S, {stream: null, track: null, wake: null, exposureLocked: false, id: null, hubOk: false});
   setState("off");
   $("connect").hidden = false; $("disconnect").hidden = true;
-  $("stats").innerHTML = ""; calShow("");
+  $("stats").innerHTML = "";
   msg("Disconnected. Start the camera again to rejoin the rig.");
 }
 async function updateStorage() {
@@ -489,69 +459,25 @@ async function setC(c) {
   try { await S.track.applyConstraints({advanced: [c]}); return true; }
   catch (e) { hublog({ev: "apply_fail", c, err: String(e)}); return false; }
 }
-function num(id) { const v = parseFloat($(id).value); return isNaN(v) ? undefined : v; }
-const clamp = (v, r) => Math.min(r.max, Math.max(r.min, v));
-
-async function lockThese() {
-  const caps = S.track.getCapabilities ? S.track.getCapabilities() : {};
-  const r = [];
-  if (caps.exposureMode) r.push(await setC(Object.assign({exposureMode: "manual", exposureTime: num("exposureTime") || 200}, num("iso") ? {iso: num("iso")} : {})) ? "exposure ok" : "exposure FAILED");
-  if (caps.whiteBalanceMode) r.push(await setC({whiteBalanceMode: "manual", colorTemperature: num("colorTemperature") || 4500}) ? "WB ok" : "WB FAILED");
-  if (caps.focusMode && num("focusDistance") !== undefined) r.push(await setC({focusMode: "manual", focusDistance: num("focusDistance")}) ? "focus ok" : "focus FAILED");
-  S.locked = !r.some(x => x.includes("FAILED"));
-  showCaps(false);
-  msg(r.join(" · "));
-}
-/** After a take, a lock made at REC is released (as the Pis': it was for that take only);
- *  the next take measures again. A card calibration stays. */
-function releaseRecLock() {
-  if (!S.lockedAtRec) return;
-  S.locked = false; S.lockedAtRec = false;
-  allAuto().catch(() => {});
-}
-// The phones' picture, from the hub's config (phone_picture; user, 2026-11-21): "locked" (the card
-// calibrates, or the picture locks at REC) or "auto" (the phone's own automatic exposure and
-// white balance, also during a take: the studio's ~2200 K bulbs are warmer than Chrome's
-// manual white balance reaches). Focus follows the tripod/handheld switch either way.
-const PICTURE_HELP = {
-  auto: "Exposure and colour set themselves: no card needed.",
-  locked: "Show it the calibration card while the hub page is open: it locks its picture by itself. Without a card it locks itself when REC starts.",
-};
-function applyPicture(mode) {
-  mode = mode === "auto" ? "auto" : "locked";
-  const changed = mode !== S.picture;
-  S.picture = mode;
-  $("picturehelp").textContent = PICTURE_HELP[mode];
-  if (mode !== "auto" || !S.track || S.state !== "ready" || S.cal.running) return;
-  if (!changed && S.autoTrack === S.track) return;        // already automatic on this camera
-  S.autoTrack = S.track;
-  pictureAuto().then(() => hublog({ev: "picture_auto", settings: S.track.getSettings()}))
-               .catch(e => hublog({ev: "picture_auto_err", err: String(e)}));
-}
+// ---------- the picture (docs/colour-plan.md; user, 2026-11-28)
+// Colour: the phone's own automatic white balance, always. It is the rig's look (the Pi
+// cameras are calibrated to match it), and Chrome's manual white balance can't reach it under
+// the studio's ~2200 K bulbs: it stops at 2850 K, which leaves the picture as orange as the Pis'
+// were (measured on a Pixel 9a, 2026-11-28). Focus: continuous autofocus on both pages (a tripod
+// phone refocuses on the people as they move, a handheld one as it moves). Exposure: automatic,
+// except that a tripod phone locks it for each take (lockExposureAtRec).
 async function pictureAuto() {
   const caps = S.track.getCapabilities ? S.track.getCapabilities() : {};
-  const c = {};
-  if (caps.exposureMode) c.exposureMode = "continuous";
-  if (caps.whiteBalanceMode) c.whiteBalanceMode = "continuous";
-  if (caps.focusMode) {
-    if (S.mount !== "handheld" && num("focusDistance") !== undefined) Object.assign(c, {focusMode: "manual", focusDistance: num("focusDistance")});
-    else if (caps.focusMode.includes("continuous")) c.focusMode = "continuous";
-  }
-  await setC(c);
-  S.locked = false; S.lockedAtRec = false; S.cal.inView = false;
-  calShow("automatic picture");
-}
-async function allAuto() {
-  const caps = S.track.getCapabilities ? S.track.getCapabilities() : {};
-  const c = {};
-  if (caps.exposureMode) c.exposureMode = "continuous";
-  if (caps.whiteBalanceMode) c.whiteBalanceMode = "continuous";
-  if (caps.focusMode) c.focusMode = "continuous";
-  await setC(c);
-  S.locked = false;
+  // One at a time: a phone that refuses one of them (2026-11-28, a Pixel 9a refused the three
+  // together) still gets the others.
+  if (caps.exposureMode && caps.exposureMode.includes("continuous")) await setC({exposureMode: "continuous"});
+  if (caps.whiteBalanceMode && caps.whiteBalanceMode.includes("continuous")) await setC({whiteBalanceMode: "continuous"});
+  if (caps.focusMode && caps.focusMode.includes("continuous")) await setC({focusMode: "continuous"});
+  S.exposureLocked = false;
+  hublog({ev: "picture_auto", settings: S.track.getSettings()});
 }
 
-// Chrome doesn't report the live auto ISO, WB or focus, so measure the picture itself.
+// Chrome doesn't report the live auto exposure, so measure the picture itself.
 const cv = document.createElement("canvas");
 function grab(w = 160, h = 90, crop = 1) {
   const v = $("preview"); if (!v.videoWidth) return null;
@@ -561,104 +487,46 @@ function grab(w = 160, h = 90, crop = 1) {
   g.drawImage(v, (v.videoWidth - sw) / 2, (v.videoHeight - sh) / 2, sw, sh, 0, 0, w, h);
   return g.getImageData(0, 0, w, h).data;
 }
-function stats() {
-  const d = grab(); if (!d) return {y: 0, rb: 1};
-  let r = 0, gg = 0, b = 0; const n = d.length / 4;
-  for (let i = 0; i < d.length; i += 4) { r += d[i]; gg += d[i + 1]; b += d[i + 2]; }
-  return {y: (0.299 * r + 0.587 * gg + 0.114 * b) / n, rb: (r + 1) / (b + 1)};
+function brightness() {
+  const d = grab(); if (!d) return 0;
+  let y = 0;
+  for (let i = 0; i < d.length; i += 4) y += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+  return y / (d.length / 4);
 }
-async function avgStats(k = 3) { let y = 0, rb = 0; for (let i = 0; i < k; i++) { const s = stats(); y += s.y; rb += s.rb; await wait(100); } return {y: y / k, rb: rb / k}; }
-function sharpness() {
-  const w = 320, h = 180, d = grab(w, h, 1 / 6); if (!d) return 0;
-  const Y = new Float32Array(w * h);
-  for (let i = 0; i < w * h; i++) Y[i] = 0.299 * d[4 * i] + 0.587 * d[4 * i + 1] + 0.114 * d[4 * i + 2];
-  let s = 0, s2 = 0, n = 0;
-  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
-    const i = y * w + x, L = 4 * Y[i] - Y[i - 1] - Y[i + 1] - Y[i - w] - Y[i + w];
-    s += L; s2 += L * L; n++;
-  }
-  return s2 / n - (s / n) ** 2;
-}
-// Focus: contrast sweep over the lens range, then refine around the best. Returns a warning or "".
-async function focusSweep(caps, log) {
-  let focusWarn = "";
-  if (!caps.focusDistance) return focusWarn;
-    const r = caps.focusDistance, best = {d: null, s: -1};
-    // The lens takes a while to get there, and Chrome reports the requested distance, not
-    // the lens's. A fixed 350 ms wasn't enough on the Pixel 9a (2026-11-16): the first
-    // reading after a long jump still saw the old, sharp picture and won the sweep. So
-    // read until two readings in a row agree (or 2.5 s), and start the sweep from the
-    // near end with a longer wait.
-    const settled = async () => {
-      let prev = sharpness();
-      for (let t = 0; t < 2500; t += 150) {
-        await wait(150);
-        const s = sharpness();
-        if (Math.abs(s - prev) <= 0.1 * Math.max(s, prev, 1)) return (s + prev) / 2;
-        prev = s;
-      }
-      return prev;
-    };
-    const tryD = async d => { d = +clamp(d, r).toFixed(2); await setC({focusMode: "manual", focusDistance: d}); await wait(250);
-      const s = await settled(); log.steps.push({focus: d, s: Math.round(s)}); if (s > best.s) { best.s = s; best.d = d; } };
-    await setC({focusMode: "manual", focusDistance: r.min}); await wait(1000);
-    for (let i = 0; i <= 12; i++) { const d = r.min * Math.pow(r.max / r.min, i / 12); msg(`focusing … ${d.toFixed(2)} m`); await tryD(d); }
-    const f = Math.pow(r.max / r.min, 1 / 12);
-    // Refine: jump near the best first (a long jump back from the far end), then step out.
-    await setC({focusMode: "manual", focusDistance: +clamp(best.d / f, r).toFixed(2)}); await wait(1000);
-    for (const m of [1 / f, 1 / Math.sqrt(f), Math.sqrt(f), f]) await tryD(best.d * m);
-    await setC({focusMode: "manual", focusDistance: best.d}); await wait(400);
-    const check = await settled();
-    log.steps.push({focus_final: best.d, s: Math.round(check), best_s: Math.round(best.s)});
-    if (check < 0.5 * best.s) focusWarn = " · focus may be off: check the picture, or set focus m by hand";
-    $("focusDistance").value = best.d;
-  
-  return focusWarn;
-}
-// Lock at REC (user, 2026-11-17; as the Pis' "auto, then lock"): a phone the card hasn't
-// calibrated locks its picture when the take starts, quickly, before it records. Chrome
-// doesn't report the live auto values, so it measures the picture as the calibration does,
-// in fewer steps: shutter fixed at the rig's 1/50 s and ISO matched to auto's brightness,
-// the white-balance preset closest to auto's colour, and focus by the focus switch. The
-// phone joins the take a few seconds late; the render handles late starts.
-const REC_LOCK_PRESETS = [3000, 4000, 5000, 6500];
-async function lockAtRec() {
+async function averageBrightness(k = 3) { let y = 0; for (let i = 0; i < k; i++) { y += brightness(); await wait(100); } return y / k; }
+
+// A tripod phone's exposure for the take (user, 2026-11-28): when the take starts, the rig's
+// shutter (the Pis' too: the hub sends it) and the ISO that gives the brightness automatic
+// exposure had, so brightness and motion blur don't wander during the take; the colour stays
+// automatic. Released when the take ends. A handheld phone keeps automatic exposure: carried
+// from a dark corner to a lamp it would otherwise clip or go black. The phone joins the take
+// a second or two late; the render handles late starts.
+async function lockExposureAtRec() {
   const caps = S.track.getCapabilities ? S.track.getCapabilities() : {};
-  const startedAt = performance.now(), log = {steps: []};
-  const target = await avgStats(3);                        // auto's picture, as it is now
-  const exposure = num("exposureTime") || 200;
-  if (caps.exposureMode && caps.iso) {
-    let lo = caps.iso.min, hi = caps.iso.max, bestIso = null, bestErr = 1e9;
-    for (let i = 0; i < 5; i++) {
-      const iso = Math.round(Math.sqrt(lo * hi));
-      await setC({exposureMode: "manual", exposureTime: exposure, iso}); await wait(400);
-      const st = await avgStats(1); log.steps.push({iso, y: +st.y.toFixed(1)});
-      const err = Math.abs(st.y - target.y);
-      if (err < bestErr) { bestErr = err; bestIso = iso; }
-      if (err < 0.05 * target.y) break;
-      if (st.y < target.y) lo = iso; else hi = iso;
-    }
-    await setC({exposureMode: "manual", exposureTime: exposure, iso: bestIso});
-    $("iso").value = bestIso;
+  if (!caps.exposureMode || !caps.exposureMode.includes("manual") || !caps.iso || !caps.exposureTime) return;
+  const startedAt = performance.now(), steps = [];
+  const exposureTime = Math.min(caps.exposureTime.max, Math.max(caps.exposureTime.min, S.shutterUs / 100));   // Chrome's unit: 100 µs
+  const target = await averageBrightness(3);
+  let lo = caps.iso.min, hi = caps.iso.max, bestIso = null, bestErr = Infinity;
+  for (let i = 0; i < 6; i++) {
+    const iso = Math.round(Math.sqrt(lo * hi));
+    await setC({exposureMode: "manual", exposureTime, iso}); await wait(400);
+    const y = await averageBrightness(1);
+    steps.push({iso, y: +y.toFixed(1)});
+    const err = Math.abs(y - target);
+    if (err < bestErr) { bestErr = err; bestIso = iso; }
+    if (err < 0.05 * target) break;
+    if (y < target) lo = iso; else hi = iso;
   }
-  if (caps.whiteBalanceMode && caps.colorTemperature) {
-    const range = caps.colorTemperature; let bestK = null, bestD = 1e9;
-    for (const k of REC_LOCK_PRESETS.filter(k => k >= range.min && k <= range.max)) {
-      await setC({whiteBalanceMode: "manual", colorTemperature: k}); await wait(350);
-      const st = await avgStats(1); log.steps.push({k, rb: +st.rb.toFixed(3)});
-      const d = Math.abs(Math.log(st.rb / target.rb));
-      if (d < bestD) { bestD = d; bestK = k; }
-    }
-    if (bestK) { await setC({whiteBalanceMode: "manual", colorTemperature: bestK}); $("colorTemperature").value = bestK; }
-  }
-  let focus = "follows";
-  if (S.mount !== "handheld" && caps.focusMode) {
-    if (num("focusDistance") !== undefined) { await setC({focusMode: "manual", focusDistance: num("focusDistance")}); focus = "locked"; }
-    else if (caps.focusMode.includes("single-shot")) { await setC({focusMode: "single-shot"}); focus = "focused once"; }
-    else focus = "follows (no focus measured: show it the card next time)";
-  }
-  S.locked = true; S.lockedAtRec = true;
-  hublog({ev: "lock_at_rec", ms: Math.round(performance.now() - startedAt), focus, log, settings: showCaps(false).set});
+  await setC({exposureMode: "manual", exposureTime, iso: bestIso});
+  S.exposureLocked = true;
+  hublog({ev: "exposure_lock", ms: Math.round(performance.now() - startedAt), exposure_time: exposureTime, iso: bestIso,
+          target_y: +target.toFixed(1), steps, settings: S.track.getSettings()});
+}
+async function releaseExposure() {
+  if (!S.exposureLocked) return;
+  S.exposureLocked = false;
+  await setC({exposureMode: "continuous"});
 }
 
 async function wakeLock() {
@@ -686,11 +554,9 @@ async function startRec(takeId, part) {
                     uploaded: 0, bytesUp: 0, clock: [], hidden: 0, maxGapMs: 0, lastArr: null, queue: [], lastErr: ""});
   S.pendingMeta.clear();
   setState("recording");
-  if (!S.locked && S.picture !== "auto") {                 // not calibrated: lock the picture first
-    msg("Not calibrated: locking the picture before recording…");
-    try { await lockAtRec(); } catch (e) { hublog({ev: "lock_at_rec_err", err: String(e)}); }
+  if (TRIPOD) {                                            // a tripod phone holds its exposure through the take
+    try { await lockExposureAtRec(); } catch (e) { hublog({ev: "exposure_lock_err", err: String(e)}); }
     if (S.state !== "recording") return;                   // the take stopped meanwhile
-    msg("");
   }
   await pingBurst(8);
   const ts = S.track.getSettings();
@@ -704,7 +570,7 @@ async function startRec(takeId, part) {
   const proc = new MediaStreamTrackProcessor({track: S.track.clone()});
   S.reader = proc.readable.getReader();
   S.recStart = performance.now();
-  hublog({ev: "rec", settings: S.settingsAtRec, encoder: S.encCfg, locked: S.locked, picture: S.picture});
+  hublog({ev: "rec", settings: S.settingsAtRec, encoder: S.encCfg, exposure_locked: S.exposureLocked});
   readLoop().catch(e => { S.lastErr = "capture: " + e.message; hublog({ev: "capture_err", err: String(e)}); });
 }
 async function readLoop() {
@@ -775,7 +641,7 @@ async function pump() {
 function finishBody() {
   return {label: shownName(), clock: S.clock, settings: S.settingsAtRec, settings_end: S.track && S.track.getSettings(), encoder: S.encCfg, chunks: S.seq,
           info: {model: S.model, ua: navigator.userAgent, battery: S.battery && {level: S.battery.level, charging: S.battery.charging}},
-          stats: {encoded: S.encoded, missing: S.missing, max_arrival_gap_ms: Math.round(S.maxGapMs), hidden: S.hidden, locked: S.locked}};
+          stats: {encoded: S.encoded, missing: S.missing, max_arrival_gap_ms: Math.round(S.maxGapMs), hidden: S.hidden, exposure_locked: S.exposureLocked}};
 }
 async function stopRec() {
   if (S.state !== "recording") return;
@@ -790,7 +656,7 @@ async function stopRec() {
   while (S.queue.length || S.uploading) { pump(); await wait(500); }
   await finish(S.take, S.part, body, S.chunkDir ? S.take + "_" + S.part : null);
   setState("ready");
-  releaseRecLock();
+  releaseExposure().catch(() => {});
   updateStorage();
 }
 async function finish(take, part, body, opfsName) {
@@ -847,7 +713,7 @@ async function pollHub() {
   const st = {device: DEVICE, mode: TRIPOD ? "tripod" : "handheld", page: PAGE, state: S.state, take: S.take, part: S.part, frames: S.encoded, dropped: S.missing,
               queue: S.queue.length, uploaded: S.uploaded, battery: S.battery && Math.round(S.battery.level * 100),
               charging: S.battery ? S.battery.charging : null, rtt_ms: bestRtt() && Math.round(bestRtt()),
-              visible: document.visibilityState, done_cmd: S.doneCmd, err: S.lastErr, locked: S.locked, model: S.model,
+              visible: document.visibilityState, done_cmd: S.doneCmd, err: S.lastErr, exposure_locked: S.exposureLocked, model: S.model,
               storage_free_gb: S.storageFreeGb && +S.storageFreeGb.toFixed(1),
               settings: S.track && (({iso, exposureTime, colorTemperature, focusDistance}) => ({iso, exposureTime, colorTemperature, focusDistance}))(S.track.getSettings())};
   try {
@@ -863,9 +729,7 @@ async function pollHub() {
     if (!S.nameEdited && document.activeElement !== $("name")) $("name").value = S.name;
     if (j.identify) identify();
     if (j.reload && (S.state === "ready" || S.state === "off") && !S.queue.length) { location.reload(); return; }
-    applyMount(j.mount);
-    applyPicture(j.picture);
-    S.calWatch = !!j.calib_watch;
+    if (j.shutter_us) S.shutterUs = j.shutter_us;
     if (j.snap && S.state === "ready") sendSnap().catch(e => hublog({ev: "snap_err", err: String(e)}));
     if (j.cmd && j.cmd.id !== S.doneCmd) {
       S.doneCmd = j.cmd.id;
@@ -890,7 +754,7 @@ setInterval(() => {
     ["take", S.take ? S.take + (S.part && S.part !== S.id ? " · " + S.part : "") : "–"],
     ["frames", S.encoded + (S.missing ? `  (${S.missing} dropped)` : "")],
     ["upload", `${S.uploaded} pieces · ${(S.bytesUp / 1e6).toFixed(0)} MB${S.queue.length ? " · " + S.queue.length + " waiting" : ""}`],
-    ["picture", S.picture !== "locked" ? "automatic" : S.locked ? (S.lockedAtRec ? "locked at REC" : "locked") : "locks itself at REC"],
+    ["picture", !TRIPOD ? "automatic" : S.exposureLocked ? "colour automatic · exposure locked for the take" : "automatic · exposure locks at REC"],
     ["battery", S.battery ? Math.round(S.battery.level * 100) + "%" + (S.battery.charging ? " charging" : " <b style='color:var(--warn)'>not charging</b>") : "–"],
     ["clock", bestRtt() ? "round trip " + bestRtt().toFixed(0) + " ms" : "–"],
   ];
@@ -1095,129 +959,6 @@ if (TRIPOD) {
   document.addEventListener("visibilitychange", autoStart);
 }
 
-// ---------- calibration by showing the card (Track B). While the hub watches (a hub page is
-// open) and this phone is idle, it reads a frame every ~1.5 s through the hub's card reader.
-// When the card appears it calibrates itself: the white-balance preset nearest neutral
-// (Chrome only offers presets: spike B-S6), then ISO at 1/50 s so the grey is mid-grey,
-// then focus (tripod: one sweep, locked; handheld: continuous autofocus). The readings go
-// to the hub for the editor, which removes the colour cast the presets leave.
-const TARGET = 119, linv = v => Math.pow(Math.max(v, 0.5) / 255, 2.2);
-S.cal = {inView: false, running: false};
-function calShow(t) { $("calstate").textContent = t || ""; }
-// The phone may be in another room from the hub page, so it signals a finished calibration
-// itself (user, 2026-11-16): the hub page's chime, and two white flashes of the screen,
-// which also work when the browser won't play sound (it needs a tap on the page first).
-let calAudio = null;
-document.addEventListener("pointerdown", () => {
-  try { calAudio = calAudio || new AudioContext(); calAudio.resume(); } catch (e) {}
-}, {once: true});
-function signalCalibrated() {
-  try {
-    if (calAudio && calAudio.state === "running") {
-      [880, 1320].forEach((frequency, i) => {
-        const tone = calAudio.createOscillator(), gain = calAudio.createGain(), at = calAudio.currentTime + i * 0.15;
-        tone.frequency.value = frequency;
-        gain.gain.setValueAtTime(0.25, at);
-        gain.gain.exponentialRampToValueAtTime(0.001, at + 0.4);
-        tone.connect(gain).connect(calAudio.destination);
-        tone.start(at);
-        tone.stop(at + 0.4);
-      });
-    }
-  } catch (e) {}
-  const flash = document.getElementById("calflash") || document.body.appendChild(Object.assign(document.createElement("div"), {id: "calflash"}));
-  [0, 400].forEach(delay => {
-    setTimeout(() => flash.classList.add("on"), delay);
-    setTimeout(() => flash.classList.remove("on"), delay + 220);
-  });
-}
-async function calReport(status, message, record) {
-  if (status === "calibrated") signalCalibrated();
-  calShow(status === "calibrated" ? "✓ calibrated" + (message ? " · " + message : "") : (message || (status === "waiting" ? "waiting for the card" : status)));
-  try { await fetch("/api/calib/phone/" + S.id, {method: "POST", body: JSON.stringify({status, message, record})}); } catch (e) {}
-}
-function applyMount(m) {
-  if (!m || m === S.mount) return;
-  S.mount = m;
-  document.querySelectorAll('input[name=mount]').forEach(r => r.checked = r.value === m);
-  if (S.track && S.state === "ready" && !S.cal.running) {
-    const caps = S.track.getCapabilities();
-    if (m === "handheld" && caps.focusMode && caps.focusMode.includes("continuous")) setC({focusMode: "continuous"});
-    else if (m === "tripod" && num("focusDistance") !== undefined) setC({focusMode: "manual", focusDistance: num("focusDistance")});
-  }
-}
-document.querySelectorAll('input[name=mount]').forEach(r => r.onchange = () => {
-  if (S.id) fetch(`/api/phone/${S.id}/mount`, {method: "POST", body: JSON.stringify({mount: r.value})});
-});
-function stillReady() { if (S.state !== "ready") throw new Error("stopped: the rig started a take"); }
-async function calWatchTick() {
-  if (!S.calWatch || S.picture === "auto" || S.state !== "ready" || S.cal.running || !S.id || !$("preview").videoWidth) return;
-  let m;
-  try { m = await cardShot(); } catch (e) { return; }
-  if (!m.grey) { S.cal.inView = false; if (!S.locked || !S.cal.done) calShow("waiting for the card"); return; }
-  if (S.cal.inView) return;                  // still in view since the last calibration
-  if (m.marker_px < 30) return calReport("waiting", "bring the card closer");
-  if (m.grey_spread > 14) return calReport("waiting", "tilt the card: a light is reflecting on it");
-  phoneCalibrate().catch(() => {});
-}
-async function phoneCalibrate() {
-  S.cal.running = true;
-  const caps = S.track.getCapabilities(), log = {steps: []};
-  try {
-    await calReport("calibrating", "hold the card still");
-    // 1. white balance: try each preset once (Chrome snaps the Kelvin value), keep the most neutral
-    let best = null; const seen = new Set();
-    await setC({exposureMode: "continuous"});
-    if (caps.whiteBalanceMode && caps.whiteBalanceMode.includes("manual") && caps.colorTemperature) {
-      const r = caps.colorTemperature;
-      for (const k of [2850, 3000, 3500, 4000, 4250, 4600, 5000, 5500, 6000, 6500, 7000].filter(k => k >= r.min && k <= r.max)) {
-        stillReady();
-        await setC({whiteBalanceMode: "manual", colorTemperature: k}); await wait(400);
-        const snapped = S.track.getSettings().colorTemperature;
-        if (seen.has(snapped)) continue;
-        seen.add(snapped); await wait(500);
-        const m = await cardRead(6), rb = linv(m.grey[0]) / linv(m.grey[2]);
-        log.steps.push({k: snapped, grey: m.grey});
-        if (!best || Math.abs(Math.log(rb)) < Math.abs(Math.log(best.rb))) best = {k: snapped, rb};
-      }
-      await setC({whiteBalanceMode: "manual", colorTemperature: best.k});
-      $("colorTemperature").value = best.k;
-    }
-    // 2. exposure: 1/50 s, ISO scaled until the grey is mid-grey (gain is linear)
-    let iso = clamp(Math.round(num("iso") || 400), caps.iso), m = null, lightOk = true;
-    for (let i = 0; i < 4; i++) {
-      stillReady();
-      await setC({exposureMode: "manual", exposureTime: 200, iso}); await wait(900);
-      m = await cardRead(6);
-      const g = m.grey[1], err = linv(g) / linv(TARGET);
-      log.steps.push({iso, grey: m.grey});
-      if (Math.abs(err - 1) <= 0.08) break;
-      let next = Math.max(...m.grey) >= 250 ? iso / 2 : iso / err;
-      lightOk = next <= caps.iso.max;
-      next = Math.round(clamp(next, caps.iso));
-      if (next === iso) break;
-      iso = next;
-    }
-    $("iso").value = iso; $("exposureTime").value = 200;
-    // 3. focus
-    let focusWarn = "";
-    if (S.mount === "handheld") { if (caps.focusMode && caps.focusMode.includes("continuous")) await setC({focusMode: "continuous"}); }
-    else if (num("focusDistance") === undefined) { await calReport("calibrating", "focusing: hold still"); focusWarn = await focusSweep(caps, log); }
-    stillReady();
-    m = await cardRead(6);
-    S.locked = true; S.lockedAtRec = false; S.cal.inView = true; S.cal.done = true;
-    const record = {iso, k: best ? best.k : null, exposure_us: 20000, grey: m.grey, patches: m.patches,
-                    marker_px: m.marker_px, light_ok: lightOk, mount: S.mount || "tripod", model: S.model,
-                    focus_m: S.mount === "handheld" ? null : num("focusDistance")};
-    await calReport("calibrated", (lightOk ? "" : "not enough light: ISO at maximum") + focusWarn, record);
-    hublog({ev: "calibrate", log, record});
-    showCaps(false);
-  } catch (e) {
-    await calReport("waiting", e.message === "card not found" ? "the card moved out of view: show it again" : e.message);
-  } finally { S.cal.running = false; }
-}
-setInterval(() => calWatchTick().catch(() => {}), 1500);
-
 // Snapshot page (Track B): a still of what this phone sees, when the hub asks.
 async function sendSnap() {
   const v = $("preview"); if (!v.videoWidth || S.sendingSnap) return;
@@ -1301,7 +1042,6 @@ if (new URLSearchParams(location.search).get("test") === "card") $("cardtest").h
 $("cardgo").onclick = cardTest;
 $("connect").onclick = startCamera;
 $("disconnect").onclick = disconnect;
-$("lock").onclick = lockThese;
 </script>
 </body>
 </html>

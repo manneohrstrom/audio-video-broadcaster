@@ -3,24 +3,24 @@
 import { html } from "shared/html.js";
 import { Icon } from "shared/icons.js";
 import { fmt, hms, shownMode, when } from "../format.js";
-import { identifyPhone, reloadPhone, setPhoneMount } from "../api.js";
+import { identifyPhone, reloadPhone } from "../api.js";
 import { Trends } from "./Trend.js";
 import { EditableName, cameraName, givenCameraName } from "../names.js";
 
-/** Calibration (Phase 4 Track B): each camera waits for the card and calibrates itself. */
-function CalibrationLine({ entry, watching, phone }) {
+/** Calibration (Phase 4 Track B): each Pi camera waits for the card and calibrates itself.
+ *  Phones aren't calibrated: they keep their automatic colour (docs/colour-plan.md). */
+function CalibrationLine({ entry, watching }) {
   if (!entry) return null;
   const at = entry.at ? when(entry.at) : "";
-  const values = phone ? ` · ISO ${entry.iso} · ${entry.k} K`
-    : entry.gain ? ` · gain ${entry.gain.toFixed(1)} · WB ${entry.awb_gains.map(x => x.toFixed(2)).join("/")}`
+  const values = entry.gain ? ` · gain ${entry.gain.toFixed(1)} · WB ${entry.awb_gains.map(x => x.toFixed(2)).join("/")}`
       + (entry.light_k ? ` · light ≈ ${entry.light_k} K` : "")
       + (entry.highlights_limited ? " · gain lowered to keep the highlights" : "") : "";
   let text, tone = "";
   if (entry.status === "calibrating") { text = "calibrating…"; tone = "warn"; }
-  else if (entry.at && (phone || entry.status === "calibrated" || entry.status === "waiting")) {
+  else if (entry.at && (entry.status === "calibrated" || entry.status === "waiting")) {
     text = `✓ calibrated ${at}${values}` + (entry.status === "waiting" && watching ? " · show the card to recalibrate" : "");
     tone = "good";
-  } else text = watching ? `Waiting for the card: show it to this ${phone ? "phone" : "camera"}` : "Not calibrated" + (entry.at ? ` (last ${at})` : "");
+  } else text = watching ? "Waiting for the card: show it to this camera" : "Not calibrated" + (entry.at ? ` (last ${at})` : "");
   return html`<p class=${"calibration " + tone}>${text}${entry.message && html` <span class="warn">${entry.message}</span>`}</p>`;
 }
 
@@ -103,7 +103,7 @@ function CameraPanel({ name, node, calibration, history, names, say, refresh }) 
   <//>`;
 }
 
-function PhonePanel({ id, phone, calibration, onChange, names, say, refresh }) {
+function PhonePanel({ id, phone, names, say, refresh }) {
   const name = cameraName(names, id, phone.label);
   const heading = html`<${DeviceName} id=${id} label=${phone.label} names=${names} say=${say} refresh=${refresh} />`;
   if (!phone.online) {
@@ -114,9 +114,12 @@ function PhonePanel({ id, phone, calibration, onChange, names, say, refresh }) {
   const recording = st.state === "recording";
   const settings = st.settings || {};
   const mode = recording ? "● rec" : { ready: "ready", off: "camera off", finishing: "finishing", uploading: "uploading" }[st.state] || st.state || "–";
-  const automatic = phone.picture !== "locked";      // then there's no card and no lock
   const canReload = (st.state === "ready" || st.state === "off") && !st.queue;
-  async function mount(choice) { await setPhoneMount(id, choice).catch(() => {}); onChange(); }
+  // The picture (docs/colour-plan.md): automatic colour and focus on every phone; a tripod
+  // phone locks its exposure for each take (exposure_locked while it records).
+  const tripod = phone.mode === "tripod";
+  const picture = !tripod ? "automatic" : st.exposure_locked
+    ? `colour automatic · exposure locked · ISO ${settings.iso ?? "–"}` : "automatic · exposure locks at REC";
   async function act(call, done) {
     try { await call(id); say(done); } catch (error) { say(error.message, true); }
   }
@@ -127,18 +130,11 @@ function PhonePanel({ id, phone, calibration, onChange, names, say, refresh }) {
       st.take && ["take", `${st.take} · ${st.frames ?? 0} fr`],
       st.take && ["dropped", st.dropped ? `${st.dropped} frames` : "0", st.dropped ? "bad" : "good"],
       st.take && ["upload", `${st.uploaded ?? 0} pieces · ${st.queue ? st.queue + " waiting" : "up to date"}`, st.queue ? "warn" : ""],
-      automatic ? ["picture", "automatic"] : ["picture", st.locked ? `locked · ISO ${settings.iso ?? "–"} · ${settings.colorTemperature ?? "–"} K` : "not calibrated: locks itself at REC", st.locked ? "" : "warn"],
+      ["picture", picture],
       ["battery", `${st.battery ?? "–"}%${st.charging ? " · charging" : st.charging === false ? " · not charging" : ""}`, st.charging === false ? "bad" : ""],
       ["clock", st.rtt_ms != null ? `round trip ${st.rtt_ms} ms` : "–"],
       ["model", st.model || "–"],
     ]} />
-    ${!automatic && html`<${CalibrationLine} entry=${(calibration.phones || {})[id]} watching=${calibration.watching} phone />`}
-    ${!recording && html`<div class="segmented" role="group" aria-label="Focus">
-      ${["tripod", "handheld"].map(choice => html`
-        <button aria-pressed=${String((phone.mount || "tripod") === choice)} onClick=${() => mount(choice)}
-                title=${choice === "tripod" ? "On a tripod: focus measured once, then locked" : "Handheld: the phone keeps refocusing"}>
-          ${choice === "tripod" ? "focus locked" : "focus follows"}</button>`)}
-    </div>`}
     ${(phone.problems || []).length > 0 && !recording && html`<p class="note warn">${phone.problems.join(" · ")}</p>`}
     <div class="phone-keys">
       <button class="key small" onClick=${() => act(identifyPhone, `${name}: its screen flashes for a few seconds.`)}
@@ -159,6 +155,6 @@ export function Monitor({ status, history, say, refreshStatus }) {
       ${Object.entries(status.nodes || {}).map(([name, node]) =>
         html`<${CameraPanel} key=${name} name=${name} node=${node} calibration=${calibration} history=${history} ...${naming} />`)}
       ${Object.entries(status.phones || {}).map(([id, phone]) =>
-        html`<${PhonePanel} key=${id} id=${id} phone=${phone} calibration=${calibration} onChange=${() => {}} ...${naming} />`)}
+        html`<${PhonePanel} key=${id} id=${id} phone=${phone} ...${naming} />`)}
     </section>`;
 }

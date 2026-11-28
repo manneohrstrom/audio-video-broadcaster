@@ -11,7 +11,15 @@ So a phone that opens late, reloads, or loses Wi-Fi for a while catches up by
 itself, and phones never block or slow REC/STOP.
 
 Two pages, one phone: /phone (handheld, the full page) and /phone/tripod (a dark screen
-for a phone left in a bracket, set up from the hub page: name, identify, reload).
+for a phone left in a bracket, set up from the hub page: name, identify, reload). The page
+decides the mode (user, 2026-11-28): it's kept as the phone's mount, which goes into its
+take metadata (the smart cut's camera table says "handheld (it shakes)").
+
+Picture (docs/colour-plan.md, user 2026-11-28): every phone keeps its own automatic white
+balance (the rig's look: the Pi cameras are calibrated to match it) and continuous
+autofocus; a tripod phone locks its exposure for each take at the rig's shutter
+(phone_shutter_us, the Pis' cam_shutter_us), a handheld one keeps automatic exposure. The
+page does all of it; the hub only tells it the shutter.
 
 Footage: the page uploads ~2 s chunks (H.264 Annex B + frame timestamps) while it
 records, to <phones_dir>/<take>/<phone>/chunks/. At finish the chunks are joined
@@ -221,13 +229,11 @@ class Phones:
         self.uploaded = {}      # take_id -> video bytes received (record-time estimate)
         self.snaps = {}         # name -> (jpeg, time): latest still for the snapshot page
         self.snap_wanted = 0.0  # phones send a still on their next poll until then
-        self.picture = cfg.get("phone_picture", "auto")     # "auto", or "locked" (card, or a lock at REC)
-        self.calib_watch = lambda: False    # set by hubd: is the hub watching for the card?
         self.given_name = lambda name: None  # set by hubd: the name given on the hub page
         self.mounts_path = os.path.join(self.dir, "mounts.json")
         try:
             with open(self.mounts_path) as f:
-                self.mounts = json.load(f)  # name -> "tripod" | "handheld"
+                self.mounts = json.load(f)  # name -> "tripod" | "handheld": the page it was last on
         except (OSError, ValueError):
             self.mounts = {}
         self.identify_until = {}    # device id -> time: flash its screen until then
@@ -260,8 +266,8 @@ class Phones:
                 raise PhoneError("this phone's page is already open in another tab: close one")
             if not p or p["page"] != page:
                 p = self.phones[name] = {"page": page, "cmd": None}
-                if mode == "tripod" and self.mounts.get(name) != "tripod":   # a tripod page means focus locked
-                    self.mounts[name] = "tripod"
+                if self.mounts.get(name) != mode:          # the page decides: /phone/tripod or /phone
+                    self.mounts[name] = mode
                     write_json(self.mounts_path, self.mounts)
             p["seen"], p["status"], p["mode"] = now, body, mode
             if p["cmd"] and body.get("done_cmd") == p["cmd"]["id"]:
@@ -281,9 +287,7 @@ class Phones:
             if reload:
                 p["released"] = True        # its next page may take over at once
             return {"id": name, "cmd": p["cmd"], "rig": rig, "hub_ns": time.time_ns(), "snap": want_snap,
-                    "mount": self.mounts.get(name, "tripod"),
-                    "identify": now < self.identify_until.get(name, 0), "reload": reload,
-                    "calib_watch": rig.get("state") == "idle" and self.calib_watch()}
+                    "identify": now < self.identify_until.get(name, 0), "reload": reload}
 
     @staticmethod
     def me(name):
@@ -328,15 +332,6 @@ class Phones:
         now = self.clock()
         with self.lock:
             return sorted(n for n, p in self.phones.items() if now - p["seen"] < 120)
-
-    def set_mount(self, name, mount):
-        """Tripod (focus measured once, then locked) or handheld (continuous autofocus)."""
-        if not PART.match(name or "") or mount not in ("tripod", "handheld"):
-            raise PhoneError("mount must be tripod or handheld")
-        with self.lock:
-            self.mounts[name] = mount
-            write_json(self.mounts_path, self.mounts)
-            return dict(self.mounts)
 
     # -- snapshot page (Track B)
     def want_snaps(self):
@@ -399,7 +394,7 @@ class Phones:
                 st = p["status"] or {}
                 out[n] = {"label": n, "mode": p.get("mode"),
                           "online": online, "age_s": round(now - p["seen"], 1), "status": st,
-                          "mount": self.mounts.get(n, "tripod"), "picture": self.picture,
+                          "mount": self.mounts.get(n, "tripod"),
                           "problems": self.problems(n, st, free_gb, n_on) if online else []}
             return out
 
@@ -413,8 +408,6 @@ class Phones:
             p.append("%s not charging (battery %s%%)" % (name, st.get("battery")))
         if st.get("visible") not in (None, "visible"):
             p.append("%s page is not in front: it may stop recording" % name)
-        if self.picture == "locked" and st.get("state") == "ready" and not st.get("locked"):
-            p.append("%s not calibrated: show it the card (otherwise it locks itself at REC)" % name)
         rtt = st.get("rtt_ms")
         if rtt is not None and rtt > 60:
             p.append("%s Wi-Fi slow (clock round trip %d ms)" % (name, rtt))

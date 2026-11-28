@@ -31,7 +31,6 @@ export const saveName = (kind, id, name) => request("POST", "/api/names", { kind
 export const saveCameraTags = (id, tags) => request("POST", "/api/camera-tags", { id, tags });
 /** A new instrument to pick from in every camera's role. Returns the vocabulary. */
 export const addInstrument = name => request("POST", "/api/camera-tags/instrument", { name });
-export const setPhoneMount = (phoneId, mount) => request("POST", `/api/phone/${encodeURIComponent(phoneId)}/mount`, { mount });
 /** Flash a phone's screen in its colour for a few seconds: which one is it? */
 export const identifyPhone = phoneId => request("POST", `/api/phone/${encodeURIComponent(phoneId)}/identify`, {});
 /** Reload a phone's page (only between takes): the tripod page starts its camera by itself. */

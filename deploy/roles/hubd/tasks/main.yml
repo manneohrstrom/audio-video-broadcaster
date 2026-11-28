@@ -113,7 +113,8 @@
       state_dir: /var/lib/hubd
       lamp: "{{ hubd_lamp }}"
       scratch: "{{ hubd_scratch }}"
-      phone_picture: "{{ hubd_phone_picture }}"
+      # A tripod phone locks its exposure at the Pis' shutter for each take (docs/colour-plan.md).
+      phone_shutter_us: "{{ hostvars[groups['nodes'][0]].cam_shutter_us }}"
   notify: Restart hubd
 
 - name: hubd systemd unit

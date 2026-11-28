@@ -38,7 +38,7 @@ import scratch  # noqa: E402
 import editor_projects  # noqa: E402
 import health_history  # noqa: E402
 
-VERSION = "0.66.0"
+VERSION = "0.67.0"
 SHOT_LINGER_S = 1.5         # the camera icon stays on this long after a still
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -56,10 +56,10 @@ DEFAULT_CONFIG = {
     "youtube_spool_dir": "/var/lib/hubd/youtube/uploads",
     "drive_mount": "/mnt/studio",       # hub-ingest owns mounting; hubd only reads
     "static_dir": os.path.join(HERE, "static"),
-    # Phones' picture (user, 2026-11-21): "auto" = the phone's own exposure and white balance,
-    # also during a take (the studio's ~2200 K bulbs are warmer than Chrome's manual white
-    # balance reaches); "locked" = card calibration, or a lock at REC. Config only.
-    "phone_picture": "auto",
+    # Phones' picture (docs/colour-plan.md, user 2026-11-28): their own automatic white balance
+    # and continuous autofocus; a tripod phone locks its exposure for each take at this shutter,
+    # the Pis' (Ansible gives it cam_shutter_us). The phone page does the rest.
+    "phone_shutter_us": 30000,
     # The AI cut (ai_cut.py): the AI Studio key (deployed from ai_studio_key on the Mac, never
     # in git) and the price table its costs come from.
     "ai_key_path": "/var/lib/hubd/ai/ai_studio_key",
@@ -376,7 +376,6 @@ class Hub:
         except (OSError, ValueError):
             self.cam_settings = {}
         self.calibrator = calibrate.Calibrator(self, clock=clock)
-        self.phones.calib_watch = self.calibrator.watching
         self.phones.given_name = self.names.camera
         # Background work started from the poll loop (tests run it inline).
         self.spawn = lambda fn, *a: threading.Thread(target=fn, args=a, daemon=True).start()
@@ -530,7 +529,7 @@ class Hub:
             rig = {"state": self.state, "take_id": (self.take or {}).get("take_id")}
         answer = self.phones.poll(body, rig)
         answer["name"] = self.names.camera(answer["id"])     # given on the hub page, or None
-        answer["picture"] = self.cfg["phone_picture"]        # "auto" or "locked"
+        answer["shutter_us"] = self.cfg["phone_shutter_us"]  # a tripod phone's exposure during a take
         return answer
 
     # -- take log
@@ -961,10 +960,7 @@ class Hub:
             active = [n for n in names if (self.status[n] or {}).get("mode") in ("armed", "recording")]
         manifests, errors = self._parallel(active, lambda n: self.nodes.post(n, "/take/stop", timeout=40))
         summary = take_summary(take.get("take_id"), manifests, errors, self.cfg["max_sync_difference_us"])
-        cal = dict(take.get("calibration") or {})
-        for ph in self.phones.phones_in(take.get("take_id")):
-            cal["phone:" + ph] = self.calibrator.records.get("phone:" + ph)
-        summary.update(calibration=cal)
+        summary.update(calibration=dict(take.get("calibration") or {}))     # the Pis' (phones keep auto colour)
         summary.update(phones=self.phones.phones_in(take.get("take_id")),
                        server=take.get("server"), missing=take.get("missing", []),
                        started_at=take.get("started_at"),
@@ -1368,8 +1364,6 @@ class Handler(BaseHTTPRequestHandler):
     P_PHONE_SNAP = re.compile(r"^/api/snap/phone/([^/]+)\.jpg$")
     P_PHONE_SNAP_PUT = re.compile(r"^/api/phone/snap/([^/]+)$")
     P_CAM_SETTINGS = re.compile(r"^/api/camera/(cam\d+)/settings$")
-    P_PHONE_CALIB = re.compile(r"^/api/calib/phone/([^/]+)$")
-    P_PHONE_MOUNT = re.compile(r"^/api/phone/([^/]+)/mount$")
     P_PHONE_DO = re.compile(r"^/api/phone/([^/]+)/(identify|reload)$")
     P_PHONE_ME = re.compile(r"^/api/phone/me/([^/]+)$")
     P_AUDIO = re.compile(r"^/api/audio/(\d{8}-\d{6})$")
@@ -1709,12 +1703,6 @@ class Handler(BaseHTTPRequestHandler):
             m = self.P_CAM_SETTINGS.match(self.path)
             if m:
                 return self._send(200, h.set_camera_settings(m.group(1), b))
-            m = self.P_PHONE_CALIB.match(self.path)
-            if m:
-                return self._send(200, h.calibrator.phone_report(m.group(1), b))
-            m = self.P_PHONE_MOUNT.match(self.path)
-            if m:
-                return self._send(200, h.phones.set_mount(m.group(1), b.get("mount")))
             m = self.P_PHONE_DO.match(self.path)
             if m:                                  # from the hub page: flash its screen, or reload its page
                 return self._send(200, getattr(h.phones, m.group(2))(m.group(1)))

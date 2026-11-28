@@ -69,11 +69,10 @@ function usePolling(load, ms, onError) {
   return [value, refresh];
 }
 
-/** True while a Pi camera or phone is calibrating from the card (between the start blip and the chime). */
+/** True while a Pi camera is calibrating from the card (between the start blip and the chime). */
 function anyCalibrating(calibration) {
   if (!calibration) return false;
-  const entries = [...Object.values(calibration.devices || {}), ...Object.values(calibration.phones || {})];
-  return entries.some(entry => entry && entry.status === "calibrating");
+  return Object.values(calibration.devices || {}).some(entry => entry && entry.status === "calibrating");
 }
 
 /** What the segment display says: IDLE, LIVE, CALIBRATING, REC 00:12:03, STARTING, … */

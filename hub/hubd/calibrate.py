@@ -289,15 +289,7 @@ class Calibrator:
                             "at": rec and rec["at"], "gain": rec and rec["gain"], "awb_gains": rec and rec["awb_gains"],
                             "light_ok": rec and rec["light_ok"], "light_k": rec and rec.get("light_k"),
                             "highlights_limited": rec and rec.get("highlights_limited")}
-            phones = {}
-            for name in self.hub.phones.names():
-                rec = self.records.get("phone:" + name)
-                cur = self.live.get("phone:" + name) or {}
-                phones[name] = {"status": cur.get("status") or ("calibrated" if rec else "waiting"),
-                                "message": cur.get("message") or self.record_note(rec), "at": rec and rec["at"],
-                                "iso": rec and rec.get("iso"), "k": rec and rec.get("k"),
-                                "light_ok": rec and rec.get("light_ok")}
-            return {"watching": self.watching(), "seq": self.seq, "devices": out, "phones": phones}
+            return {"watching": self.watching(), "seq": self.seq, "devices": out}
 
     @staticmethod
     def record_note(record):
@@ -342,28 +334,6 @@ class Calibrator:
         for cam, awb in changes.items():
             self.hub.set_camera_settings(cam, {"awb_gains": awb})
         return changes
-
-    # -- phones calibrate themselves on their page (it has the camera controls) and report here
-    PHONE_STATUS = ("waiting", "calibrating", "calibrated")
-
-    def phone_report(self, name, body):
-        st = body.get("status")
-        if st not in self.PHONE_STATUS:
-            raise ValueError("status must be one of %s" % ", ".join(self.PHONE_STATUS))
-        msg = body.get("message")
-        msg = str(msg)[:200] if msg else None
-        key = "phone:" + name
-        with self.lock:
-            if st == "calibrated":
-                rec = body.get("record")
-                if not isinstance(rec, dict):
-                    raise ValueError("a calibrated report needs its record")
-                rec = dict(rec, at=self.clock(), card_even=card_lit_evenly(rec))
-                self.records[key] = rec
-                self._write()
-                self.seq += 1
-            self.live[key] = {"status": st, "message": msg}
-        return {"ok": True}
 
     def _write(self):
         tmp = self.path + ".tmp"
