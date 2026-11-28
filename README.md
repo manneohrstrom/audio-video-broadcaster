@@ -58,7 +58,7 @@ flowchart TB
 
 ```mermaid
 flowchart TB
-    A["Set up<br/>aim, focus, show the colour card"]
+    A["Set up<br/>aim, focus, match the colour by eye"]
     B["Record<br/>REC in the browser and the DAW, then play"]
     C["Ingest<br/>the hub copies and checks the footage"]
     D["Add the mix<br/>export each song and upload it"]

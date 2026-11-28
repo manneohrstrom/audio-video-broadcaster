@@ -29,7 +29,7 @@ Any Pixel phone can join a session as an extra offline camera from a page on the
 ## P2. Where phone footage goes
 
 During a take, chunks upload live to the hub's SD card (`/var/lib/hubd/phones/<take>/<phone>/`), as in the spike, and are kept on the phone too until the hub has verified them. The `STUDIO` drive stays unmounted during takes, as now. One phone uses ~6.7 GB per hour. The hub shows the phone-hours left and warns at REC when they run short.
-- At finish, the hub joins the chunks into `video.h264` and then deletes them. The spike kept both, which doubled the space.
+- At finish, the hub joins the chunks into `video.h264` and then deletes them. The spike kept both, which doubled the space. *(2026-11-28, user: the join is now ingest's first step for a phone, `hub/ingest/phone_join.py`; at finish the hub only checks every piece is there.)*
 - Sizing (user's target, 2026-11-15): 5 phones × two 1-hour sessions = 10 phone-hours ≈ 67 GB. The current 32 GB card has ~23 GB free (~3 phone-hours). A 64 GB card (~55 GB free) is not enough; a **128 GB** card (~115 GB free) is.
 
 ## P3. Ingest

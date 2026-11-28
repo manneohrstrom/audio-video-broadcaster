@@ -25,6 +25,10 @@ and I'll just basically eyeball"). So, replacing baseline 1-3 and 8 and steps 1-
   saturated or contrasty than the phones (both camnode and `mediamtx.yml`: LIVE looks like a take).
 - Left as is: the light changing (other bulbs, daylight) means tuning again by eye; the phones
   follow it by themselves.
+- **Status:** steps 0, 3 and 5 done, 1 and 2 replaced by the sliders (hubd 0.68.0). Still to do:
+  the user tunes the sliders against the phones; a take to check the phones' new rules
+  (tripod exposure locked at REC, continuous autofocus); step 4, handheld drift, only if the
+  user wants it.
 
 **Why the card couldn't do it** (step 0, take 20261128-185654: the card shown ~15 s to each of
 four phones, with Pis seeing it too; read every 2 s from the recorded video; median same-moment
