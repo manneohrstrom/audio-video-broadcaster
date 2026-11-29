@@ -9,7 +9,7 @@ A long take of a jam; upload 5 bounces; make 5 edits; press **Make video** 5 tim
 ## How it works
 
 - **Editor:** next to Make video, a **YouTube** switch (only shown when the hub is signed in; this browser remembers it; on by default). After the render, the same place shows "YouTube: uploading 43 %", "paused while recording", "trying again…", then an **On YouTube** button that opens the video in YouTube Studio.
-- **Video details:** the name is the editor's title line (Title step, when it's on) or the song's name; the description is the lines below the title and "Recorded <date of the take>." Category Music, not made for kids, **private**.
+- **Video details:** the name is the editor's title line (Title step, when it's on) or the song's name; the description is the lines below the title and "Recorded at Brockley Live Studios <date of the take>." Category Music, not made for kids, **private**.
 - **hub-ingest:** after it has written the video to the drive and checked it, it moves its own copy on the hub's SD card into `/var/lib/hubd/youtube/uploads/` with a record (`<take>_<song>_video<N>.json`). The drive's copy is the master. Nothing is ever deleted from the drive.
 - **hub-upload** (a new service, `hub/ingest/youtube_upload.py`): one upload at a time, oldest first, so a long upload never holds up the next render. Google's resumable upload in 8 MB pieces: a dropped connection, a restart or a take in between carries on from the last byte YouTube has. It pauses while a take or live session runs. When YouTube has the whole video, it deletes its SD copy. Problems:
   - network or YouTube trouble: tries again after 30 s, 1, 2, 5, then 10 min;

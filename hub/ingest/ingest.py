@@ -46,7 +46,7 @@ import drive_records  # noqa: E402
 import motion  # noqa: E402
 import phone_join  # noqa: E402
 
-VERSION = "0.42.0"
+VERSION = "0.43.0"
 FPS = 30
 TIMESCALE = 90000            # mov track and movie timescale for rewrapped (real-timing) files
 TIME_TOLERANCE_MS = 1.0      # rewrap verify: each frame's time against the manifest (editor plan E1)
@@ -1760,8 +1760,9 @@ class Ingest:
                 if not os.path.exists(os.path.join(brand_dir, name)):
                     raise RuntimeError("the border and logo image is missing: %s" % name)
             if title_render.is_shown(edit.get("title")) and not is_story:
-                if not os.path.exists(os.path.join(self.cfg["fonts_dir"], title_render.FONT)):
-                    raise RuntimeError("the title's font is missing: %s" % title_render.FONT)
+                for font in (title_render.FONT, title_render.PEOPLE_FONT):
+                    if not os.path.exists(os.path.join(self.cfg["fonts_dir"], font)):
+                        raise RuntimeError("the title's font is missing: %s" % font)
             try:            # the bounce's bars, for the beat pulse (beats.json, next to the bounce)
                 with open(os.path.join(os.path.dirname(bounce), "beats.json")) as f:
                     downbeats_s = json.load(f).get("downbeats_s") or []
@@ -1817,8 +1818,7 @@ class Ingest:
             try:
                 youtube_upload.spool_video(
                     self.cfg["youtube_spool_dir"], tmp, upload,
-                    youtube_upload.video_metadata(job.get("song_name") or job["song"], edit.get("title"), job["take"],
-                                                  job.get("take_name")),
+                    youtube_upload.video_metadata(job.get("song_name") or job["song"], edit.get("title"), job["take"]),
                     {"take": job["take"], "song": job["song"], "video_number": number,
                      "file": os.path.relpath(mp4, self.take_folder(job["take"]))}, clock=self.clock)
             except OSError as e:          # the video is safe on the drive; only the upload is lost

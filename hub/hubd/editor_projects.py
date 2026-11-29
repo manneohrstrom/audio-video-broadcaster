@@ -121,8 +121,8 @@ TITLE_MAX_CHARACTERS = 80
 
 
 def validate_title(title, song_s):
-    """The edit's title sequence (the title, its colour, the names on the strip, how long they
-    stay: duration_s), or None. start_s is from the older title (no longer used; kept).
+    """The edit's title sequence (the title, its colour, the strip's one-line title and the
+    names under it, how long they stay: duration_s), or None. start_s is from the older title (no longer used; kept).
     Rendered by hub/ingest/title_render.py."""
     if title is None:
         return None
@@ -148,6 +148,7 @@ def validate_title(title, song_s):
         if not isinstance(value, (int, float)) or isinstance(value, bool) or not low <= value <= high:
             raise ProjectError("%s must be %g-%g seconds" % (what, low, high))
     return {"on": on, "text": text(title.get("text", ""), "title.text"),
+            "strip_title": text(title.get("strip_title", ""), "title.strip_title"),
             "lines": [text(line, "a line under the title") for line in lines],
             "colour": colour.lower(), "start_s": round(float(start_s), 3), "duration_s": round(float(duration_s), 3)}
 

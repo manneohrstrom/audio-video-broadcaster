@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import {
   cardSize, cardBaseline, letterPositions, stripLayout, opacitiesAt, logoStartSeconds, logoOpacityAt, borderOpacityAt,
-  isShown, titleText, linesBelow, CARD_TRACKING, CARD_SIZE,
+  isShown, titleText, linesBelow, stripRows, CARD_TRACKING, CARD_SIZE, DETAIL_LINE_SPACING, STRIP_TITLE_GAP,
 } from "../../static/editor/js/title/title-layout.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -19,6 +19,8 @@ const titles = [
   { on: true, text: "Blue in Green", lines: ["Anna Berg, piano", "", "  Ben Okafor, bass ", "Cleo, drums"], colour: "#ffffff", duration_s: 6 },
   { on: true, text: "A very long title that will not fit at all WWW", lines: [], colour: "#e8b15a", duration_s: 3 },
   { on: true, text: "  ", lines: ["Just names"], colour: "#ffffff", duration_s: 20 },
+  { on: true, text: "Solar", strip_title: " Live at Brockley ", lines: ["Anna Berg, piano", "Ben, bass"], colour: "#ffffff", duration_s: 6 },
+  { on: true, text: "Solar", strip_title: "Only a strip title", lines: [], colour: "#ffffff", duration_s: 4 },
 ];
 const times = [-1, 0, 0.5, 2, 2.6, 3.1, 3.5, 5, 6.5, 7.4, 8.2, 9, 14.5, 15.2, 40];
 
@@ -34,9 +36,11 @@ text = t.title_text(title)
 size = t.card_size(text, advance) if text else None
 positions, width = t.letter_positions(text, size or t.CARD_SIZE, t.CARD_TRACKING, advance)
 lines = t.lines_below(title)
+rows = t.strip_rows(title)
 print(json.dumps({"size": size, "xs": [x for _, x in positions], "width": width,
                   "baseline": t.card_baseline(size or t.CARD_SIZE),
-                  "strip": t.strip_layout(lines) if lines else None,
+                  "strip": t.strip_layout(rows) if rows else None,
+                  "rows": [{"text": text, "bold": bold} for text, bold in rows],
                   "opacities": [t.opacities_at(title, s) for s in times],
                   "logo": t.logo_start_s(title), "logoOff": t.logo_start_s(dict(title, on=False)),
                   "shown": t.is_shown(title), "text": text, "lines": lines}))`;
@@ -49,6 +53,7 @@ test("layout, timing and the logo match the render's", () => {
     const text = titleText(title);
     assert.equal(text, python.text);
     assert.deepEqual(linesBelow(title), python.lines);
+    assert.deepEqual(stripRows(title), python.rows);
     assert.equal(isShown(title), python.shown);
     if (text) {
       const size = cardSize(text, advance);
@@ -59,7 +64,7 @@ test("layout, timing and the logo match the render's", () => {
       assert.equal(cardBaseline(size), python.baseline);
     }
     if (python.strip) {
-      const { top, baselines } = stripLayout(linesBelow(title));
+      const { top, baselines } = stripLayout(stripRows(title));
       assert.deepEqual([top, baselines], python.strip);
     }
     times.forEach((t, i) => {
@@ -71,6 +76,15 @@ test("layout, timing and the logo match the render's", () => {
     assert.equal(logoStartSeconds(title), python.logo);
     assert.equal(logoStartSeconds({ ...title, on: false }), python.logoOff);
   }
+});
+
+test("the strip: its title in bold first, a little space, then the people", () => {
+  const rows = stripRows(titles[3]);
+  assert.deepEqual(rows, [{ text: "Live at Brockley", bold: true }, { text: "Anna Berg, piano", bold: false }, { text: "Ben, bass", bold: false }]);
+  const { baselines } = stripLayout(rows);
+  assert.equal(baselines[1] - baselines[0], DETAIL_LINE_SPACING + STRIP_TITLE_GAP);
+  assert.equal(baselines[2] - baselines[1], DETAIL_LINE_SPACING);
+  assert.ok(opacitiesAt(titles[4], 9).strip === 1);                   // a strip title alone still shows the strip
 });
 
 test("a long title gets smaller until it fits; a normal one is 83 px", () => {

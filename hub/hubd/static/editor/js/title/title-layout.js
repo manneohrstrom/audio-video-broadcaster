@@ -4,8 +4,9 @@
 //   2. it fades out to black, and after 0.2 s of black the song's title fades in (Outfit Bold,
 //      83 px, letters 33 % apart, capitals, in the title's colour);
 //   3. the title fades out, the video fades in from black, and a strip along the bottom
-//      (black at 50 %) shows the lines below the title, left-aligned, in cream, smaller, as typed; after
-//      "Names stay for" seconds it dissolves out.
+//      (black at 50 %) shows, left-aligned, in cream, smaller, as typed: the strip's title (one
+//      line, Outfit Bold), a little space, then the people (Outfit Regular, one per line)
+//      (user, 2026-11-29); after "Names stay for" seconds it dissolves out.
 // The render draws the same thing (hub/ingest/title_render.py) with the same font file and
 // these same numbers: change them in both places. Coordinates are in the 1920x1080 picture;
 // a baseline is the alphabetic one. Letters are placed one by one by their advances (no
@@ -23,12 +24,15 @@ export const CARD_MAX_WIDTH = 1632;
 export const CAP_HEIGHT = 0.706;
 /** How a card is set: the CSS font family and weight, letter spacing (fraction of the size), capitals' height. */
 export const TITLE_STYLE = { family: FONT_FAMILY, weight: 700, tracking: CARD_TRACKING, capHeight: CAP_HEIGHT };
+// The strip's people, lighter than its title (user, 2026-11-29): Outfit Regular (Outfit-Regular.ttf).
+export const PEOPLE_STYLE = { family: FONT_FAMILY, weight: 400, tracking: 0, capHeight: CAP_HEIGHT };
 // "Brockley Live" (user, 2026-11-21): "Elastic" (Barlow-Elastic.otf, a Barlow Regular), no extra letter spacing.
 // shaped: drawn as one string, so the font's contextual alternates (its stretched letters) apply.
 export const BRAND_STYLE = { family: "Elastic", weight: 400, tracking: 0, capHeight: 0.7, shaped: true };
 
 export const DETAIL_SIZE = 38;
 export const DETAIL_LINE_SPACING = 54;
+export const STRIP_TITLE_GAP = 16;    // extra space between the strip's title and the people (user, 2026-11-29: "a little")
 export const STRIP_PADDING = 30;
 export const STRIP_DESCENT = 10;
 export const STRIP_ALPHA = 0.5;
@@ -54,12 +58,24 @@ export const LOGO_FADE_SECONDS = 1;
 export const MAX_LINES = 8;
 export const MAX_CHARACTERS = 80;
 
-/** @typedef {{ on: boolean, text: string, lines: string[], colour: string, duration_s: number }} Title */
+/** @typedef {{ on: boolean, text: string, strip_title?: string, lines: string[], colour: string, duration_s: number }} Title */
+/** @typedef {{ text: string, bold: boolean }} StripRow  a row of the strip: its title (bold) or a person */
 /** @typedef {(letter: string, size: number) => number} Advance  a letter's advance in px at a size */
 
-/** The strip's lines: the non-empty lines under the title, trimmed. @param {Title} title */
+/** The strip's people: the non-empty lines under the title, trimmed. @param {Title} title */
 export function linesBelow(title) {
   return (title.lines || []).map(line => line.trim()).filter(Boolean).slice(0, MAX_LINES);
+}
+
+/** The strip's one-line title, trimmed ("" for none). @param {Title} title */
+export function stripTitle(title) {
+  return (title.strip_title || "").trim();
+}
+
+/** The strip's rows, top to bottom: its title (if any), then the people. @param {Title} title @returns {StripRow[]} */
+export function stripRows(title) {
+  const heading = stripTitle(title);
+  return [...(heading ? [{ text: heading, bold: true }] : []), ...linesBelow(title).map(text => ({ text, bold: false }))];
 }
 
 /** Is the title sequence on? @param {Title | null} title */
@@ -79,7 +95,7 @@ export function detailsEndSeconds(title) {
 
 /** When the sequence is over (seconds into the video): the strip gone, or with no names the video in. @param {Title} title */
 export function sequenceEndSeconds(title) {
-  return linesBelow(title).length ? detailsEndSeconds(title) : VIDEO_IN[0] + VIDEO_IN[1];
+  return stripRows(title).length ? detailsEndSeconds(title) : VIDEO_IN[0] + VIDEO_IN[1];
 }
 
 /**
@@ -121,7 +137,7 @@ export function opacitiesAt(title, t) {
     black: 1 - ramp(t, ...VIDEO_IN),
     brand: ramp(t, ...BRAND_IN) * (1 - ramp(t, ...BRAND_OUT)),
     title: titleText(title) ? ramp(t, ...TITLE_IN) * (1 - ramp(t, ...TITLE_OUT)) : 0,
-    strip: linesBelow(title).length ? ramp(t, DETAILS_IN, DETAILS_FADE) * (1 - ramp(t, stripOut, DETAILS_FADE)) : 0,
+    strip: stripRows(title).length ? ramp(t, DETAILS_IN, DETAILS_FADE) * (1 - ramp(t, stripOut, DETAILS_FADE)) : 0,
   };
 }
 
@@ -153,12 +169,22 @@ export function cardBaseline(size, capHeight = CAP_HEIGHT) {
   return Math.round((HEIGHT + capHeight * size) / 2);
 }
 
-/** The strip's top and each line's baseline. @param {string[]} lines */
-export function stripLayout(lines) {
+/**
+ * The strip's top and each row's baseline: DETAIL_LINE_SPACING apart, with STRIP_TITLE_GAP
+ * more after the strip's title when people follow it.
+ * @param {StripRow[]} rows
+ */
+export function stripLayout(rows) {
   const capitals = Math.round(CAP_HEIGHT * DETAIL_SIZE);
-  const height = STRIP_PADDING + capitals + (lines.length - 1) * DETAIL_LINE_SPACING + STRIP_PADDING + STRIP_DESCENT;
+  const offsets = [];
+  let offset = 0;
+  rows.forEach((row, i) => {
+    if (i > 0) offset += DETAIL_LINE_SPACING + (rows[i - 1].bold ? STRIP_TITLE_GAP : 0);
+    offsets.push(offset);
+  });
+  const height = STRIP_PADDING + capitals + offset + STRIP_PADDING + STRIP_DESCENT;
   const top = HEIGHT - height;
-  return { top, baselines: lines.map((_, i) => top + STRIP_PADDING + capitals + i * DETAIL_LINE_SPACING) };
+  return { top, baselines: offsets.map(o => top + STRIP_PADDING + capitals + o) };
 }
 
 // -- drawing (each layer on its own 1920x1080 canvas; the caller fades it with CSS opacity)
@@ -202,21 +228,22 @@ export function drawCard(context, text, colour, style = TITLE_STYLE) {
 }
 
 /**
- * The strip along the bottom with the lines (Outfit Bold, no extra spacing), cleared first.
- * @param {CanvasRenderingContext2D} context @param {string[]} lines
+ * The strip along the bottom with its rows (the title in Outfit Bold, the people in Outfit
+ * Regular, no extra spacing), cleared first.
+ * @param {CanvasRenderingContext2D} context @param {StripRow[]} rows
  */
-export function drawStrip(context, lines) {
+export function drawStrip(context, rows) {
   context.clearRect(0, 0, WIDTH, HEIGHT);
-  if (!lines.length) return;
-  const advance = canvasAdvance(context, TITLE_STYLE);
-  const { top, baselines } = stripLayout(lines);
+  if (!rows.length) return;
+  const { top, baselines } = stripLayout(rows);
   context.fillStyle = `rgba(0, 0, 0, ${STRIP_ALPHA})`;
   context.fillRect(0, top, WIDTH, HEIGHT - top);
   context.fillStyle = CREAM;
-  lines.forEach((line, i) => {
+  rows.forEach(({ text, bold }, i) => {
+    const style = bold ? TITLE_STYLE : PEOPLE_STYLE;
     let size = DETAIL_SIZE;
-    const { width } = letterPositions(line, size, 0, advance);
+    const { width } = letterPositions(text, size, 0, canvasAdvance(context, style));
     if (width > DETAIL_MAX_WIDTH) size = Math.max(16, Math.floor(size * DETAIL_MAX_WIDTH / width));
-    drawRow(context, TITLE_STYLE, line, size, 0, DETAIL_LEFT, baselines[i]);
+    drawRow(context, style, text, size, 0, DETAIL_LEFT, baselines[i]);
   });
 }

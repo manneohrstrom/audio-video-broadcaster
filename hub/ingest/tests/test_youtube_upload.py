@@ -211,18 +211,18 @@ class MetadataTest(unittest.TestCase):
         meta = yt.video_metadata("Track 1", {"on": True, "text": "  Blue <in> Green ", "lines": ["Anna, piano", "", "Ben, bass"]},
                                  "20261117-201741")
         self.assertEqual(meta["snippet"]["title"], "Blue in Green")
-        self.assertEqual(meta["snippet"]["description"], "Anna, piano\nBen, bass\n\nRecorded 2026-11-17.")
+        self.assertEqual(meta["snippet"]["description"], "Anna, piano\nBen, bass\n\nRecorded at Brockley Live Studios 2026-11-17.")
 
     def test_without_a_title_the_songs_name(self):
         meta = yt.video_metadata("Track 1", {"on": False, "text": "Ignored", "lines": ["x"]}, "20261117-201741")
         self.assertEqual(meta["snippet"]["title"], "Track 1")
-        self.assertEqual(meta["snippet"]["description"], "Recorded 2026-11-17.")
+        self.assertEqual(meta["snippet"]["description"], "Recorded at Brockley Live Studios 2026-11-17.")
         self.assertEqual(len(yt.video_metadata("x" * 300, None, "20261117-201741")["snippet"]["title"]), 100)
 
-    def test_the_takes_name_from_the_hub_page(self):
+    def test_the_takes_name_stays_out_of_it(self):
         meta = yt.video_metadata("Track 1", {"on": True, "text": "Blue in Green", "lines": ["Anna, piano"]},
-                                 "20261117-201741", " Sunday <jam> ")
-        self.assertEqual(meta["snippet"]["description"], "Anna, piano\n\nSunday jam, recorded 2026-11-17.")
+                                 "20261117-201741")
+        self.assertEqual(meta["snippet"]["description"], "Anna, piano\n\nRecorded at Brockley Live Studios 2026-11-17.")
 
 
 class HttpTest(unittest.TestCase):

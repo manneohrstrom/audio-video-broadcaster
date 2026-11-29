@@ -22,7 +22,7 @@ try:
 except ImportError:
     HAS_PILLOW = False
 
-TITLE = {"on": True, "text": "Blue in Green", "lines": ["Anna Berg: piano", "100% Ben's bass, \"live\""],
+TITLE = {"on": True, "text": "Blue in Green", "strip_title": "Live at Brockley", "lines": ["Anna Berg: piano", "100% Ben's bass, \"live\""],
          "colour": "#e8b15a", "start_s": 0, "duration_s": 3.0}
 FPS = 30
 
@@ -91,13 +91,29 @@ class TitleSequenceTest(unittest.TestCase):
 
     def test_the_video_with_the_strip_then_without(self):
         frame = self.frames[10.0]
-        top, _ = title_render.strip_layout(title_render.lines_below(TITLE))
+        top, _ = title_render.strip_layout(title_render.strip_rows(TITLE))
         self.assertAlmostEqual(frame[400, 960].mean(), 120, delta=6)           # the picture
         self.assertAlmostEqual(frame[top + 4, 40].mean(), 60, delta=8)         # the strip: 50 % black
         self.assertGreater(frame[top:].max(), 200)                             # its text
         text_columns = np.where((frame[top:].sum(axis=2) > 500).any(axis=0))[0]
         self.assertAlmostEqual(text_columns[0], title_render.DETAIL_LEFT, delta=4)   # left-aligned
         self.assertAlmostEqual(self.frames[12.9][top + 4, 40].mean(), 120, delta=6)   # gone
+
+
+@unittest.skipUnless(HAS_PILLOW, "no Pillow here")
+class StripTest(unittest.TestCase):
+    def test_the_people_are_lighter_than_the_strip_title(self):
+        """The same words as the strip's title (Outfit Bold) and as a person (Outfit Regular):
+        the person's row has clearly less ink, and sits a line plus the gap lower."""
+        bold = title_render.Letters(FONTS)
+        people = title_render.Letters(FONTS, title_render.PEOPLE_FONT)
+        rows = [("Anna Berg piano", True), ("Anna Berg piano", False)]
+        image, _, top = title_render.strip_image(bold, people, rows)
+        _, baselines = title_render.strip_layout(rows)
+        self.assertEqual(baselines[1] - baselines[0], title_render.DETAIL_LINE_SPACING + title_render.STRIP_TITLE_GAP)
+        bright = np.asarray(image.convert("RGB")).sum(axis=2) > 400
+        ink = [bright[b - top - 30:b - top + 2].sum() for b in baselines]
+        self.assertGreater(ink[0], ink[1] * 1.25)
 
 
 def has_raqm():
@@ -133,7 +149,7 @@ class TitleGraphTest(unittest.TestCase):
     def test_border_and_logo_wait_for_the_strip(self):
         self.assertAlmostEqual(title_render.logo_start_s(TITLE), 7.95 + 0.7 + 3 + 0.7 + 2)
         self.assertAlmostEqual(title_render.border_start_s(TITLE), 7.95 + 0.7 + 3 + 0.7 + 2)
-        self.assertAlmostEqual(title_render.logo_start_s(dict(TITLE, lines=[])), 6.95 + 1.5 + 2)
+        self.assertAlmostEqual(title_render.logo_start_s(dict(TITLE, lines=[], strip_title="")), 6.95 + 1.5 + 2)
         self.assertEqual(title_render.logo_start_s(None), 5)
         self.assertIsNone(title_render.border_start_s(None))                 # no sequence: from the first frame
 

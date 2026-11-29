@@ -703,13 +703,13 @@ class EditRenderYouTubeTest(RenderFixture, Base):
             json.dump({"cmd": "render", "take": TAKE, "song": "song", "version": 1, "kind": "edit",
                        "youtube": youtube, "song_name": "Song name", "take_name": take_name}, f)
 
-    def test_the_takes_name_goes_into_the_description(self):
+    def test_the_description_ends_with_the_studio_and_date(self):
         self.queue_edit(True, take_name="Sunday jam")
         self.ing.tick()
         job = self.ing.state["renders"][TAKE + "/song:edit"]
         with open(os.path.join(self.spool, job["upload"] + ".json")) as f:
             description = json.load(f)["metadata"]["snippet"]["description"]
-        self.assertTrue(description.endswith("Sunday jam, recorded %s-%s-%s." % (TAKE[:4], TAKE[4:6], TAKE[6:8])), description)
+        self.assertTrue(description.endswith("Recorded at Brockley Live Studios %s-%s-%s." % (TAKE[:4], TAKE[4:6], TAKE[6:8])), description)
 
     def test_the_video_goes_to_the_upload_folder(self):
         self.queue_edit(True)

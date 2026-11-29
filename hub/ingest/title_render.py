@@ -6,8 +6,9 @@ With the title on, every video opens the same way, timed from the start of the v
   2. it fades out to black, and after 0.2 s of black the song's title fades in (Outfit Bold,
      83 px, letters 33 % apart, capitals, in the title's colour);
   3. the title fades out, the video fades in from black, and a strip along the bottom
-     (black at 50 %) shows the lines below the title (who's playing), left-aligned, in cream, Outfit Bold,
-     smaller, no extra letter spacing, as typed; after a while it dissolves out.
+     (black at 50 %) shows, left-aligned, in cream, smaller, no extra letter spacing, as typed:
+     the strip's title (one line, Outfit Bold), a little space, then who's playing (Outfit
+     Regular, one per line) (user, 2026-11-29); after a while it dissolves out.
 
 The music plays from the start of the video underneath (set the video's start a little
 earlier to give the cards room). Without the title nothing of this happens.
@@ -21,7 +22,8 @@ in either), and the encoder's filter graph fades them in and out (edit_render.en
 import os
 
 WIDTH, HEIGHT = 1920, 1080
-FONT = "Outfit-Bold.ttf"          # the title card and the strip
+FONT = "Outfit-Bold.ttf"          # the title card and the strip's title
+PEOPLE_FONT = "Outfit-Regular.ttf" # the strip's people, lighter (user, 2026-11-29)
 BRAND_FONT = "Barlow-Elastic.otf" # "Brockley Live" (user, 2026-11-21: "Elastic", a Barlow Regular)
 CREAM = "#f3ead8"                 # "Brockley Live" and the strip's text (user: a creamy white)
 BRAND_TEXT = "Brockley Live"         # in Elastic, not capitals (user, 2026-11-21)
@@ -38,6 +40,7 @@ BRAND_CAP_HEIGHT = 0.700          # Elastic's capitals
 
 DETAIL_SIZE = 38                  # the strip's text (user: much smaller), left-aligned at DETAIL_LEFT
 DETAIL_LINE_SPACING = 54          # baseline to baseline
+STRIP_TITLE_GAP = 16              # extra space between the strip's title and the people (user, 2026-11-29: "a little")
 STRIP_PADDING = 30                # strip edge to the top of the first capitals, and last baseline to the edge
 STRIP_DESCENT = 10                # extra room under the last baseline for descenders
 STRIP_ALPHA = 0.5                 # the strip's black (user: 50 %)
@@ -67,8 +70,19 @@ MEASURE_SCALE = 100               # advances measured at 100x the size (Pillow r
 
 
 def lines_below(title):
-    """The non-empty lines under the title, trimmed: the strip's text."""
+    """The non-empty lines under the title, trimmed: the strip's people."""
     return [line.strip() for line in title.get("lines") or [] if line.strip()][:MAX_LINES]
+
+
+def strip_title(title):
+    """The strip's one-line title, trimmed ("" for none)."""
+    return (title.get("strip_title") or "").strip()
+
+
+def strip_rows(title):
+    """The strip's rows, top to bottom, as [(text, bold)]: its title (if any), then the people."""
+    heading = strip_title(title)
+    return ([(heading, True)] if heading else []) + [(line, False) for line in lines_below(title)]
 
 
 def is_shown(title):
@@ -88,7 +102,7 @@ def details_end_s(title):
 
 def sequence_end_s(title):
     """When the sequence is over: the strip gone, or with no names the video in."""
-    return details_end_s(title) if lines_below(title) else VIDEO_IN[0] + VIDEO_IN[1]
+    return details_end_s(title) if strip_rows(title) else VIDEO_IN[0] + VIDEO_IN[1]
 
 
 def border_start_s(title):
@@ -125,12 +139,18 @@ def card_baseline(size, cap_height=CAP_HEIGHT):
     return round((HEIGHT + cap_height * size) / 2)
 
 
-def strip_layout(lines):
-    """(strip top, [baseline of each line]) for the strip along the bottom."""
-    height = STRIP_PADDING + round(CAP_HEIGHT * DETAIL_SIZE) + (len(lines) - 1) * DETAIL_LINE_SPACING + STRIP_PADDING + STRIP_DESCENT
-    top = HEIGHT - height
-    first = top + STRIP_PADDING + round(CAP_HEIGHT * DETAIL_SIZE)
-    return top, [first + i * DETAIL_LINE_SPACING for i in range(len(lines))]
+def strip_layout(rows):
+    """(strip top, [baseline of each row]) for the strip along the bottom: DETAIL_LINE_SPACING
+    apart, with STRIP_TITLE_GAP more after the strip's title when people follow it.
+    rows: [(text, bold)] (strip_rows)."""
+    capitals = round(CAP_HEIGHT * DETAIL_SIZE)
+    offsets, offset = [], 0
+    for index in range(len(rows)):
+        if index:
+            offset += DETAIL_LINE_SPACING + (STRIP_TITLE_GAP if rows[index - 1][1] else 0)
+        offsets.append(offset)
+    top = HEIGHT - (STRIP_PADDING + capitals + offset + STRIP_PADDING + STRIP_DESCENT)
+    return top, [top + STRIP_PADDING + capitals + o for o in offsets]
 
 
 # -- the cards as images (Pillow)
@@ -221,22 +241,23 @@ def card_image(letters, text, colour, tracking=CARD_TRACKING, cap_height=CAP_HEI
     return _text_layer(letters, [(text, size, tracking, row_x, baseline)], box, colour), x0, y0
 
 
-def strip_image(letters, lines):
-    """(image, x, y): the strip along the bottom with the lines, left-aligned, or None for no lines."""
-    if not lines:
+def strip_image(bold_letters, people_letters, rows):
+    """(image, x, y): the strip along the bottom with its rows ([(text, bold)], strip_rows),
+    left-aligned: the title in bold_letters, the people in people_letters; or None for no rows."""
+    if not rows:
         return None
     from PIL import Image
-    top, baselines = strip_layout(lines)
-    rows = []
-    for line, baseline in zip(lines, baselines):
-        size = DETAIL_SIZE
-        _, width = letter_positions(line, size, 0, letters.advance)
-        if width > DETAIL_MAX_WIDTH:                      # a very long line: smaller, as the cards
-            size = max(16, int(size * DETAIL_MAX_WIDTH / width))
-        rows.append((line, size, 0, DETAIL_LEFT, baseline))
+    top, baselines = strip_layout(rows)
     box = (0, top, WIDTH, HEIGHT - top)
     strip = Image.new("RGBA", box[2:], (0, 0, 0, round(255 * STRIP_ALPHA)))
-    return Image.alpha_composite(strip, _text_layer(letters, rows, box, CREAM)), 0, top
+    for (text, bold), baseline in zip(rows, baselines):
+        letters = bold_letters if bold else people_letters
+        size = DETAIL_SIZE
+        _, width = letter_positions(text, size, 0, letters.advance)
+        if width > DETAIL_MAX_WIDTH:                      # a very long line: smaller, as the cards
+            size = max(16, int(size * DETAIL_MAX_WIDTH / width))
+        strip = Image.alpha_composite(strip, _text_layer(letters, [(text, size, 0, DETAIL_LEFT, baseline)], box, CREAM))
+    return strip, 0, top
 
 
 # -- timing
@@ -255,7 +276,7 @@ def opacities_at(title, t):
         "black": 1.0 - _ramp(t, *VIDEO_IN),
         "brand": _ramp(t, *BRAND_IN) * (1.0 - _ramp(t, *BRAND_OUT)),
         "title": _ramp(t, *TITLE_IN) * (1.0 - _ramp(t, out_start, out)) if title_text(title) else 0.0,
-        "strip": _ramp(t, DETAILS_IN, DETAILS_FADE) * (1.0 - _ramp(t, strip_out, DETAILS_FADE)) if lines_below(title) else 0.0,
+        "strip": _ramp(t, DETAILS_IN, DETAILS_FADE) * (1.0 - _ramp(t, strip_out, DETAILS_FADE)) if strip_rows(title) else 0.0,
     }
 
 
@@ -275,7 +296,7 @@ def sequence_cards(title, work_dir, fonts_dir):
         ("title-brand.png", card_image(Letters(fonts_dir, BRAND_FONT, shaped=True), BRAND_TEXT, CREAM, BRAND_TRACKING, BRAND_CAP_HEIGHT), fade_chain(BRAND_IN[0], BRAND_IN[1], BRAND_OUT[0], BRAND_OUT[1])),
         ("title-title.png", card_image(letters, title_text(title), title.get("colour") or CREAM),
          fade_chain(TITLE_IN[0], TITLE_IN[1], out_start, out)),
-        ("title-strip.png", strip_image(letters, lines_below(title)),
+        ("title-strip.png", strip_image(letters, Letters(fonts_dir, PEOPLE_FONT), strip_rows(title)),
          fade_chain(DETAILS_IN, DETAILS_FADE, details_end_s(title) - DETAILS_FADE, DETAILS_FADE)),
     ]
     placed = []

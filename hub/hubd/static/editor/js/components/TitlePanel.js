@@ -1,8 +1,8 @@
 // Step 3, the title (docs/editor-plan.md section 5b): first where the video starts and ends
 // (user, 2026-11-21: the clap and the count-in stay in the edit but not in the video), then
 // the title sequence that opens the video (user, 2026-11-21): "Brockley Live" from black,
-// the song's title in its colour, then the video with the names on a strip along the bottom
-// for "Names stay for" seconds. Drawn in the preview by title/title-layout.js and in the
+// the song's title in its colour, then the video with a strip along the bottom for "Names stay
+// for" seconds: its own one-line title in bold, then the people in a lighter weight (user, 2026-11-29). Drawn in the preview by title/title-layout.js and in the
 // video by hub/ingest/title_render.py.
 import { html } from "./html.js";
 import { formatSeconds } from "../time-format.js";
@@ -49,7 +49,12 @@ export function TitlePanel({ store, transport }) {
           </div>
         </div>
         <label class="title-field">
-          <span>Names on the strip <small>one per line, up to ${MAX_LINES}</small></span>
+          <span>Strip title <small>one line, bold</small></span>
+          <input type="text" maxlength=${MAX_CHARACTERS} value=${title.strip_title || ""} placeholder="Live at Brockley"
+                 onInput=${event => set({ strip_title: event.target.value })} />
+        </label>
+        <label class="title-field">
+          <span>People on the strip <small>one per line, up to ${MAX_LINES}, under the strip title</small></span>
           <textarea rows="4" value=${title.lines.join("\n")} placeholder=${"Anna Berg, piano\nBen Okafor, bass"}
                     onInput=${event => set({ lines: event.target.value.split("\n").slice(0, MAX_LINES)
                                                       .map(line => line.slice(0, MAX_CHARACTERS)) })}></textarea>

@@ -41,9 +41,9 @@ export class EditorStore {
     this.branding = project.edit.branding === true;
     this.brandingColour = project.edit.branding_colour || "#ffffff";
     // Step 3, the title sequence (docs/editor-plan.md section 5b; title/title-layout.js): the
-    // title, its colour, the names on the strip and how long they stay (duration_s). It runs
+    // title, its colour, the strip's title and the names under it, how long they stay (duration_s). It runs
     // from the video's start; start_s is kept in the file but no longer used. Off until switched on.
-    this.title = { on: false, text: project.song.name, lines: [], colour: "#f3ead8", start_s: 0, duration_s: 6,
+    this.title = { on: false, text: project.song.name, strip_title: "", lines: [], colour: "#f3ead8", start_s: 0, duration_s: 6,
                    ...(project.edit.title || {}) };
 
     // The video's start and end (user, 2026-11-21): the edit keeps the whole song (the clap
