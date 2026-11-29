@@ -101,12 +101,11 @@
 
   /* Tripod page (user, 2026-11-21): black, the phone's name once, small and dim, nothing to
      press but one key. Between takes "aim" shows the picture with framing guides and a level,
-     for placing the phone. While recording a little tape deck runs (reels, counter), dim and
-     small so it costs no battery and barely shows on the other cameras' footage. Everything
+     for placing the phone. While recording (and sending after STOP) one word in dim grey,
+     so a phone in the shot doesn't draw the eye (user, 2026-11-29; was a tape deck). Everything
      drifts a little every minute so a screen left on for hours doesn't burn in. The video
      stays full size under the black cover (the hub's stills read it; Chrome may
-     pause a video it thinks is hidden). Animation is a few attribute changes a second from
-     JS, no CSS animations: nothing redraws 60 times a second. */
+     pause a video it thinks is hidden). Nothing animates but the drift: nothing redraws 60 times a second. */
   #tripod, #aimview { display: none; }
   html.tripod, html.tripod body { background: #000; }
   html.tripod .controls, html.tripod #state { display: none; }
@@ -131,45 +130,19 @@
   #tripod .saying { align-self: center; font-size: clamp(18px, 3.4vw, 30px); font-style: normal; color: #b3aa9e;
                     max-width: 32ch; justify-self: center; line-height: 1.35; text-wrap: balance; }
   #tripod .saying small { display: block; margin-top: 0.5em; font-size: 0.6em; letter-spacing: 0.12em; text-transform: uppercase; color: #7d766d; }
-  /* Recording: a vintage cassette, outlines on black (few lit pixels), the classic stripes on
-     its label, the phone's name written on it, the reels turning in the window. */
-  @font-face { font-family: "Shrikhand"; font-display: swap; src: url("/shared/vendor/fonts/shrikhand-latin-400-normal.woff2") format("woff2"); }
-  #tripod .deck { display: none; justify-items: center; gap: 2dvh; --shell: #c7ad84; --tape: #4a2c18; --lit: #ffb347; }
-  #tripod.rec .deck, #tripod.send .deck, #tripod.done .deck { display: grid; }
-  #tripod.rec .idle, #tripod.send .idle, #tripod.done .idle { display: none; }
-  #tripod .cassette { width: min(70vw, 440px, calc(66dvh * 1.58)); height: auto; overflow: visible; }
-  #tripod .cassette .line { fill: none; stroke: var(--shell); stroke-width: 2; }
-  #tripod .cassette .thin { fill: none; stroke: var(--shell); stroke-width: 1.2; opacity: 0.7; }
-  #tripod .cassette .win { fill: #000; stroke: var(--shell); stroke-width: 1.5; }
-  #tripod .cassette .pack { fill: var(--tape); }
-  #tripod .cassette .hub { fill: none; stroke: var(--shell); stroke-width: 2.2; stroke-linecap: round; }
-  #tripod .cassette .s1 { stroke: #e8732c; } #tripod .cassette .s2 { stroke: #d33f2f; } #tripod .cassette .s3 { stroke: #efb43a; }
-  #tripod .cassette .stripe { stroke-width: 4; }
-  #tripod .cassette .labeltext { font-family: "Shrikhand", "Jost", sans-serif; fill: #e9dcc4; font-size: 19px; }
-  #tripod .cassette .sidetext { font-family: "Jost", sans-serif; font-weight: 600; fill: var(--shell); font-size: 20px; }
-  #tripod .counter { display: flex; align-items: center; gap: 14px; font-size: 14px; letter-spacing: 0.16em; color: var(--shell); }
-  #tripod .counter b { font-family: "DSEG7", monospace; font-size: clamp(22px, 5vw, 38px); font-weight: 700; letter-spacing: 0.04em; color: var(--lit); }
-  #tripod .dot { width: 12px; height: 12px; border-radius: 50%; background: #ff4a36; box-shadow: 0 0 10px #ff4a36; }
-  #tripod .dot.off { background: #3a1410; box-shadow: none; }
-  #tripod .small { font-size: 13px; color: #8a7b62; letter-spacing: 0.08em; }
-  #tripod .small:empty { display: none; }
-  #tripod.send .deck { --lit: #7fd3ff; }
-  #tripod.send .dot { background: #7fd3ff; box-shadow: 0 0 10px #7fd3ff; }
-  #tripod.send .dot.off { background: #12303a; box-shadow: none; }
-  /* Done: the hub has every piece; the phone can be moved or switched off */
-  #tripod.done .deck { --lit: #7dff9a; }
-  #tripod.done .dot { background: #7dff9a; box-shadow: 0 0 10px #7dff9a; }
-  #tripod.done .small { font-size: clamp(14px, 2.6vw, 20px); color: #b3e8c0; letter-spacing: 0.04em; }
-  #tripod .last { font-size: 15px; color: #7fbf8f; }
-  #tripod .last:empty { display: none; }
+  /* Recording, then sending after STOP: one word, dim grey, in the middle */
+  #tripod .deck { display: none; font-size: clamp(14px, 2.4vw, 20px); font-weight: 400; letter-spacing: 0.3em; color: #3b3733; }
+  #tripod.rec .deck, #tripod.send .deck { display: block; }
+  #tripod.rec .idle, #tripod.send .idle { display: none; }
 
-  /* The round key at the bottom: "aim" between takes, "done" in aim mode */
-  .tkey { position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 12;
-          width: 88px; height: 88px; border-radius: 50%; display: grid; place-content: center; justify-items: center; gap: 4px;
-          background: #0b0a09; color: #6b655d; border: 1.5px solid #2e2b28; box-shadow: none; padding: 0; min-height: 0;
-          font-size: 12px; font-weight: 600; letter-spacing: 0.18em; -webkit-tap-highlight-color: transparent; }
-  .tkey svg { width: 26px; height: 26px; stroke: currentColor; fill: none; stroke-width: 1.6; }
-  .tkey:active:not(:disabled) { transform: translateX(-50%) scale(0.94); }
+  /* The round key on the right, half way down (off the bottom, where Chrome's full-screen and
+     other pop-ups appear; user, 2026-11-29): "aim" between takes, "done" in aim mode */
+  .tkey { position: fixed; right: calc(18px + env(safe-area-inset-right)); top: 50%; transform: translateY(-50%); z-index: 12;
+          width: 176px; height: 176px; border-radius: 50%; display: grid; place-content: center; justify-items: center; gap: 8px;
+          background: #0b0a09; color: #6b655d; border: 3px solid #2e2b28; box-shadow: none; padding: 0; min-height: 0;
+          font-size: 24px; font-weight: 600; letter-spacing: 0.18em; -webkit-tap-highlight-color: transparent; }
+  .tkey svg { width: 52px; height: 52px; stroke: currentColor; fill: none; stroke-width: 1.6; }
+  .tkey:active:not(:disabled) { transform: translateY(-50%) scale(0.94); }
   .tkey[hidden] { display: none; }
 
   /* Aim mode: the picture as it records, with thirds, corner marks, a centre cross and a level */
@@ -204,29 +177,7 @@
     <div id="tripod">
       <div class="drift">
         <div class="idle"><div class="top"><span class="tname"></span><small class="hint"></small><small class="last"></small></div><i class="saying"></i></div>
-        <div class="deck" aria-label="recording">
-          <svg class="cassette" viewBox="0 0 300 190" aria-hidden="true">
-            <defs><clipPath id="win"><rect x="58" y="60" width="184" height="46" rx="23"></rect></clipPath></defs>
-            <rect class="line" x="3" y="3" width="294" height="184" rx="12"></rect>
-            <g class="thin"><circle cx="15" cy="15" r="4"></circle><circle cx="285" cy="15" r="4"></circle>
-              <circle cx="15" cy="175" r="4"></circle><circle cx="285" cy="175" r="4"></circle><circle cx="150" cy="178" r="3.5"></circle></g>
-            <rect class="thin" x="22" y="16" width="256" height="124" rx="7"></rect>
-            <rect class="thin" x="30" y="22" width="24" height="28" rx="3"></rect>
-            <text class="sidetext side" x="42" y="43" text-anchor="middle">A</text>
-            <text class="labeltext lname" x="64" y="43"></text>
-            <path class="thin" d="M 64 50 H 268"></path>
-            <rect class="win" x="58" y="60" width="184" height="46" rx="23"></rect>
-            <g clip-path="url(#win)"><circle class="pack pl" cx="100" cy="83" r="30"></circle><circle class="pack pr" cx="200" cy="83" r="14"></circle></g>
-            <g class="hub hl" transform="translate(100 83)"><circle r="9"></circle><path d="M 0 -9 V -13 M 7.8 -4.5 L 11.3 -6.5 M 7.8 4.5 L 11.3 6.5 M 0 9 V 13 M -7.8 4.5 L -11.3 6.5 M -7.8 -4.5 L -11.3 -6.5"></path></g>
-            <g class="hub hr" transform="translate(200 83)"><circle r="9"></circle><path d="M 0 -9 V -13 M 7.8 -4.5 L 11.3 -6.5 M 7.8 4.5 L 11.3 6.5 M 0 9 V 13 M -7.8 4.5 L -11.3 6.5 M -7.8 -4.5 L -11.3 -6.5"></path></g>
-            <path class="stripe s1" d="M 22 116 H 278"></path><path class="stripe s2" d="M 22 123 H 278"></path><path class="stripe s3" d="M 22 130 H 278"></path>
-            <path class="line" d="M 64 187 L 78 150 H 222 L 236 187"></path>
-            <g class="thin"><circle cx="112" cy="170" r="5"></circle><circle cx="188" cy="170" r="5"></circle>
-              <rect x="138" y="160" width="24" height="12" rx="2"></rect></g>
-          </svg>
-          <div class="counter"><span class="dot"></span><span class="what">REC</span><b class="time">0:00:00</b></div>
-          <div class="small"></div>
-        </div>
+        <div class="deck" role="status"></div>
       </div>
     </div>
     <button id="aim" class="tkey" hidden aria-label="Aim: show the picture to place the phone">
@@ -770,7 +721,7 @@ if (TRIPOD) {
   const screenFull = () => document.fullscreenElement || matchMedia("(display-mode: fullscreen), (display-mode: standalone)").matches;
   const AIM_FOR_MS = 3 * 60 * 1000;           // aim mode closes by itself: a lit screen costs battery
   const DRIFT_MS = 60 * 1000, SAYING_MS = 10 * 60 * 1000;
-  let aimUntil = 0, recSince = 0, saying = null, sayingAt = 0, pickQuote = null;
+  let aimUntil = 0, saying = null, sayingAt = 0, pickQuote = null;
   import("/hub/js/quotes.js").then(m => { pickQuote = m.pickQuote; }).catch(() => {});
 
   // The idle screen: the name once (the phones stand where their whole screen can be seen)
@@ -794,42 +745,10 @@ if (TRIPOD) {
     $("aim").hidden = S.state !== "ready";
   };
 
-  // The cassette: the tape winds from left to right over 30 min, then it "turns over" (side A,
-  // B, A ...). The reels turn a step at a time, the fuller one slower, like real tape. After
-  // STOP, while the chunks still go to the hub, it rewinds in blue ("SEND").
-  const SIDE_S = 30 * 60, R_EMPTY = 14, R_FULL = 36;
-  const hubs = [q(".hl"), q(".hr")], packs = [q(".pl"), q(".pr")], centres = [100, 200];
-  const angle = [0, 0];
-  let blink = 0;
-  const packRadius = share => Math.sqrt(R_EMPTY ** 2 + (R_FULL ** 2 - R_EMPTY ** 2) * share);
+  // Recording / sending: the word only changes with the state
   const drawDeck = () => {
-    const sending = S.state === "finishing" || S.state === "uploading";
-    const done = T.classList.contains("done");
-    const secs = done ? S.lastDone.length_s || 0 : (performance.now() - recSince) / 1000;
-    const wound = sending ? 0.5 : (secs % SIDE_S) / SIDE_S;
-    const radii = [packRadius(1 - wound), packRadius(wound)];
-    for (let i = 0; i < 2; i++) {
-      if (done) break;                                     // stopped: nothing moves
-      angle[i] = (angle[i] + (sending ? -1 : 1) * 220 / radii[i]) % 360;
-      packs[i].setAttribute("r", radii[i].toFixed(1));
-      hubs[i].setAttribute("transform", `translate(${centres[i]} 83) rotate(${angle[i].toFixed(0)})`);
-    }
-    blink = (blink + 1) % 8;
-    q(".dot").classList.toggle("off", !done && blink >= 4);
-    q(".what").textContent = done ? "DONE" : sending ? "SEND" : "REC";
-    if (q(".lname").textContent !== shownName()) {        // written on the label: squeezed to fit it
-      const label = q(".lname");
-      label.textContent = shownName();
-      label.removeAttribute("textLength");
-      if (label.getComputedTextLength() > 200) { label.setAttribute("textLength", "200"); label.setAttribute("lengthAdjust", "spacingAndGlyphs"); }
-    }
-    if (!sending) {
-      q(".time").textContent = hms(secs).replace(/^0/, "");
-      q(".side").textContent = Math.floor(secs / SIDE_S) % 2 ? "B" : "A";
-    }
-    q(".small").textContent = done ? "on the hub · free to move or switch off"
-      : sending ? (S.queue.length ? S.queue.length + " left to send" : "")
-      : S.missing ? S.missing + " dropped" : "";
+    const word = S.state === "recording" ? "recording" : "sending";
+    if (q(".deck").textContent !== word) q(".deck").textContent = word;
   };
 
   // A little drift every minute, so nothing stays lit on the same pixels for hours
@@ -892,23 +811,17 @@ if (TRIPOD) {
   $("aim").addEventListener("click", e => { e.stopPropagation(); if (isAiming()) closeAim(); else { if (!screenFull()) fullScreen(); openAim(); } });
 
   // One clock for all of it: twice a second idle (text only changes when it must), eight times
-  // a second while the deck runs, ten while aiming. REC closes aim mode at once (onState).
-  let lastState = S.state;
+  // a second while recording or sending, eight while aiming. REC closes aim mode at once (onState).
   onState = s => {
     if (s !== "ready") closeAim();
     $("aim").hidden = s !== "ready";
-    if (s === "recording" && lastState !== "recording") recSince = performance.now();
-    lastState = s;
     T.classList.toggle("rec", s === "recording");
     T.classList.toggle("send", s === "finishing" || s === "uploading");
   };
-  const DONE_FOR_MS = 30 * 1000;               // the green cassette, then the idle screen with "✓ take … is on the hub"
   let ticks = 0;
   const tick = () => {
     ticks++;
-    T.classList.toggle("done", S.state === "ready" && !!S.lastDone && performance.now() - S.lastDone.at < DONE_FOR_MS && !isAiming());
-    const deck = T.classList.contains("rec") || T.classList.contains("send") || T.classList.contains("done");
-    if (T.classList.contains("done")) $("aim").hidden = true;      // it would cover the counter; back with the idle screen
+    const deck = T.classList.contains("rec") || T.classList.contains("send");
     if (isAiming()) {
       if (ticks % 4 === 0) drawIdle();          // keeps the key's state
       if (S.state !== "ready" || performance.now() > aimUntil || document.visibilityState !== "visible") closeAim();

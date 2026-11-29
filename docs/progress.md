@@ -994,3 +994,10 @@ User: the phones' look in take 20261127-192905 is the one they want; the Pis loo
 - **Checked:** JS 8 in `tests/hub/` (new `picture-match.test.mjs`: patches, median ignores a glare point, converges within the 4 rounds on a simulated Pi with a mixing colour matrix, ranges), hubd 198. Deployed; headless screenshot of the panel with the button. Not run from the page by me (it changes the rig's picture): the user tries it.
 - **Markers made precise** (user: the dots were too big for the Pis' wide pictures): each point is now the outline of the square it measures (0.3 % of the width: 13 px on a Pi still, 9 px on a phone's), with its number beside it, and a 4× magnifier under the cursor showing that square. User: "a great user interface. I can totally match the cameras and the mobiles this way."
 
+
+## 2026-11-29 — Tripod page: the aim key moved
+
+### What changed
+- The tripod page's round AIM/DONE key (`phone.html`, `.tkey`) moved from the bottom centre to the right edge, half way down, at twice the size (176 px, 52 px icon, 24 px label). At the bottom, Chrome's full-screen and other pop-ups covered it (user request). Deployed.
+- The tripod page's cassette (reels, counter, the green "done" cassette) is gone (user: a phone in the shot shouldn't draw attention). Recording shows only "recording" in dim grey (#3b3733) in the middle, and "sending" while chunks still go to the hub after STOP; then straight back to the idle screen, whose "✓ take … is on the hub" line stays. The aim key shows only on the idle screen (state ready), which also ends the short flash of it at the end of a take.
+- A Realme 7 Pro (`RMX2170`, Android 10, Chrome 158) joined as `phone-we68`. Its camera offers manual exposure and ISO (100–6400), automatic white balance and continuous autofocus, so the tripod exposure lock should work; frame rate goes up to 30 fps. The user is checking it with a take of their own. It gets the default capture delay (no entry for the model).
