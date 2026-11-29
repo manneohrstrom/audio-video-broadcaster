@@ -37,7 +37,7 @@ import scratch  # noqa: E402
 import editor_projects  # noqa: E402
 import health_history  # noqa: E402
 
-VERSION = "0.71.0"
+VERSION = "0.72.0"
 SHOT_LINGER_S = 1.5         # the camera icon stays on this long after a still
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -335,6 +335,56 @@ def newest_unread_render(cfg, take, song, kind="edit"):
         if (request.get("take"), request.get("song"), request.get("kind") or "edit") == (take, song, kind):
             return int(name.split("-")[0]) / 1e9, request
     return None
+
+
+ACTIVE_JOB = ("queued", "rendering", "paused", "checking", "writing", "syncing")
+UNREAD_NOTE = "the hub starts it after its current step"
+
+
+def unread_ingest_jobs(cfg):
+    """Render and sync requests still waiting in hub-ingest's commands folder (it reads them
+    only between its steps, so during a long render a new request waits there unseen), as
+    queued jobs keyed the way hub-ingest keys them in state.json:
+    {"renders": {"<take>/<song>:edit|story" or "<take>/<song>/v<N>": job}, "syncs": {"<take>/<song>/v<N>": job}}."""
+    out = {"renders": {}, "syncs": {}}
+    folder = os.path.join(cfg["ingest_dir"], "commands")
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return out
+    for name in names:
+        cmd = name[:-len(".json")].split("-", 1)[-1] if name.endswith(".json") else None
+        if cmd not in ("render", "sync"):
+            continue
+        try:
+            with open(os.path.join(folder, name)) as f:
+                request = json.load(f)
+            queued_at = int(name.split("-")[0]) / 1e9
+        except (OSError, ValueError):
+            continue                          # read and removed by ingest meanwhile
+        take, song, version = request.get("take"), request.get("song"), request.get("version")
+        if not (isinstance(take, str) and isinstance(song, str) and isinstance(version, int)):
+            continue
+        kind = request.get("kind") if request.get("kind") in ("edit", "story") else None
+        if cmd == "sync":
+            key, group = "%s/%s/v%d" % (take, song, version), "syncs"
+        else:
+            key, group = ("%s/%s:%s" % (take, song, kind) if kind else "%s/%s/v%d" % (take, song, version)), "renders"
+        out[group][key] = {"take": take, "song": song, "version": version, "status": "queued",
+                           "queued_at": queued_at, "status_note": UNREAD_NOTE, "progress": None, "error": None,
+                           "youtube": kind == "edit" and request.get("youtube") is True}
+    return out
+
+
+def with_unread_jobs(jobs, unread):
+    """hub-ingest's jobs with the requests it hasn't read yet: an unread request shows as
+    queued unless ingest already has that job running or queued (it then ignores the request)."""
+    merged = dict(jobs)
+    for key, job in unread.items():
+        if (merged.get(key) or {}).get("status") not in ACTIVE_JOB:
+            merged[key] = job
+    return merged
+
 
 class Hub:
     def __init__(self, cfg, nodes=None, clock=time.time, sleep=time.sleep):
@@ -1029,8 +1079,9 @@ class Hub:
         st["drive_view"] = drive_view(takes, index)
         st["takes"] = dict(sorted(takes.items())[-limit:])
         copied = st.get("audio") or {}
-        jobs = st.get("renders") or {}
-        syncs = st.get("syncs") or {}
+        unread = unread_ingest_jobs(self.cfg)       # asked for during a long step: show them as queued too
+        jobs = with_unread_jobs(st.get("renders") or {}, unread["renders"])
+        syncs = with_unread_jobs(st.get("syncs") or {}, unread["syncs"])
         videos = st.get("videos") or {}
         for tid, t in st["takes"].items():
             a = self.audio.summary(tid, set(copied.get(tid) or {}),
@@ -1407,6 +1458,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._media(head=True)
         if self.MEDIA_AUDIO.match(self.path.split("?")[0]):
             return self._media_audio(head=True)
+        if self.MEDIA_SCRATCH.match(self.path.split("?")[0]):
+            return self._media_scratch(head=True)
         if self.MEDIA_PROXY.match(self.path.split("?")[0]):
             return self._media_proxy(head=True)
         if self.MEDIA_OVERLAY.match(self.path.split("?")[0]):
@@ -1445,6 +1498,19 @@ class Handler(BaseHTTPRequestHandler):
         path = os.path.join(self.hub.audio.take_dir(take_id), song_id, "v%s" % version, info["filename"])
         content_type = self.AUDIO_TYPES.get(os.path.splitext(path)[1].lower(), "application/octet-stream")
         return self._serve_file(path, content_type, head)
+
+    # The hub mic's recording of a take (scratch.py), finished, from the hub's SD card.
+    MEDIA_SCRATCH = re.compile(r"^/media-scratch/(\d{8}-\d{6})$")
+
+    def _media_scratch(self, head=False):
+        take_id = self.MEDIA_SCRATCH.match(self.path.split("?")[0]).group(1)
+        try:
+            path = os.path.join(self.hub.audio.take_dir(take_id), "scratch", "scratch.wav")
+        except ValueError as e:
+            return self._send(404, {"error": str(e)})
+        if not os.path.isfile(path):          # still scratch.wav.part while the take records
+            return self._send(404, {"error": "no finished hub mic recording for this take"})
+        return self._serve_file(path, "audio/wav", head)
 
     def _media(self, head=False):
         """Serve a take's .mov from the drive, with Range support (seeking)."""
@@ -1516,6 +1582,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._media()
         if self.MEDIA_AUDIO.match(self.path.split("?")[0]):
             return self._media_audio()
+        if self.MEDIA_SCRATCH.match(self.path.split("?")[0]):
+            return self._media_scratch()
         if self.MEDIA_PROXY.match(self.path.split("?")[0]):
             return self._media_proxy()
         if self.MEDIA_OVERLAY.match(self.path.split("?")[0]):

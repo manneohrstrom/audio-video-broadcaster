@@ -405,6 +405,24 @@ class HubTest(unittest.TestCase):
                 c.close()
         return get
 
+    def test_the_hub_mic_recording_downloads_once_finished(self):
+        get = self._media_server(mounted=False)                # from the SD card: no drive needed
+        t = self.hub.rec()
+        self.hub.stop()
+        d = os.path.join(self.hub.audio.root, t["take_id"], "scratch")
+        os.makedirs(d, exist_ok=True)
+        for name in os.listdir(d):                             # this test's own recording, if any
+            os.remove(os.path.join(d, name))
+        url = "/media-scratch/%s" % t["take_id"]
+        with open(os.path.join(d, "scratch.wav.part"), "wb") as f:
+            f.write(b"RIFF....")
+        self.assertEqual(get(url)[0], 404)                     # still recording
+        os.replace(os.path.join(d, "scratch.wav.part"), os.path.join(d, "scratch.wav"))
+        code, h, body = get(url)
+        self.assertEqual((code, h["Content-Type"], body), (200, "audio/wav", b"RIFF...."))
+        self.assertEqual(get(url, method="HEAD")[0], 200)
+        self.assertEqual(get("/media-scratch/20990101-000000")[0], 404)
+
     def test_media_full_and_ranges(self):
         get = self._media_server()
         url = "/media/20261115-171313/cam1.mov"
@@ -469,6 +487,27 @@ class HubTest(unittest.TestCase):
             self.assertEqual(json.load(f), {"cmd": "render", "take": tid, "song": "song", "version": 1})
         songs = self.hub.ingest_state()["takes"][tid]["audio"]["songs"]
         self.assertTrue(songs[0]["versions"][0]["synced"])
+        self.assertEqual(songs[0]["versions"][0]["render"]["status"], "queued")   # not read by ingest yet
+
+    def test_the_archive_shows_requests_ingest_hasnt_read_yet(self):
+        # A story asked for while ingest renders the song's video (user, 2026-11-29: it showed nowhere).
+        self.cfg["ingest_dir"] = os.path.join(self.cfg["state_dir"], "ingest")
+        t = self.hub.rec()
+        self.hub.stop()
+        tid = t["take_id"]
+        self.hub.audio.new_song(tid, "Song")
+        os.makedirs(self.cfg["ingest_dir"], exist_ok=True)
+        with open(os.path.join(self.cfg["ingest_dir"], "state.json"), "w") as f:
+            json.dump({"renders": {"%s/song:edit" % tid: {"status": "rendering", "progress": 0.2, "version": 1},
+                                   "%s/song:story" % tid: {"status": "done", "version": 1}}}, f)
+        self.hub.ingest_command("render", take=tid, song="song", version=1, kind="story", youtube=False)
+        self.hub.ingest_command("render", take=tid, song="song", version=1, kind="edit", youtube=True)
+        self.hub.ingest_command("sync", take=tid, song="song", version=1)
+        song = self.hub.ingest_state()["takes"][tid]["audio"]["songs"][0]
+        self.assertEqual(song["story_render"]["status"], "queued")
+        self.assertEqual(song["story_render"]["status_note"], hubd.UNREAD_NOTE)
+        self.assertEqual(song["render"]["status"], "rendering")          # the running one keeps its progress
+        self.assertEqual(song["render"]["progress"], 0.2)
 
     def test_media_drive_not_mounted(self):
         get = self._media_server(mounted=False)

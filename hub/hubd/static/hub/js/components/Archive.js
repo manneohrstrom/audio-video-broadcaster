@@ -235,10 +235,14 @@ function Songs({ id, take, say, refresh, openDialog, activity, names, driveOk })
     </div>`;
 }
 
-function HubMic({ id, take, activity }) {
+/** The hub mic's recording of the take: how long, where it is, and a download (it stays on
+ * the hub's SD card, so it downloads without the drive: what was played, before the bounce). */
+function HubMic({ id, take, activity, names }) {
   const scratch = (take.audio || {}).scratch;
   if (!scratch) return null;
+  const takeLabel = takeName(names, id) || id.slice(0, 4) + "-" + id.slice(4, 6) + "-" + id.slice(6, 8);
   return html`<p class="note"><${Icon} name="mic" size=${14} /> hub mic recorded ${fmtDur(scratch.seconds)}
+    ${scratch.seconds > 0 && html` <${Download} href=${`/media-scratch/${id}`} name=${`${takeLabel} - hub mic.wav`} what="the hub mic's recording" />`}
     ${scratch.on_drive ? html` <span class="good">on drive</span>` : copyingTo(activity, id) ? " · copying to the drive" : " · waiting for ingest"}
     ${scratch.problems.length > 0 && html` <span class="bad">⚠ ${scratch.problems[0]}</span>`}</p>`;
 }
@@ -264,7 +268,7 @@ function WaitingTake({ id, take, queued, names, ...rest }) {
       <p class="note">${rows.map(([c, v], i) => html`${i ? " · " : ""}${labelOf(take, c, names)}${v.uploading ? ": uploading…" : v.frames != null ? ": " + v.frames + " frames" : ""}${v.dropped ? html` <span class="bad">(${v.dropped} dropped)</span>` : ""}<${RoughNote} camera=${take[c]} />`)}
         ${!dropped && html` · <span class="good">no dropped frames</span>`}</p>
       <${Problems} recorded=${recorded} />
-      <${HubMic} id=${id} take=${take} activity=${rest.activity} />
+      <${HubMic} id=${id} take=${take} activity=${rest.activity} names=${names} />
       <${Songs} id=${id} take=${take} names=${names} ...${rest} />
     </article>`;
 }
@@ -323,7 +327,7 @@ function TakeCard({ id, take, paused, driveOk, names, ...rest }) {
         <button class="key small" disabled=${!driveOk || take.drive_absent} title=${driveOk ? "" : "STUDIO drive not in the hub"}
                 onClick=${() => rest.openDialog({ kind: "player", take: id, camera: c, cameras: playable,
                                                   labels: Object.fromEntries(playable.map(p => [p, label(p)])) })}>▶ ${label(c)}</button>`)}</div>`}
-      <${HubMic} id=${id} take=${take} activity=${rest.activity} />
+      <${HubMic} id=${id} take=${take} activity=${rest.activity} names=${names} />
       <${Songs} id=${id} take=${take} names=${names} driveOk=${driveOk} ...${rest} />
       ${(take.complete || !cameras.some(([, v]) => v.step)) && html`<${TakeFoot} id=${id} take=${take} openDialog=${rest.openDialog} />`}
     </article>`;
