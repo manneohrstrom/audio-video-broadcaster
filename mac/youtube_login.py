@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
-"""Sign the hub in to YouTube, once (docs/youtube-plan.md, "Setting it up").
+"""Sign the hub in to a YouTube channel, once per channel (docs/youtube-plan.md, "Setting it up").
 
 Run on the Mac with the client file downloaded from Google Cloud (an OAuth client of type
-"Desktop app"):
+"Desktop app"; every channel can use the same one):
 
-    python3 mac/youtube_login.py ~/Downloads/client_secret_....json
+    python3 mac/youtube_login.py --channel yonks --name "YONKS" ~/Downloads/client_secret_....json
 
-Your browser opens Google's sign-in: choose the account and then the band's channel, and
-allow "Manage your YouTube videos" (upload only: the hub can't delete or change anything
-else). The login is saved to ~/.config/studio-multicam/youtube.json (only you can read it,
-never in git); the next deploy copies it to the hub:
+--channel is the channel's id on the hub (lower case, digits and dashes); --name is what the
+editor shows. Your browser opens Google's sign-in: choose the account and then THAT channel
+(a login belongs to the one channel picked here), and allow "Manage your YouTube videos"
+(upload only: the hub can't delete or change anything else). The login is saved to
+~/.config/studio-multicam/youtube/<channel>.json (only you can read it, never in git);
+running it again for the same channel replaces it. The next deploy copies every channel's
+login to the hub:
 
     cd deploy && .venv/bin/ansible-playbook site.yml --limit hub
 
@@ -18,9 +21,11 @@ Mac receives the answer, with PKCE so only this run can use it.
 """
 import base64
 import hashlib
+import argparse
 import http.server
 import json
 import os
+import re
 import secrets
 import sys
 import time
@@ -31,7 +36,19 @@ import webbrowser
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 SCOPE = "https://www.googleapis.com/auth/youtube.upload"
-OUT = os.path.expanduser("~/.config/studio-multicam/youtube.json")
+OUT_DIR = os.path.expanduser("~/.config/studio-multicam/youtube")
+CHANNEL_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")      # as the hub checks it (youtube_upload.py)
+
+
+def parse_arguments():
+    parser = argparse.ArgumentParser(description="Sign the hub in to one YouTube channel.")
+    parser.add_argument("--channel", required=True, help="the channel's id on the hub, e.g. yonks")
+    parser.add_argument("--name", required=True, help="the channel's name as the editor shows it, e.g. YONKS")
+    parser.add_argument("client_file", help="the Desktop app client JSON from Google Cloud")
+    arguments = parser.parse_args()
+    if not CHANNEL_ID.match(arguments.channel):
+        parser.error("--channel: lower-case letters, digits and dashes, e.g. brockley-live")
+    return arguments
 
 
 def read_client(path):
@@ -71,9 +88,8 @@ def wait_for_answer(state):
 
 
 def main():
-    if len(sys.argv) != 2:
-        sys.exit(__doc__)
-    client_id, client_secret = read_client(sys.argv[1])
+    arguments = parse_arguments()
+    client_id, client_secret = read_client(arguments.client_file)
     state = secrets.token_urlsafe(16)
     verifier = secrets.token_urlsafe(64)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
@@ -82,7 +98,8 @@ def main():
         "client_id": client_id, "redirect_uri": redirect_uri, "response_type": "code", "scope": SCOPE,
         "access_type": "offline", "prompt": "consent", "state": state,
         "code_challenge": challenge, "code_challenge_method": "S256"})
-    print("Opening Google's sign-in in your browser. If it doesn't open, go to:\n" + url + "\n")
+    print("Opening Google's sign-in in your browser: pick the %s channel. If it doesn't open, go to:\n%s\n"
+          % (arguments.name, url))
     webbrowser.open(url)
     while "code" not in answer:
         server.handle_request()
@@ -96,14 +113,16 @@ def main():
         tokens = json.load(response)
     if not tokens.get("refresh_token"):
         sys.exit("Google gave no refresh token; run this again (it asks for consent each time).")
-    os.makedirs(os.path.dirname(OUT), exist_ok=True)
-    fd = os.open(OUT + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    out = os.path.join(OUT_DIR, arguments.channel + ".json")
+    os.makedirs(OUT_DIR, mode=0o700, exist_ok=True)
+    fd = os.open(out + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
-        json.dump({"client_id": client_id, "client_secret": client_secret, "refresh_token": tokens["refresh_token"],
-                   "scope": tokens.get("scope"), "made_at": time.strftime("%Y-%m-%d %H:%M")}, f, indent=1)
-    os.replace(OUT + ".tmp", OUT)
-    print("Signed in. Saved to %s.\nNow copy it to the hub:\n"
-          "    cd deploy && .venv/bin/ansible-playbook site.yml --limit hub" % OUT)
+        json.dump({"name": arguments.name, "client_id": client_id, "client_secret": client_secret,
+                   "refresh_token": tokens["refresh_token"], "scope": tokens.get("scope"),
+                   "made_at": time.strftime("%Y-%m-%d %H:%M")}, f, indent=1)
+    os.replace(out + ".tmp", out)
+    print("Signed in to %s. Saved to %s.\nNow copy it to the hub:\n"
+          "    cd deploy && .venv/bin/ansible-playbook site.yml --limit hub" % (arguments.name, out))
 
 
 if __name__ == "__main__":

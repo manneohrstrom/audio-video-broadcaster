@@ -1,9 +1,10 @@
 // "Make video" in the editor's header: saves the edit, asks the hub to render the next
 // video version of this song (video 1, 2, 3, … each with the bounce version chosen in the
 // header; hub-ingest's edit_render.py, full-quality originals, YouTube settings), and
-// shows its progress until it can be watched. With "YouTube" on (when the hub is signed in),
-// the finished video then goes to the channel as a private video (hub-upload), and its
-// progress and a link to it in YouTube Studio show here too.
+// shows its progress until it can be watched. With a YouTube channel chosen for the song
+// (one of the channels the hub is signed in to; kept with the song's edit), the finished
+// video then goes to that channel as a private video (hub-upload), and its progress and a
+// link to it in YouTube Studio show here too.
 // In the Story step it is "Make story" (kind "story"): the Instagram story, 9:16, from the
 // story's start to its end (hub/ingest/story_render.py), its own job, never uploaded.
 import { useEffect, useState } from "preact/hooks";
@@ -13,25 +14,32 @@ import { Icon } from "shared/icons.js";
 
 const POLL_MS = 3000;
 const RUNNING = ["queued", "rendering", "paused", "checking", "writing"];
-const YOUTUBE_CHOICE_KEY = "editor.uploadToYouTube";      // this browser's choice; on unless turned off
+// Before channels, this browser's YouTube checkbox (on unless turned off): still used for a
+// song that has no channel saved yet, then the song keeps the channel once it's rendered.
+const OLD_YOUTUBE_CHOICE_KEY = "editor.uploadToYouTube";
 
-function rememberedYouTubeChoice() {
-  try { return localStorage.getItem(YOUTUBE_CHOICE_KEY) !== "off"; } catch { return true; }
+function oldYouTubeChoice() {
+  try { return localStorage.getItem(OLD_YOUTUBE_CHOICE_KEY) !== "off"; } catch { return true; }
 }
 
-function rememberYouTubeChoice(on) {
-  try { localStorage.setItem(YOUTUBE_CHOICE_KEY, on ? "on" : "off"); } catch { /* private window: fine */ }
+/** The song's channel, if the hub is still signed in to it, else null (no upload). */
+function songChannel(store, youtube) {
+  const channel = store.youtubeChannel === undefined
+    ? (oldYouTubeChoice() ? youtube.default_channel : null)
+    : store.youtubeChannel;
+  return youtube.channels.some(c => c.id === channel) ? channel : null;
 }
 
 /** What the upload is doing, in a few words, or null. */
 function uploadLabel(upload) {
   if (!upload) return null;
+  const where = `YouTube (${upload.channel})`;
   switch (upload.status) {
-    case "queued": return "YouTube: waiting to upload";
-    case "uploading": return `YouTube: uploading ${Math.round((upload.progress || 0) * 100)}%`;
-    case "paused": return "YouTube: paused while recording";
-    case "retrying": case "waiting": return `YouTube: ${upload.note || "trying again soon"}`;
-    case "error": return `YouTube: failed: ${upload.error || ""}`;
+    case "queued": return `${where}: waiting to upload`;
+    case "uploading": return `${where}: uploading ${Math.round((upload.progress || 0) * 100)}%`;
+    case "paused": return `${where}: paused while recording`;
+    case "retrying": case "waiting": return `${where}: ${upload.note || "trying again soon"}`;
+    case "error": return `${where}: failed: ${upload.error || ""}`;
     default: return null;
   }
 }
@@ -46,10 +54,10 @@ export function MakeVideo({ store, kind = "edit" }) {
   const { take_id: takeId, song, version } = store.project;
   const [job, setJob] = useState({});
   const [problem, setProblem] = useState(null);
-  const [signedIn, setSignedIn] = useState(false);
-  const [toYouTube, setToYouTube] = useState(rememberedYouTubeChoice());
+  const [youtube, setYouTube] = useState({ channels: [], default_channel: null });
+  const channel = songChannel(store, youtube);
 
-  useEffect(() => { youtubeStatus().then(s => setSignedIn(!!(s && s.signed_in))).catch(() => {}); }, []);
+  useEffect(() => { youtubeStatus().then(s => s && s.channels && setYouTube(s)).catch(() => {}); }, []);
 
   useEffect(() => {
     let stopped = false;
@@ -62,8 +70,9 @@ export function MakeVideo({ store, kind = "edit" }) {
   async function make() {
     setProblem(null);
     try {
+      if (!isStory && store.youtubeChannel === undefined) store.youtubeChannel = channel;    // the song keeps it from now on
       await store.saveNow();                       // render exactly what's on screen
-      await requestRender(takeId, song.id, version, !isStory && signedIn && toYouTube, kind);
+      await requestRender(takeId, song.id, version, isStory ? null : channel, kind);
       setJob({ status: "queued" });
     } catch (error) {
       setProblem(error.message);
@@ -89,12 +98,15 @@ export function MakeVideo({ store, kind = "edit" }) {
            title=${`Bounce v${job.version}`}><${Icon} name="watch" size=${16} />Watch ${what} ${job.video_number || ""}</a>`}
       ${job.status === "done" && job.upload && job.upload.status === "done" && html`
         <a class="button" href=${job.upload.studio_url || job.upload.url} target="_blank" rel="noopener"
-           title="Private on the channel: open it in YouTube Studio to check it and publish">On YouTube</a>`}
-      ${signedIn && !isStory && html`
-        <label class="youtube-choice" title="Upload the finished video to the channel as a private video">
-          <input type="checkbox" checked=${toYouTube} disabled=${running}
-                 onChange=${event => { setToYouTube(event.target.checked); rememberYouTubeChoice(event.target.checked); }} />
+           title=${`Private on ${job.upload.channel}: open it in YouTube Studio to check it and publish`}>On YouTube</a>`}
+      ${youtube.channels.length > 0 && !isStory && html`
+        <label class="youtube-choice" title="The YouTube channel this song's videos go to, as private videos">
           YouTube
+          <select aria-label="YouTube channel" value=${channel || ""} disabled=${running}
+                  onChange=${event => store.setYouTubeChannel(event.target.value || null)}>
+            <option value="">none</option>
+            ${youtube.channels.map(c => html`<option value=${c.id}>${c.name}</option>`)}
+          </select>
         </label>`}
       <button class="button signal" disabled=${running} onClick=${make}
               title=${isStory

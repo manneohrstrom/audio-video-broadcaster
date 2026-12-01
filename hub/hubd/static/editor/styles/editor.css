@@ -350,6 +350,7 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px va
 
 /* "Make video": upload to YouTube (only when the hub is signed in) */
 .make-video .youtube-choice { display: inline-flex; align-items: center; gap: 6px; color: var(--color-text-muted); font-size: var(--font-size-small); cursor: pointer; }
+.make-video .youtube-choice select { background: var(--color-raised); color: var(--color-text); border: 0; border-radius: var(--radius-key); padding: 2px 8px; font: inherit; box-shadow: var(--key-depth); }
 
 /* -- step 4, the Instagram story (StoryPanel.js; the frame is drawn by VideoWindow.js) */
 /* The 9:16 slice on the video: clear inside, the rest dimmed. --left and --right (percent of

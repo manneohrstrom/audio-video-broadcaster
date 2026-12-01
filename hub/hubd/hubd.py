@@ -37,7 +37,8 @@ import scratch  # noqa: E402
 import editor_projects  # noqa: E402
 import health_history  # noqa: E402
 
-VERSION = "0.72.0"
+VERSION = "0.73.0"
+YOUTUBE_CHANNEL_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")   # a channel login's file name
 SHOT_LINGER_S = 1.5         # the camera icon stays on this long after a still
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -51,7 +52,10 @@ DEFAULT_CONFIG = {
     "state_dir": "/var/lib/hubd",
     "ingest_dir": "/var/lib/hubd/ingest",
     # YouTube (hub-upload, hub/ingest/youtube_upload.py): the login and the upload folder.
-    "youtube_credentials_path": "/var/lib/hubd/youtube/credentials.json",
+    # One login per channel, channels/<id>.json (mac/youtube_login.py --channel <id>); a render
+    # asked for with the old "youtube": true goes to the default channel.
+    "youtube_channels_dir": "/var/lib/hubd/youtube/channels",
+    "youtube_default_channel": "brockley-live",
     "youtube_spool_dir": "/var/lib/hubd/youtube/uploads",
     "drive_mount": "/mnt/studio",       # hub-ingest owns mounting; hubd only reads
     "static_dir": os.path.join(HERE, "static"),
@@ -372,7 +376,8 @@ def unread_ingest_jobs(cfg):
             key, group = ("%s/%s:%s" % (take, song, kind) if kind else "%s/%s/v%d" % (take, song, version)), "renders"
         out[group][key] = {"take": take, "song": song, "version": version, "status": "queued",
                            "queued_at": queued_at, "status_note": UNREAD_NOTE, "progress": None, "error": None,
-                           "youtube": kind == "edit" and request.get("youtube") is True}
+                           "youtube": kind == "edit" and request.get("youtube") is True,
+                           "youtube_channel": request.get("youtube_channel") if kind == "edit" else None}
     return out
 
 
@@ -1099,6 +1104,7 @@ class Hub:
         and with every finished video (its link in YouTube Studio)."""
         if song.get("render") is not None:
             song["render"].update(youtube=job.get("youtube"), upload_error=job.get("upload_error"),
+                                  youtube_channel=self.youtube_channel_name(job.get("youtube_channel")) if job.get("youtube") else None,
                                   upload=self.youtube_upload(job.get("upload")))
         song["videos"] = [dict(v, youtube=None if v.get("format") == "story"       # stories never go to YouTube
                                else self.youtube_upload("%s_%s_video%s" % (take, song["id"], v.get("number"))))
@@ -1269,14 +1275,34 @@ class Hub:
             out.append(info)
         return {"overlays": out}
 
+    def youtube_channels(self):
+        """[{id, name}]: the channels the hub has a login for (mac/youtube_login.py, copied by
+        the deploy to channels/<id>.json)."""
+        folder = self.cfg["youtube_channels_dir"]
+        out = []
+        for file_name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+            channel = file_name[:-len(".json")]
+            if not (file_name.endswith(".json") and YOUTUBE_CHANNEL_ID.match(channel)):
+                continue
+            try:
+                with open(os.path.join(folder, file_name)) as f:
+                    login = json.load(f)
+            except (OSError, ValueError):
+                continue
+            if isinstance(login, dict) and all(login.get(k) for k in ("client_id", "client_secret", "refresh_token")):
+                out.append({"id": channel, "name": str(login.get("name") or channel)[:100]})
+        return out
+
+    def youtube_channel_name(self, channel):
+        """The channel's name as the pages show it (None: the default channel)."""
+        channel = channel or self.cfg["youtube_default_channel"]
+        return next((c["name"] for c in self.youtube_channels() if c["id"] == channel), channel)
+
     def youtube_status(self):
-        """Is the hub signed in to YouTube (mac/youtube_login.py, copied by the deploy)?"""
-        try:
-            with open(self.cfg["youtube_credentials_path"]) as f:
-                signed_in = bool(json.load(f).get("refresh_token"))
-        except (OSError, ValueError):
-            signed_in = False
-        return {"signed_in": signed_in}
+        """The channels the hub can upload to, and the one old requests go to."""
+        channels = self.youtube_channels()
+        return {"signed_in": bool(channels), "channels": channels,
+                "default_channel": self.cfg["youtube_default_channel"]}
 
     def youtube_upload(self, key):
         """hub-upload's record of one upload, as the editor shows it, or None."""
@@ -1287,11 +1313,14 @@ class Hub:
                 record = json.load(f)
         except (OSError, ValueError):
             return None
-        return {k: record.get(k) for k in ("status", "progress", "url", "studio_url", "note", "error", "video_number")}
+        out = {k: record.get(k) for k in ("status", "progress", "url", "studio_url", "note", "error", "video_number")}
+        out["channel"] = self.youtube_channel_name(record.get("channel"))
+        return out
 
-    def request_edit_render(self, take, song, version, youtube=False, kind="edit"):
+    def request_edit_render(self, take, song, version, youtube_channel=None, kind="edit"):
         """The editor's edit as the finished video (hub-ingest's edit_render.py), when idle.
-        youtube: then upload it (private) to the channel, when the hub is signed in.
+        youtube_channel: then upload it (private) to that channel, when the hub is signed in
+        to it (the song's choice in the editor; None: no upload).
         kind "story": its Instagram story instead (story_render.py; never uploaded)."""
         if kind not in ("edit", "story"):
             raise ValueError("kind must be edit or story")
@@ -1303,13 +1332,18 @@ class Hub:
             shutil.copyfile(older, path)                 # edits saved per bounce version before 2026-11-17
         if not self.audio.version_info(take, song, version).get("synced"):
             raise ValueError("this song isn't synced to the take yet")
-        youtube = kind == "edit" and youtube is True and self.youtube_status()["signed_in"]
+        if youtube_channel is not None and not YOUTUBE_CHANNEL_ID.match(str(youtube_channel)):
+            raise ValueError("bad YouTube channel")
+        signed_in = {c["id"] for c in self.youtube_channels()}
+        if kind != "edit" or youtube_channel not in signed_in:
+            youtube_channel = None
         try:
             song_name = self.editor._song_and_version(take, song, version)[0].get("name") or song
         except (ValueError, OSError, KeyError):
             song_name = song
         return self.ingest_command("render", take=take, song=song, version=version, kind=kind,
-                                   youtube=youtube, song_name=song_name, take_name=self.names.take(take))
+                                   youtube=youtube_channel is not None, youtube_channel=youtube_channel,
+                                   song_name=song_name, take_name=self.names.take(take))
 
     def edit_render_status(self, take, song, version, kind="edit"):
         """The newest render job of this song's edit (kind "story": of its story), from
@@ -1324,10 +1358,13 @@ class Hub:
         if waiting and waiting[0] > (job.get("queued_at") or 0):
             # Asked for, but hub-ingest hasn't read the request yet (it does between steps).
             return {"status": "queued", "status_note": "the hub starts it after its current step",
-                    "youtube": bool(waiting[1].get("youtube")), "upload": None}
+                    "youtube": bool(waiting[1].get("youtube")), "upload": None,
+                    "youtube_channel": self.youtube_channel_name(waiting[1].get("youtube_channel"))
+                    if waiting[1].get("youtube") else None}
         status = {k: job.get(k) for k in ("status", "progress", "eta_s", "error", "file", "status_note", "length_s",
                                           "render_s", "version", "video_number", "youtube", "upload_error")}
         status["upload"] = self.youtube_upload(job.get("upload"))
+        status["youtube_channel"] = self.youtube_channel_name(job.get("youtube_channel")) if job.get("youtube") else None
         return status
 
     def sync_job(self, take, song, version):
@@ -1790,8 +1827,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, v)
             m = self.P_EDITOR_RENDER.match(self.path)
             if m:                                  # "Make video" / "Make story" in the editor
+                # {"youtube_channel": id or null}; an older page's {"youtube": true}: the default channel
+                channel = b.get("youtube_channel") if "youtube_channel" in b else (
+                    h.cfg["youtube_default_channel"] if b.get("youtube") is True else None)
                 return self._send(200, h.request_edit_render(m.group(1), m.group(2), int(m.group(3)),
-                                                             youtube=b.get("youtube") is True,
+                                                             youtube_channel=channel,
                                                              kind="story" if b.get("kind") == "story" else "edit"))
             if self.path == "/api/sync":           # {"take", "song", "version"}: sync again
                 return self._send(200, h.request_sync(b.get("take"), b.get("song"), int(b.get("version") or 0)))

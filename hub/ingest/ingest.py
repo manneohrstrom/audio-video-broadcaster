@@ -46,7 +46,7 @@ import drive_records  # noqa: E402
 import motion  # noqa: E402
 import phone_join  # noqa: E402
 
-VERSION = "0.43.0"
+VERSION = "0.44.0"
 FPS = 30
 TIMESCALE = 90000            # mov track and movie timescale for rewrapped (real-timing) files
 TIME_TOLERANCE_MS = 1.0      # rewrap verify: each frame's time against the manifest (editor plan E1)
@@ -1594,8 +1594,12 @@ class Ingest:
             return
         jobs[key] = {"take": take, "song": song, "version": v, "kind": kind, "status": "queued",
                      "queued_at": self.clock(), "progress": None, "error": None,
-                     # The editor's "Upload to YouTube": the finished video goes on to hub-upload.
+                     # The editor's YouTube channel for the song: the finished video goes on to
+                     # hub-upload, for that channel (None: the default one, as before channels).
                      "youtube": kind == "edit" and doc.get("youtube") is True,
+                     "youtube_channel": (doc.get("youtube_channel") if kind == "edit" and doc.get("youtube") is True
+                                         and youtube_upload.CHANNEL_ID.match(str(doc.get("youtube_channel") or ""))
+                                         else None),
                      "song_name": str(doc.get("song_name") or song)[:200], "upload": None,
                      "take_name": str(doc.get("take_name") or "")[:200] or None}     # named on the hub page
         self.manual = True                    # asked for by the user: don't wait for 30 min idle
@@ -1820,7 +1824,8 @@ class Ingest:
                     self.cfg["youtube_spool_dir"], tmp, upload,
                     youtube_upload.video_metadata(job.get("song_name") or job["song"], edit.get("title"), job["take"]),
                     {"take": job["take"], "song": job["song"], "video_number": number,
-                     "file": os.path.relpath(mp4, self.take_folder(job["take"]))}, clock=self.clock)
+                     "file": os.path.relpath(mp4, self.take_folder(job["take"]))},
+                    channel=job.get("youtube_channel"), clock=self.clock)
             except OSError as e:          # the video is safe on the drive; only the upload is lost
                 upload = None
                 job["upload_error"] = "couldn't queue the YouTube upload: %s" % e

@@ -16,15 +16,22 @@ How it fits:
   - It pauses while a take or live session runs, like ingest.
   - Python's standard library only. The login is an OAuth refresh token for the
     youtube.upload scope, made once on the Mac with mac/youtube_login.py.
+  - Several channels (user, 2026-12-01: Brockley Live and YONKS): a login belongs to one
+    channel, so there is one login file per channel, channels/<id>.json, made with
+    `mac/youtube_login.py --channel <id> --name "<name>"`. The hub uploads to every channel
+    it finds there; adding one needs no code. The editor picks one channel per song, and
+    each record says which (a record without one goes to default_channel).
 
 A record (<key>.json next to <key>.mp4) is the upload's whole state:
   status    queued | uploading | paused | retrying | waiting | done | error
   progress  0..1; bytes; session_uri (YouTube's resumable session, valid about a week)
   video_id, url, studio_url when done; error / note for the person at the editor.
+  channel   the channel's id (its login file's name)
 """
 import http.client
 import json
 import os
+import re
 import shutil
 import socket
 import sys
@@ -32,7 +39,8 @@ import time
 import urllib.parse
 
 DEFAULT_CONFIG = {
-    "credentials_path": "/var/lib/hubd/youtube/credentials.json",
+    "channels_dir": "/var/lib/hubd/youtube/channels",      # one login per channel: <id>.json
+    "default_channel": "brockley-live",                     # for records from before there were channels
     "spool_dir": "/var/lib/hubd/youtube/uploads",
     "hub_api": "http://127.0.0.1",
     "token_url": "https://oauth2.googleapis.com/token",
@@ -46,6 +54,8 @@ DESCRIPTION_MAX_BYTES = 5000
 RETRY_BACKOFF_S = (30, 60, 120, 300, 600)
 QUOTA_WAIT_S = 3600                      # quota or upload limit: try again in an hour
 WAITING = ("queued", "uploading", "paused", "retrying", "waiting")
+CHANNEL_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
+LOGIN_KEYS = ("client_id", "client_secret", "refresh_token")
 
 
 class Retry(Exception):
@@ -53,7 +63,7 @@ class Retry(Exception):
 
 
 class LoginProblem(Exception):
-    """The login doesn't work any more: sign in again with mac/youtube_login.py."""
+    """The channel's login is missing or doesn't work any more: sign in again with mac/youtube_login.py."""
 
 
 # ------------------------------------------------------------------ the video's details
@@ -81,6 +91,35 @@ def video_metadata(song_name, title, take_id):
             "status": {"privacyStatus": "private", "selfDeclaredMadeForKids": False}}
 
 
+# ------------------------------------------------------------------ the channels
+
+def read_login(channels_dir, channel):
+    """The channel's login ({name, client_id, client_secret, refresh_token}), or None."""
+    if not CHANNEL_ID.match(channel or ""):
+        return None
+    try:
+        with open(os.path.join(channels_dir, channel + ".json")) as f:
+            found = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return found if isinstance(found, dict) and all(found.get(k) for k in LOGIN_KEYS) else None
+
+
+def signed_in_channels(channels_dir):
+    """[{id, name}] for every channel the hub can upload to, in file-name order."""
+    out = []
+    for name in sorted(os.listdir(channels_dir)) if os.path.isdir(channels_dir) else []:
+        channel = name[:-len(".json")] if name.endswith(".json") else None
+        login = read_login(channels_dir, channel) if channel else None
+        if login:
+            out.append({"id": channel, "name": clean_text(login.get("name")) or channel})
+    return out
+
+
+def sign_in_hint(channel):
+    return "sign in again with mac/youtube_login.py --channel %s" % channel
+
+
 # ------------------------------------------------------------------ the upload folder
 
 def record_path(spool_dir, key):
@@ -102,14 +141,15 @@ def write_record(spool_dir, record):
     os.replace(path + ".tmp", path)
 
 
-def spool_video(spool_dir, video_path, key, metadata, details, clock=time.time):
+def spool_video(spool_dir, video_path, key, metadata, details, channel=None, clock=time.time):
     """Called by hub-ingest: move its finished copy into the upload folder and queue it.
-    details: what the editor shows (take, song, video_number, file on the drive)."""
+    details: what the editor shows (take, song, video_number, file on the drive).
+    channel: the channel's id (None: the uploader's default channel)."""
     os.makedirs(spool_dir, exist_ok=True)
     destination = os.path.join(spool_dir, key + ".mp4")
     shutil.move(video_path, destination)               # a rename: the same SD card
     record = dict(details, key=key, status="queued", progress=0.0, bytes=os.path.getsize(destination),
-                  metadata=metadata, queued_at=clock(), session_uri=None, error=None, note=None)
+                  metadata=metadata, channel=channel, queued_at=clock(), session_uri=None, error=None, note=None)
     write_record(spool_dir, record)
     return record
 
@@ -169,24 +209,20 @@ class Uploader:
         self.http = http_client or Http()
         self.clock = clock
         self.rig_busy = rig_busy
-        self.token, self.token_expires = None, 0
+        self.tokens = {}                               # channel -> (access token, expires at)
 
-    # -- login
-    def credentials(self):
-        """{client_id, client_secret, refresh_token} from mac/youtube_login.py, or None."""
-        try:
-            with open(self.cfg["credentials_path"]) as f:
-                found = json.load(f)
-        except (OSError, ValueError):
-            return None
-        return found if all(found.get(k) for k in ("client_id", "client_secret", "refresh_token")) else None
+    # -- login, one per channel
+    def channel_of(self, record):
+        return record.get("channel") or self.cfg["default_channel"]
 
-    def access_token(self, renew=False):
-        if self.token and not renew and self.clock() < self.token_expires - 60:
-            return self.token
-        login = self.credentials()
+    def access_token(self, channel, renew=False):
+        token, expires = self.tokens.get(channel, (None, 0))
+        if token and not renew and self.clock() < expires - 60:
+            return token
+        login = read_login(self.cfg["channels_dir"], channel)
         if not login:
-            raise LoginProblem("not signed in to YouTube: run mac/youtube_login.py")
+            raise LoginProblem("not signed in to the YouTube channel %s: run mac/youtube_login.py --channel %s"
+                               % (channel, channel))
         body = urllib.parse.urlencode({"client_id": login["client_id"], "client_secret": login["client_secret"],
                                        "refresh_token": login["refresh_token"], "grant_type": "refresh_token"}).encode()
         status, _, answer = self.http.request("POST", self.cfg["token_url"],
@@ -195,19 +231,21 @@ class Uploader:
             raise Retry("Google's login server: %d" % status)
         if status != 200:
             reason, message = error_reason(answer)
-            raise LoginProblem("YouTube login refused (%s): sign in again with mac/youtube_login.py" % (reason or message))
+            raise LoginProblem("YouTube login refused (%s): %s" % (reason or message, sign_in_hint(channel)))
         found = json.loads(answer)
-        self.token, self.token_expires = found["access_token"], self.clock() + int(found.get("expires_in", 3600))
-        return self.token
+        self.tokens[channel] = (found["access_token"], self.clock() + int(found.get("expires_in", 3600)))
+        return found["access_token"]
 
-    def call(self, method, url, headers, body=b""):
-        """One request with the login; renews the token once if YouTube says it's expired."""
+    def call(self, record, method, url, headers, body=b""):
+        """One request with the record's channel's login; renews the token once if YouTube
+        says it's expired."""
+        channel = self.channel_of(record)
         for renew in (False, True):
             status, answer_headers, answer = self.http.request(
-                method, url, dict(headers, Authorization="Bearer " + self.access_token(renew)), body)
+                method, url, dict(headers, Authorization="Bearer " + self.access_token(channel, renew)), body)
             if status != 401:
                 return status, answer_headers, answer
-        raise LoginProblem("YouTube refused the login: sign in again with mac/youtube_login.py")
+        raise LoginProblem("YouTube refused the login: %s" % sign_in_hint(channel))
 
     # -- one upload
     def save(self, record, **changes):
@@ -219,7 +257,7 @@ class Uploader:
 
     def start_session(self, record):
         size = os.path.getsize(self.video_path(record))
-        status, headers, answer = self.call("POST", self.cfg["upload_url"], {
+        status, headers, answer = self.call(record, "POST", self.cfg["upload_url"], {
             "Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Length": str(size),
             "X-Upload-Content-Type": "video/mp4"}, json.dumps(record["metadata"]).encode())
         self.check(status, answer)
@@ -229,7 +267,7 @@ class Uploader:
 
     def uploaded_so_far(self, record, size):
         """Ask YouTube how much of the file it has: (bytes, finished video or None)."""
-        status, headers, answer = self.call("PUT", record["session_uri"], {
+        status, headers, answer = self.call(record, "PUT", record["session_uri"], {
             "Content-Length": "0", "Content-Range": "bytes */%d" % size})
         if status in (200, 201):
             return size, json.loads(answer)
@@ -270,7 +308,7 @@ class Uploader:
                 f.seek(offset)
                 chunk = f.read(self.cfg["chunk_bytes"])
                 end = offset + len(chunk) - 1
-                status, headers, answer = self.call("PUT", record["session_uri"], {
+                status, headers, answer = self.call(record, "PUT", record["session_uri"], {
                     "Content-Length": str(len(chunk)), "Content-Range": "bytes %d-%d/%d" % (offset, end, size)}, chunk)
                 if status in (200, 201):
                     video = json.loads(answer)
@@ -293,7 +331,7 @@ class Uploader:
     # -- the service
     def run_once(self):
         """Work on the oldest waiting upload. Returns what happened, for the loop and tests."""
-        if not self.credentials():
+        if not signed_in_channels(self.cfg["channels_dir"]):
             return "not signed in"
         records = waiting_records(self.cfg["spool_dir"], self.clock())
         if not records:

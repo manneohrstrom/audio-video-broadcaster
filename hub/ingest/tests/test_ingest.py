@@ -698,10 +698,11 @@ class EditRenderYouTubeTest(RenderFixture, Base):
         self.addCleanup(setattr, ingest.edit_render, "EditRenderer", originals[0])
         self.addCleanup(setattr, ingest.render, "probe_output", originals[1])
 
-    def queue_edit(self, youtube, take_name=None):
+    def queue_edit(self, youtube, take_name=None, channel=None):
         with open(os.path.join(self.ing.cmd_dir, "1-render.json"), "w") as f:
             json.dump({"cmd": "render", "take": TAKE, "song": "song", "version": 1, "kind": "edit",
-                       "youtube": youtube, "song_name": "Song name", "take_name": take_name}, f)
+                       "youtube": youtube, "youtube_channel": channel, "song_name": "Song name",
+                       "take_name": take_name}, f)
 
     def test_the_description_ends_with_the_studio_and_date(self):
         self.queue_edit(True, take_name="Sunday jam")
@@ -720,12 +721,20 @@ class EditRenderYouTubeTest(RenderFixture, Base):
         self.assertTrue(os.path.exists(os.path.join(self.folder(), "edits", "song", "song-video1.mp4")))
         with open(os.path.join(self.spool, job["upload"] + ".json")) as f:
             record = json.load(f)
-        self.assertEqual(record["status"], "queued")
+        self.assertEqual((record["status"], record["channel"]), ("queued", None))     # None: the default channel
         self.assertEqual(record["metadata"]["snippet"]["title"], "Blue in Green")
         self.assertEqual(record["metadata"]["status"]["privacyStatus"], "private")
         self.assertEqual(record["file"], "edits/song/song-video1.mp4")
         self.assertEqual(os.path.getsize(os.path.join(self.spool, job["upload"] + ".mp4")), 5000)
         self.assertEqual(os.listdir(os.path.join(self.ing.work, "renders", TAKE)), [])     # nothing left behind
+
+    def test_the_upload_is_for_the_songs_channel(self):
+        self.queue_edit(True, channel="yonks")
+        self.ing.tick()
+        job = self.ing.state["renders"][TAKE + "/song:edit"]
+        self.assertEqual(job["youtube_channel"], "yonks")
+        with open(os.path.join(self.spool, job["upload"] + ".json")) as f:
+            self.assertEqual(json.load(f)["channel"], "yonks")
 
     def test_without_youtube_nothing_is_queued(self):
         self.queue_edit(False)

@@ -733,17 +733,17 @@ class SyncRequestTest(unittest.TestCase):
 
 
 class YouTubeTest(unittest.TestCase):
-    """The editor's "Upload to YouTube": only when the hub is signed in; the upload's progress
-    comes back with the render's."""
+    """The editor's YouTube channel for the song: only a channel the hub is signed in to; the
+    upload's progress (and its channel) comes back with the render's."""
 
     def setUp(self):
         cfg = hubd.load_config(None)
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.credentials = os.path.join(self.tmp, "youtube", "credentials.json")
+        self.channels = os.path.join(self.tmp, "youtube", "channels")
         self.spool = os.path.join(self.tmp, "youtube", "uploads")
         cfg.update(state_dir=self.tmp, ingest_dir=os.path.join(self.tmp, "ingest"), client_head_start_s=0,
-                   sync_timeout_s=1, youtube_credentials_path=self.credentials, youtube_spool_dir=self.spool)
+                   sync_timeout_s=1, youtube_channels_dir=self.channels, youtube_spool_dir=self.spool)
         self.hub = hubd.Hub(cfg, nodes=FakeRig(cfg["nodes"]), sleep=lambda s: None)
         self.hub.audio.version_info = lambda t, s, v: {"synced": True}
         self.hub.editor.working_copy_path = lambda t, s, v: os.path.join(self.tmp, "edit.json")
@@ -755,24 +755,31 @@ class YouTubeTest(unittest.TestCase):
         d = os.path.join(self.tmp, "ingest", "commands")
         return [json.load(open(os.path.join(d, n))) for n in sorted(os.listdir(d))]
 
-    def sign_in(self):
-        os.makedirs(os.path.dirname(self.credentials), exist_ok=True)
-        with open(self.credentials, "w") as f:
-            json.dump({"client_id": "a", "client_secret": "b", "refresh_token": "c"}, f)
+    def sign_in(self, channel="brockley-live", name="Brockley Live"):
+        os.makedirs(self.channels, exist_ok=True)
+        with open(os.path.join(self.channels, channel + ".json"), "w") as f:
+            json.dump({"name": name, "client_id": "a", "client_secret": "b", "refresh_token": "c"}, f)
 
-    def test_only_when_signed_in(self):
-        self.assertEqual(self.hub.youtube_status(), {"signed_in": False})
-        self.hub.request_edit_render("20261117-201741", "track-1", 1, youtube=True)
+    def test_only_to_a_channel_the_hub_is_signed_in_to(self):
+        self.assertEqual(self.hub.youtube_status(),
+                         {"signed_in": False, "channels": [], "default_channel": "brockley-live"})
+        self.hub.request_edit_render("20261117-201741", "track-1", 1, youtube_channel="brockley-live")
         self.sign_in()
-        self.assertEqual(self.hub.youtube_status(), {"signed_in": True})
-        self.hub.request_edit_render("20261117-201741", "track-1", 1, youtube=True)
-        self.hub.request_edit_render("20261117-201741", "track-1", 1, youtube=False)
-        self.assertEqual([(c["youtube"], c["song_name"]) for c in self.commands()],
-                         [(False, "Blue in Green"), (True, "Blue in Green"), (False, "Blue in Green")])
+        self.sign_in("yonks", "YONKS")
+        self.assertEqual(self.hub.youtube_status()["channels"],
+                         [{"id": "brockley-live", "name": "Brockley Live"}, {"id": "yonks", "name": "YONKS"}])
+        self.hub.request_edit_render("20261117-201741", "track-1", 1, youtube_channel="yonks")
+        self.hub.request_edit_render("20261117-201741", "track-1", 1, youtube_channel=None)
+        self.hub.request_edit_render("20261117-201741", "track-1", 1, youtube_channel="not-signed-in")
+        self.assertEqual([(c["youtube"], c["youtube_channel"], c["song_name"]) for c in self.commands()],
+                         [(False, None, "Blue in Green"), (True, "yonks", "Blue in Green"),
+                          (False, None, "Blue in Green"), (False, None, "Blue in Green")])
+        with self.assertRaises(ValueError):
+            self.hub.request_edit_render("20261117-201741", "track-1", 1, youtube_channel="../credentials")
 
     def test_a_story_is_its_own_render_and_never_uploaded(self):
         self.sign_in()
-        self.hub.request_edit_render("20261117-201741", "track-1", 1, youtube=True, kind="story")
+        self.hub.request_edit_render("20261117-201741", "track-1", 1, youtube_channel="brockley-live", kind="story")
         self.assertEqual([(c["kind"], c["youtube"]) for c in self.commands()], [("story", False)])
         with self.assertRaises(ValueError):
             self.hub.request_edit_render("20261117-201741", "track-1", 1, kind="reel")
@@ -791,9 +798,10 @@ class YouTubeTest(unittest.TestCase):
     def test_a_render_ingest_hasnt_read_yet_shows_as_waiting(self):
         self.sign_in()
         self.assertIsNone(self.hub.edit_render_status("20261117-201741", "track-1", 1).get("status"))
-        self.hub.request_edit_render("20261117-201741", "track-1", 1, youtube=True)
+        self.sign_in("yonks", "YONKS")
+        self.hub.request_edit_render("20261117-201741", "track-1", 1, youtube_channel="yonks")
         status = self.hub.edit_render_status("20261117-201741", "track-1", 1)
-        self.assertEqual((status["status"], status["youtube"]), ("queued", True))
+        self.assertEqual((status["status"], status["youtube"], status["youtube_channel"]), ("queued", True, "YONKS"))
         self.assertIsNone(self.hub.edit_render_status("20261117-201741", "track-1", 1, "story").get("status"))
         os.makedirs(os.path.join(self.tmp, "ingest"), exist_ok=True)      # ingest read it and queued the job
         for name in os.listdir(os.path.join(self.tmp, "ingest", "commands")):
@@ -821,18 +829,21 @@ class YouTubeTest(unittest.TestCase):
             json.dump({"status": "uploading", "progress": 0.4, "session_uri": "secret-ish", "video_number": 2}, f)
         upload = self.hub.edit_render_status("20261117-201741", "track-1", 1)["upload"]
         self.assertEqual((upload["status"], upload["progress"]), ("uploading", 0.4))
+        self.assertEqual(upload["channel"], "brockley-live")      # a record from before channels, not signed in here
         self.assertNotIn("session_uri", upload)                    # the page doesn't need YouTube's session
 
     def test_the_archive_shows_the_upload_as_a_step_and_links_finished_videos(self):
+        self.sign_in("yonks", "YONKS")
         os.makedirs(self.spool)
         for number, status in ((1, "done"), (2, "uploading")):
             with open(os.path.join(self.spool, "20261117-201741_track-1_video%d.json" % number), "w") as f:
-                json.dump({"status": status, "progress": 0.5, "session_uri": "x",
+                json.dump({"status": status, "progress": 0.5, "session_uri": "x", "channel": "yonks",
                            "studio_url": "https://studio.youtube.com/video/abc/edit" if status == "done" else None}, f)
         song = {"id": "track-1", "render": {"status": "done"}, "videos": [{"number": 1}, {"number": 2}]}
-        self.hub.add_youtube("20261117-201741", song, {"status": "done", "youtube": True,
+        self.hub.add_youtube("20261117-201741", song, {"status": "done", "youtube": True, "youtube_channel": "yonks",
                                                        "upload": "20261117-201741_track-1_video2"})
         self.assertTrue(song["render"]["youtube"])
+        self.assertEqual((song["render"]["youtube_channel"], song["videos"][0]["youtube"]["channel"]), ("YONKS", "YONKS"))
         self.assertEqual((song["render"]["upload"]["status"], song["render"]["upload"]["progress"]), ("uploading", 0.5))
         self.assertEqual(song["videos"][0]["youtube"]["studio_url"], "https://studio.youtube.com/video/abc/edit")
         self.assertNotIn("session_uri", song["videos"][1]["youtube"])

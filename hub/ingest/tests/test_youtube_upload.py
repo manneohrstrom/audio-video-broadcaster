@@ -30,6 +30,7 @@ class FakeYouTube:
         self.metadata = None
         self.sessions = 0
         self.tokens = 0
+        self.refresh_tokens = []            # whose login each token was asked with
         self.token_status = 200
         self.fail_next = []
         self.calls = []
@@ -43,7 +44,8 @@ class FakeYouTube:
             if self.token_status != 200:
                 return self.token_status, {}, json.dumps({"error": "invalid_grant"}).encode()
             form = urllib.parse.parse_qs(body.decode())
-            assert form["grant_type"] == ["refresh_token"] and form["refresh_token"] == ["refresh-me"]
+            assert form["grant_type"] == ["refresh_token"] and form["refresh_token"][0].startswith("refresh-")
+            self.refresh_tokens.append(form["refresh_token"][0])
             return 200, {}, json.dumps({"access_token": "token-%d" % self.tokens, "expires_in": 3600}).encode()
         assert headers.get("Authorization", "").startswith("Bearer token-")
         for i, (fail_method, answer) in enumerate(self.fail_next):
@@ -90,13 +92,13 @@ class UploaderTest(unittest.TestCase):
         self.folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.folder, True)
         self.spool = os.path.join(self.folder, "uploads")
-        self.credentials = os.path.join(self.folder, "credentials.json")
-        with open(self.credentials, "w") as f:
-            json.dump({"client_id": "id", "client_secret": "secret", "refresh_token": "refresh-me"}, f)
+        self.channels = os.path.join(self.folder, "channels")
+        os.makedirs(self.channels)
+        self.credentials = self.sign_in("brockley-live", "Brockley Live", "refresh-me")
         self.now = [1000.0]
         self.busy = [False]
         self.youtube = FakeYouTube()
-        self.uploader = yt.Uploader({"credentials_path": self.credentials, "spool_dir": self.spool, "token_url": TOKEN_URL,
+        self.uploader = yt.Uploader({"channels_dir": self.channels, "spool_dir": self.spool, "token_url": TOKEN_URL,
                                      "upload_url": UPLOAD_URL, "chunk_bytes": 256 * 1024},
                                     self.youtube, clock=lambda: self.now[0], rig_busy=lambda: self.busy[0])
         self.video = os.urandom(256 * 1024 * 3 + 1234)              # 4 chunks, the last one short
@@ -109,8 +111,21 @@ class UploaderTest(unittest.TestCase):
                                      {"take": "20261117-201741", "song": "track-1", "video_number": 2},
                                      clock=lambda: self.now[0])
 
+    def sign_in(self, channel, name, refresh_token):
+        path = os.path.join(self.channels, channel + ".json")
+        with open(path, "w") as f:
+            json.dump({"name": name, "client_id": "id", "client_secret": "secret", "refresh_token": refresh_token}, f)
+        return path
+
     def record_now(self):
         return yt.read_record(self.spool, self.record["key"])
+
+    def spool_for(self, channel, key):
+        rendered = os.path.join(self.folder, key + ".tmp.mp4")
+        with open(rendered, "wb") as f:
+            f.write(b"x" * 1000)
+        return yt.spool_video(self.spool, rendered, key, yt.video_metadata("Song", None, "20261117-201741"),
+                              {"take": "20261117-201741", "song": "song"}, channel=channel, clock=lambda: self.now[0])
 
     def test_uploads_in_chunks_as_a_private_music_video(self):
         self.assertEqual(self.uploader.run_once(), "done")
@@ -204,6 +219,40 @@ class UploaderTest(unittest.TestCase):
         os.remove(self.credentials)
         self.assertEqual(self.uploader.run_once(), "not signed in")
         self.assertEqual(self.record_now()["status"], "queued")
+
+    def test_a_record_without_a_channel_goes_to_the_default_one(self):
+        self.assertIsNone(self.record["channel"])
+        self.sign_in("yonks", "YONKS", "refresh-yonks")
+        self.assertEqual(self.uploader.run_once(), "done")
+        self.assertEqual(self.youtube.refresh_tokens, ["refresh-me"])
+
+    def test_each_video_uses_its_own_channels_login(self):
+        self.sign_in("yonks", "YONKS", "refresh-yonks")
+        self.assertEqual(self.uploader.run_once(), "done")                  # the default channel's video
+        self.now[0] += 1
+        self.spool_for("yonks", "20261117-201741_song_video1")
+        self.assertEqual(self.uploader.run_once(), "done")
+        self.assertEqual(self.youtube.refresh_tokens, ["refresh-me", "refresh-yonks"])
+        self.assertEqual(yt.read_record(self.spool, "20261117-201741_song_video1")["channel"], "yonks")
+
+    def test_a_channel_not_signed_in_waits_and_the_others_carry_on(self):
+        os.remove(self.credentials)
+        self.sign_in("yonks", "YONKS", "refresh-yonks")
+        self.now[0] += 1
+        self.spool_for("yonks", "20261117-201741_song_video1")
+        self.assertEqual(self.uploader.run_once(), "login problem")         # the oldest: Brockley Live's
+        self.assertEqual(self.record_now()["status"], "waiting")
+        self.assertIn("--channel brockley-live", self.record_now()["note"])
+        self.assertEqual(self.uploader.run_once(), "done")                  # YONKS' doesn't wait for it
+        self.assertEqual(self.youtube.refresh_tokens, ["refresh-yonks"])
+
+    def test_the_signed_in_channels(self):
+        self.sign_in("yonks", "YONKS", "refresh-yonks")
+        with open(os.path.join(self.channels, "broken.json"), "w") as f:
+            json.dump({"name": "Half a login", "client_id": "id"}, f)
+        self.assertEqual(yt.signed_in_channels(self.channels),
+                         [{"id": "brockley-live", "name": "Brockley Live"}, {"id": "yonks", "name": "YONKS"}])
+        self.assertIsNone(yt.read_login(self.channels, "../channels/yonks"))
 
 
 class MetadataTest(unittest.TestCase):

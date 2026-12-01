@@ -162,33 +162,38 @@
     daemon_reload: true
   ignore_errors: "{{ ansible_check_mode }}"
 
-# YouTube (docs/youtube-plan.md): hub-upload sends the finished videos the editor marks
-# "YouTube" to the channel, private. The login is made once on the Mac with
-# mac/youtube_login.py; it lives outside the repo and is copied here only if it exists.
-- name: YouTube folders (the login and the videos waiting to upload; only studio can read them)
+# YouTube (docs/youtube-plan.md): hub-upload sends the finished videos the editor marks for
+# a channel to that channel, private. Each channel's login is made once on the Mac with
+# mac/youtube_login.py --channel <id>; they live outside the repo
+# (~/.config/studio-multicam/youtube/<id>.json) and every one found is copied here.
+# A channel whose file is removed from the Mac stays on the hub until it's removed there too.
+- name: YouTube folders (the logins and the videos waiting to upload; only studio can read them)
   ansible.builtin.file:
     path: "{{ item }}"
     state: directory
     owner: studio
     group: studio
     mode: "0700"
-  loop: [/var/lib/hubd/youtube, /var/lib/hubd/youtube/uploads]
+  loop: [/var/lib/hubd/youtube, /var/lib/hubd/youtube/channels, /var/lib/hubd/youtube/uploads]
 
-- name: Is there a YouTube login on this Mac?
-  ansible.builtin.stat:
-    path: "{{ youtube_credentials_local }}"
+- name: Which YouTube channels is this Mac signed in to?
+  ansible.builtin.find:
+    paths: "{{ youtube_logins_local }}"
+    patterns: "*.json"
   delegate_to: localhost
   become: false
-  register: youtube_login
+  register: youtube_logins
 
-- name: YouTube login
+- name: YouTube logins, one per channel
   ansible.builtin.copy:
-    src: "{{ youtube_credentials_local }}"
-    dest: /var/lib/hubd/youtube/credentials.json
+    src: "{{ item.path }}"
+    dest: "/var/lib/hubd/youtube/channels/{{ item.path | basename }}"
     owner: studio
     group: studio
     mode: "0600"
-  when: youtube_login.stat.exists
+  loop: "{{ youtube_logins.files }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
   no_log: true
   notify: Restart hub-upload
 

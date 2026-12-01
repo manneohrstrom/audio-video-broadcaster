@@ -195,6 +195,16 @@ class ProjectTest(unittest.TestCase):
             with self.assertRaises(ep.ProjectError, msg=bad):
                 self.projects.save_edit(TAKE, "track-1", 1, dict(cut, trim_ns=bad))
 
+    def test_the_songs_youtube_channel_is_kept_with_it(self):
+        cut = {"cuts": [{"at_ns": 0, "camera": "cam2"}]}
+        self.assertNotIn("youtube_channel", self.projects.save_edit(TAKE, "track-1", 1, cut))   # a page from before channels
+        self.projects.save_edit(TAKE, "track-1", 1, dict(cut, youtube_channel="yonks"))
+        self.assertEqual(self.projects.project(TAKE, "track-1", 1)["edit"]["youtube_channel"], "yonks")
+        self.assertIsNone(self.projects.save_edit(TAKE, "track-1", 1, dict(cut, youtube_channel=None))["youtube_channel"])
+        for bad in ("../x", "YONKS", 3, ""):
+            with self.assertRaises(ep.ProjectError, msg=bad):
+                self.projects.save_edit(TAKE, "track-1", 1, dict(cut, youtube_channel=bad))
+
     def test_the_story_is_saved_and_checked(self):
         cut = {"cuts": [{"at_ns": 0, "camera": "cam2"}]}
         self.assertNotIn("story", self.projects.save_edit(TAKE, "track-1", 1, cut))

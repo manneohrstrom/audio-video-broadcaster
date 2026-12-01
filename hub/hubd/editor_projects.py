@@ -605,6 +605,13 @@ class EditorProjects:
         ai_run = edit.get("ai_run")                # the AI cut run the cuts came from (ai_cut.py), or None
         if ai_run is not None and not (isinstance(ai_run, str) and re.fullmatch(r"\d{8}-\d{6}(-\d+)?", ai_run)):
             raise ProjectError("ai_run must be a run id")
+        # The song's YouTube channel (user, 2026-12-01: one channel per song, kept with it): a
+        # channel login's id, or None for no upload. Left out by pages from before channels.
+        has_channel = "youtube_channel" in edit
+        youtube_channel = edit.get("youtube_channel")
+        if youtube_channel is not None and not (isinstance(youtube_channel, str)
+                                                and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", youtube_channel)):
+            raise ProjectError("youtube_channel must be a channel id or null")
         saved = self._new_edit(take_id, song_id, version, range_ns, cuts, "user")
         saved.update(look=edit.get("look"), dissolve_s=dissolve_s, branding=branding,
                      branding_colour=branding_colour.lower(), trim_ns=trim_ns, saved_at=self.clock())
@@ -614,5 +621,7 @@ class EditorProjects:
             saved["story"] = story
         if ai_run:
             saved["ai_run"] = ai_run
+        if has_channel:
+            saved["youtube_channel"] = youtube_channel
         self._write_working_copy(take_id, song_id, version, saved)
         return saved

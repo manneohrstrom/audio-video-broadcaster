@@ -24,17 +24,20 @@ export function saveSync(takeId, songId, version, bounceStartNs) {
 }
 
 /** Ask the hub to render the finished video of this edit (runs when the rig is idle).
+ *  youtubeChannel: upload it to that channel (an id from youtubeStatus), or null for none.
  *  kind "story": its Instagram story instead (9:16, never uploaded). */
-export function requestRender(takeId, songId, version, youtube = false, kind = "edit") {
-  return request("POST", `/api/editor/${takeId}/${songId}/v${version}/render`, { youtube, kind });
+export function requestRender(takeId, songId, version, youtubeChannel = null, kind = "edit") {
+  return request("POST", `/api/editor/${takeId}/${songId}/v${version}/render`, { youtube_channel: youtubeChannel, kind });
 }
 
-/** Is the hub signed in to YouTube? { signed_in } (mac/youtube_login.py, then the deploy). */
+/** The YouTube channels the hub can upload to (mac/youtube_login.py --channel, then the deploy):
+ *  { signed_in, channels: [{ id, name }], default_channel }. */
 export function youtubeStatus() {
   return request("GET", "/api/youtube");
 }
 
-/** The render's progress: { status, progress, eta_s, file, error, upload: { status, progress, url, studio_url, note, error } }. */
+/** The render's progress: { status, progress, eta_s, file, error, youtube_channel (its name),
+ *  upload: { status, progress, url, studio_url, note, error, channel } }. */
 export function renderStatus(takeId, songId, version, kind = "edit") {
   return request("GET", `/api/editor/${takeId}/${songId}/v${version}/render${kind === "story" ? "?kind=story" : ""}`);
 }

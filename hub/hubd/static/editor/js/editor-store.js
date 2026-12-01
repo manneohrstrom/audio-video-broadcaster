@@ -40,6 +40,9 @@ export class EditorStore {
     // The border and logo on top of everything (brand/brand-border.png and brand-logo.png; the logo fades in): in the preview and the video.
     this.branding = project.edit.branding === true;
     this.brandingColour = project.edit.branding_colour || "#ffffff";
+    // The song's YouTube channel (user, 2026-12-01: one per song, kept with it): a channel id,
+    // null for no upload, or undefined for a song from before channels (MakeVideo.js decides).
+    this.youtubeChannel = "youtube_channel" in project.edit ? project.edit.youtube_channel : undefined;
     // Step 3, the title sequence (docs/editor-plan.md section 5b; title/title-layout.js): the
     // title, its colour, the strip's title and the names under it, how long they stay (duration_s). It runs
     // from the video's start; start_s is kept in the file but no longer used. Off until switched on.
@@ -355,6 +358,13 @@ export class EditorStore {
     this.notify();
   }
 
+  /** @param {string|null} channel a channel id from /api/youtube, or null for no upload */
+  setYouTubeChannel(channel) {
+    this.youtubeChannel = channel;
+    this.scheduleSave();
+    this.notify();
+  }
+
   setBrandingColour(colour) {
     this.brandingColour = colour;
     this.scheduleSave();
@@ -553,7 +563,8 @@ export class EditorStore {
                       trim_ns: this.isTrimmed ? [Math.round(this.inSeconds * NS_PER_SECOND), Math.round(this.outSeconds * NS_PER_SECOND)] : null,
                       story: { framing: this.storyFraming,
                                range_ns: this.storyRange ? this.storyRange.map(seconds => Math.round(seconds * NS_PER_SECOND)) : null },
-                      ai_run: this.aiRunId });
+                      ai_run: this.aiRunId,
+                      ...(this.youtubeChannel !== undefined ? { youtube_channel: this.youtubeChannel } : {}) });
       this.saveState = this.saveState === "saving" ? "saved" : this.saveState;
       this.saveProblem = null;
     } catch (error) {

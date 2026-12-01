@@ -83,10 +83,11 @@ function renderInFlight(render) {
   return !!render.upload_error || !render.upload || render.upload.status !== "done";
 }
 
-/** The fourth step, after Write to drive: hub-upload sending the video to the channel (private). */
+/** The fourth step, after Write to drive: hub-upload sending the video to the song's channel (private). */
 function YouTubeChip({ render }) {
   const upload = render.upload;
-  const name = "YouTube";
+  const channel = (upload && upload.channel) || render.youtube_channel;
+  const name = channel ? `YouTube · ${channel}` : "YouTube";
   if (render.status !== "done") return html`<${Chip} name=${name} />`;
   if (render.upload_error) return html`<${Chip} state="error" name=${name} title=${render.upload_error} />`;
   if (!upload) return html`<${Chip} name=${name} />`;
@@ -215,7 +216,7 @@ function SongGroup({ take, song, say, refresh, openDialog, activity, names, driv
                        what=${videoLabel(video)} disabled=${!driveOk} tip="The STUDIO drive isn't in the hub" />
           ${video.youtube && video.youtube.status === "done" && html`
             <a class="key small" href=${video.youtube.studio_url || video.youtube.url} target="_blank" rel="noopener"
-               title="Private on the channel: open it in YouTube Studio to check it and publish">On YouTube</a>`}
+               title=${`Private on ${video.youtube.channel || "the channel"}: open it in YouTube Studio to check it and publish`}>On YouTube</a>`}
         </div>`)}
     </div>`;
 }
