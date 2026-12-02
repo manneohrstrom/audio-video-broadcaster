@@ -126,9 +126,10 @@ def letter_positions(text, size, tracking, advance):
     return positions, x
 
 
-def card_size(text, advance, tracking=CARD_TRACKING):
-    """The card's font size: CARD_SIZE, smaller (whole px) when the text would be wider than CARD_MAX_WIDTH."""
-    size = CARD_SIZE
+def card_size(text, advance, tracking=CARD_TRACKING, largest=CARD_SIZE):
+    """The card's font size: `largest` (CARD_SIZE in the video), smaller (whole px) when the
+    text would be wider than CARD_MAX_WIDTH."""
+    size = largest
     while size > 24 and letter_positions(text, size, tracking, advance)[1] > CARD_MAX_WIDTH:
         size -= 1
     return size
@@ -225,14 +226,15 @@ def _text_layer(letters, rows, box, colour):
     return layer
 
 
-def card_image(letters, text, colour, tracking=CARD_TRACKING, cap_height=CAP_HEIGHT):
-    """(image, x, y): a centred card's text, cropped to its box, or None for no text."""
+def card_image(letters, text, colour, tracking=CARD_TRACKING, cap_height=CAP_HEIGHT, largest=CARD_SIZE):
+    """(image, x, y): a centred card's text, cropped to its box, or None for no text.
+    largest: the size before a long text is made smaller (the YouTube thumbnail's is bigger)."""
     if not text:
         return None
     if letters.shaped:                              # "Brockley Live": a fixed text, always fits
         size, width = CARD_SIZE, letters.text_width(text, CARD_SIZE)
     else:
-        size = card_size(text, letters.advance, tracking)
+        size = card_size(text, letters.advance, tracking, largest)
         _, width = letter_positions(text, size, tracking, letters.advance)
     row_x = (WIDTH - width) / 2
     baseline = card_baseline(size, cap_height)

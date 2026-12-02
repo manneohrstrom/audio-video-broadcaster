@@ -457,6 +457,36 @@ class HubTest(unittest.TestCase):
         self.assertEqual(get("/media/20261115-171313/take.json")[0], 404)
         self.assertEqual(get("/media/20261115-171313/edits/song/x.json")[0], 404)
 
+    def test_colour_tables_are_listed_by_their_title_and_served(self):
+        get = self._media_server()
+        folder = os.path.join(self.cfg["state_dir"], "look-tables")
+        os.makedirs(folder)
+        with open(os.path.join(folder, "process.cube"), "w") as f:
+            f.write('TITLE "Process"\nLUT_3D_SIZE 2\n' + "0 0 0\n" * 8)
+        with open(os.path.join(folder, "untitled.cube"), "w") as f:
+            f.write("LUT_3D_SIZE 2\n" + "0 0 0\n" * 8)
+        with open(os.path.join(folder, "notes.txt"), "w") as f:
+            f.write("not a table")
+        code, _, body = get("/api/look-tables")
+        self.assertEqual((code, json.loads(body)["tables"]),
+                         (200, [{"id": "process", "name": "Process", "url": "/look-tables/process.cube"},
+                                {"id": "untitled", "name": "untitled", "url": "/look-tables/untitled.cube"}]))
+        code, headers, body = get("/look-tables/process.cube")
+        self.assertEqual((code, headers["Content-Type"]), (200, "text/plain; charset=utf-8"))
+        self.assertTrue(body.startswith(b'TITLE "Process"'))
+        self.assertEqual(get("/look-tables/missing.cube")[0], 404)
+        self.assertEqual(get("/look-tables/../notes.txt")[0], 404)
+
+    def test_media_serves_a_videos_youtube_thumbnail(self):
+        get = self._media_server()
+        d = os.path.join(self.cfg["drive_mount"], "takes", "2026-11-15_20261115-171313", "edits", "song")
+        os.makedirs(d)
+        with open(os.path.join(d, "song-video1-thumbnail.jpg"), "wb") as f:
+            f.write(b"jpegdata")
+        code, h, body = get("/media/20261115-171313/edits/song/song-video1-thumbnail.jpg")
+        self.assertEqual((code, h["Content-Type"], body), (200, "image/jpeg", b"jpegdata"))
+        self.assertEqual(get("/media/20261115-171313/edits/song/other.jpg")[0], 404)    # thumbnails only
+
     def test_render_request_needs_a_synced_finished_version(self):
         import io
         self.cfg["ingest_dir"] = os.path.join(self.cfg["state_dir"], "ingest")

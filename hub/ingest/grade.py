@@ -10,13 +10,76 @@ lift -> saturation (or mono) -> shadows/highlights colour -> split tone -> fade 
 A look is the Adjust sliders first (primary correction), then the filter, whose strength
 blends between its input (0) and the filtered colour (1), then the colour pop effect:
 look_colour(). The render writes the result as a .cube file for ffmpeg's lut3d filter.
+
+A filter can instead be a colour table ({"table": <id>}; user, 2026-12-01: macOS's "Photo
+Effect Process"): a .cube file made on the Mac by mac/make_look_table.swift, kept out of git
+and copied by the deploy to TABLES_DIR. Its colour is the table's, looked up with trilinear
+interpolation (as the GPU and lut3d do); the strength blends as for any filter.
 """
 import json
 import math
+import os
+import re
 import sys
 
 LUT_SIZE = 33
 LUMA = (0.2126, 0.7152, 0.0722)        # Rec. 709
+TABLES_DIR = "/var/lib/hubd/look-tables"
+TABLE_ID_PATTERN = r"^[a-z0-9][a-z0-9-]{0,39}$"
+_tables = {}                           # (folder, id) -> (size, [(r, g, b)] red fastest)
+
+
+class TableMissing(Exception):
+    """A look's colour table isn't on the hub (make it on the Mac, then deploy)."""
+
+
+def read_cube(path):
+    """(size, [(r, g, b)]) from a .cube 3D LUT: red fastest, then green, then blue."""
+    size, rows = None, []
+    with open(path) as f:
+        for line in f:
+            words = line.split()
+            if not words or words[0].startswith("#") or words[0] in ("TITLE", "DOMAIN_MIN", "DOMAIN_MAX"):
+                continue
+            if words[0] == "LUT_3D_SIZE":
+                size = int(words[1])
+            else:
+                rows.append(tuple(float(v) for v in words[:3]))
+    if not size or len(rows) != size ** 3:
+        raise ValueError("%s: not a 3D colour table (%s rows for size %s)" % (path, len(rows), size))
+    return size, rows
+
+
+def load_table(table_id):
+    if not re.match(TABLE_ID_PATTERN, str(table_id)):
+        raise TableMissing("bad colour table id: %r" % (table_id,))
+    key = (TABLES_DIR, table_id)
+    if key not in _tables:
+        path = os.path.join(TABLES_DIR, table_id + ".cube")
+        if not os.path.exists(path):
+            raise TableMissing("the colour table %s isn't on the hub: make it on the Mac "
+                               "(mac/make_look_table.swift) and deploy" % table_id)
+        _tables[key] = read_cube(path)
+    return _tables[key]
+
+
+def sample_table(colour, table_id):
+    """The table's colour for `colour`, trilinear between its grid points."""
+    size, rows = load_table(table_id)
+    top = size - 1
+    position = [clamp01(v) * top for v in colour]
+    low = [min(int(p), top - 1) for p in position]
+    frac = [p - l for p, l in zip(position, low)]
+    out = [0.0, 0.0, 0.0]
+    for db in (0, 1):
+        for dg in (0, 1):
+            for dr in (0, 1):
+                weight = ((frac[0] if dr else 1 - frac[0]) * (frac[1] if dg else 1 - frac[1])
+                          * (frac[2] if db else 1 - frac[2]))
+                if weight:
+                    row = rows[((low[2] + db) * size + low[1] + dg) * size + low[0] + dr]
+                    out = [o + weight * v for o, v in zip(out, row)]
+    return out
 
 
 def clamp01(value):
@@ -121,6 +184,8 @@ def css_look(colour, settings):
 
 
 def grade_colour(colour, settings):
+    if settings.get("table"):                       # a colour table: the whole filter
+        return [clamp01(v) for v in sample_table(colour, settings["table"])]
     if settings.get("css") or settings.get("layers"):
         colour = css_look(list(colour), settings)
     r, g, b = colour

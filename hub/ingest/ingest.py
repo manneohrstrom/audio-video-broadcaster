@@ -41,12 +41,13 @@ import proxies  # noqa: E402
 import edit_render  # noqa: E402
 import story_render  # noqa: E402
 import title_render  # noqa: E402
+import video_thumbnail  # noqa: E402
 import youtube_upload  # noqa: E402
 import drive_records  # noqa: E402
 import motion  # noqa: E402
 import phone_join  # noqa: E402
 
-VERSION = "0.44.0"
+VERSION = "0.46.0"
 FPS = 30
 TIMESCALE = 90000            # mov track and movie timescale for rewrapped (real-timing) files
 TIME_TOLERANCE_MS = 1.0      # rewrap verify: each frame's time against the manifest (editor plan E1)
@@ -1074,7 +1075,7 @@ class Ingest:
             record = youtube_upload.read_record(spool, name[:-len(".json")])
             if record and record.get("status") in youtube_upload.WAITING:
                 continue
-            for leftover in (name, name[:-len(".json")] + ".mp4"):
+            for leftover in (name, name[:-len(".json")] + ".mp4", name[:-len(".json")] + ".jpg"):
                 try:
                     os.remove(os.path.join(spool, leftover))
                 except OSError:
@@ -1795,6 +1796,16 @@ class Ingest:
         job["checked"] = info
         if problems:
             raise RuntimeError("render check failed: " + "; ".join(problems))
+        thumbnail = None
+        if not is_story and edit.get("thumbnail"):
+            # The YouTube thumbnail (video_thumbnail.py): a frame of this video with the title on it.
+            # A problem with it never costs the video: it's noted and the video goes on without one.
+            try:
+                thumbnail = video_thumbnail.make(tmp, edit, job.get("song_name") or job["song"],
+                                                 renderer.total_frames / render.FPS, self.cfg["fonts_dir"],
+                                                 os.path.join(out_dir, base + ".thumbnail.jpg"))
+            except Exception as e:  # noqa: BLE001
+                job["thumbnail_error"] = "couldn't make the thumbnail: %s" % e
         job["status"] = "writing"
         self.save()
         edit_copy = os.path.join(out_dir, base + ".json")
@@ -1813,6 +1824,10 @@ class Ingest:
             mp4 = os.path.join(destination_dir, name + ".mp4")
             self.copy_verified(tmp, mp4)
             self.copy_verified(edit_copy, os.path.join(destination_dir, name + ".json"))
+            thumbnail_file = None
+            if thumbnail:
+                thumbnail_file = os.path.join(destination_dir, name + "-thumbnail.jpg")
+                self.copy_verified(thumbnail, thumbnail_file)
             size = os.path.getsize(mp4)
         os.remove(edit_copy)
         upload = None
@@ -1825,19 +1840,21 @@ class Ingest:
                     youtube_upload.video_metadata(job.get("song_name") or job["song"], edit.get("title"), job["take"]),
                     {"take": job["take"], "song": job["song"], "video_number": number,
                      "file": os.path.relpath(mp4, self.take_folder(job["take"]))},
-                    channel=job.get("youtube_channel"), clock=self.clock)
+                    channel=job.get("youtube_channel"), thumbnail_path=thumbnail, clock=self.clock)
             except OSError as e:          # the video is safe on the drive; only the upload is lost
                 upload = None
                 job["upload_error"] = "couldn't queue the YouTube upload: %s" % e
-        if os.path.exists(tmp):
-            os.remove(tmp)
+        for leftover in (tmp, thumbnail):
+            if leftover and os.path.exists(leftover):
+                os.remove(leftover)
         job.update(status="done", path=mp4, file=os.path.relpath(mp4, self.take_folder(job["take"])),
                    finished=self.clock(), bytes=size, render_s=round(time.monotonic() - started), video_number=number,
                    upload=upload)
         videos = self.state.setdefault("videos", {}).setdefault(job["take"], {}).setdefault(job["song"], [])
         videos.append({"number": number, "file": job["file"], "bounce_version": job["version"],
                        "made_at": self.clock(), "length_s": job.get("length_s"), "bytes": size,
-                       "format": "story" if is_story else "video"})
+                       "format": "story" if is_story else "video",
+                       "thumbnail": os.path.relpath(thumbnail_file, self.take_folder(job["take"])) if thumbnail_file else None})
         self.state["drive_free_gb"] = self.drive_free()
         self.save(current_render=None)
 

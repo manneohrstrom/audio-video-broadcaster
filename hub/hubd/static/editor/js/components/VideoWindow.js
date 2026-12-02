@@ -3,7 +3,8 @@
 // player (media/video-player.js); until a camera's frame is decoded, its strip thumbnail
 // stands in, enlarged. In the Story step a 9:16 frame on top shows the story's slice
 // (story.js): drag it for the camera that's showing; the slice is copied every frame into
-// the Story panel's preview.
+// the Story panel's preview. In the Title step, paused on the YouTube thumbnail's frame, the
+// thumbnail shows: the frame darkened, the title twice the size (hub/ingest/video_thumbnail.py).
 import { useEffect, useRef } from "preact/hooks";
 import { html } from "./html.js";
 import { everyFrame } from "../frame-loop.js";
@@ -13,7 +14,8 @@ import { formatSeconds } from "../time-format.js";
 import { fullVideoAvailable } from "../media/video-player.js";
 import { LookRenderer } from "../look/look-renderer.js";
 import { CENTRE, SLICE_SHARE, sliceLeftAt, sliceLeftShare, incomingShiftShare } from "../story.js";
-import { drawCard, drawStrip, opacitiesAt, logoOpacityAt, borderOpacityAt, titleText, stripRows, BRAND_TEXT, BRAND_STYLE, CREAM, CARD_SIZE, DETAIL_SIZE, FONT_FAMILY } from "../title/title-layout.js";
+import { drawCard, drawStrip, opacitiesAt, logoOpacityAt, borderOpacityAt, titleText, stripRows, BRAND_TEXT, BRAND_STYLE, CREAM, CARD_SIZE, DETAIL_SIZE, FONT_FAMILY,
+         TITLE_STYLE, THUMBNAIL_TITLE_SIZE } from "../title/title-layout.js";
 
 // Pictures are put together (camera, dissolve) on this hidden canvas, then shown through
 // the look (filter and effects) on the visible WebGL canvas.
@@ -37,6 +39,8 @@ export function VideoWindow({ store, thumbnailsByCamera, player }) {
   const logoRef = useRef(null);
   const borderRef = useRef(null);
   const storyFrameRef = useRef(null);
+  const thumbnailDimRef = useRef(null);    // the YouTube thumbnail's darkening and title
+  const thumbnailTitleRef = useRef(null);
   const storyDragRef = useRef(null);       // { camera, grabbedAt (share of the slice's width from its left edge) }
 
   // The title sequence's cards: drawn again when the title changes (and once Outfit has
@@ -47,6 +51,8 @@ export function VideoWindow({ store, thumbnailsByCamera, player }) {
       drawCard(brandRef.current.getContext("2d"), BRAND_TEXT, CREAM, BRAND_STYLE);
       drawCard(titleRef.current.getContext("2d"), titleText(store.title), store.title.colour || CREAM);
       drawStrip(stripRef.current.getContext("2d"), stripRows(store.title));
+      drawCard(thumbnailTitleRef.current.getContext("2d"), thumbnailText(store), store.title.colour || CREAM,
+               TITLE_STYLE, THUMBNAIL_TITLE_SIZE);
     };
     draw();
     // allSettled: a font that doesn't load (2026-11-21: the hub didn't serve .otf) mustn't keep the others from showing.
@@ -109,6 +115,7 @@ export function VideoWindow({ store, thumbnailsByCamera, player }) {
       const borderOpacity = String(borderOpacityAt(store.title, seconds, store.inSeconds));
       if (borderRef.current.style.opacity !== borderOpacity) borderRef.current.style.opacity = borderOpacity;
     }
+    showThumbnail(store, skimCamera, seconds, thumbnailDimRef.current, thumbnailTitleRef.current);
     const shown = skimCamera || store.cameraAt(seconds);
     wrapperRef.current.style.setProperty("--frame-colour", skimCamera ? `var(--color-camera-${(shown.index % 6) + 1})` : "transparent");
     const text = `${shown.number} ${shown.label}` + (skimCamera ? ` · ${formatSeconds(seconds)}` : "");
@@ -156,6 +163,8 @@ export function VideoWindow({ store, thumbnailsByCamera, player }) {
         ${store.branding && store.step !== "story" && html`
           <div class="brand-border" ref=${borderRef} style=${{ background: store.brandingColour }}></div>
           <div class="brand-logo" ref=${logoRef} style=${{ background: store.brandingColour }}></div>`}
+        <div class="title-black" ref=${thumbnailDimRef} aria-hidden="true"></div>
+        <canvas class="title-layer" ref=${thumbnailTitleRef} width="1920" height="1080" aria-hidden="true"></canvas>
         ${store.step === "story" && html`<div class="story-frame" ref=${storyFrameRef} aria-hidden="true"></div>`}
         ${store.step === "look" && html`<div class="video-hold">${store.comparing ? "Without the look" : "Press and hold to compare"}</div>`}
         <div class="video-badge" ref=${badgeRef}></div>
@@ -296,4 +305,21 @@ function showWhy(element, store, seconds) {
   element.dataset.text = key;
   element.replaceChildren(...parts.map(([kind, text]) => Object.assign(document.createElement("span"), { className: kind, textContent: text })));
   element.hidden = !parts.length;
+}
+
+/** The YouTube thumbnail's text: the title card's, else the song's name, in capitals (as video_thumbnail.title_for). */
+function thumbnailText(store) {
+  return titleText(store.title) || (store.project.song.name || "").trim().toUpperCase();
+}
+
+/** The thumbnail on top while paused on its frame in the Title step (and nowhere else); its
+ *  layers sit above the border and logo, as the render darkens the whole frame. */
+function showThumbnail(store, skimCamera, seconds, dim, title) {
+  const thumbnail = store.thumbnail;
+  const on = !!thumbnail && store.step === "title" && !skimCamera && !store.isPlaying
+    && Math.abs(seconds - thumbnail.atSeconds) < 0.5 / 30;
+  const dimOpacity = on ? String(thumbnail.darken) : "0";
+  if (dim.style.opacity !== dimOpacity) dim.style.opacity = dimOpacity;
+  const titleOpacity = on ? "1" : "0";
+  if (title.style.opacity !== titleOpacity) title.style.opacity = titleOpacity;
 }

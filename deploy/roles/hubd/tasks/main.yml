@@ -96,6 +96,38 @@
   when: ai_studio_key.stat.exists
   no_log: true
 
+# Colour tables for the editor's filters (user, 2026-12-01: macOS's Photo Effect Process):
+# <id>.cube made on the Mac by mac/make_look_table.swift in ~/.config/studio-multicam/look-tables
+# (never in git: they're made from Apple's filters). Every one found is copied; the editor
+# lists them with the Studio filters and the render reads them (hub/ingest/grade.py). A table removed
+# from the Mac stays on the hub until it's removed there too.
+- name: Colour tables folder
+  ansible.builtin.file:
+    path: /var/lib/hubd/look-tables
+    state: directory
+    owner: studio
+    group: studio
+    mode: "0755"
+
+- name: Which colour tables has this Mac made?
+  ansible.builtin.find:
+    paths: "{{ look_tables_local }}"
+    patterns: "*.cube"
+  delegate_to: localhost
+  become: false
+  register: look_tables
+
+- name: Colour tables
+  ansible.builtin.copy:
+    src: "{{ item.path }}"
+    dest: "/var/lib/hubd/look-tables/{{ item.path | basename }}"
+    owner: studio
+    group: studio
+    mode: "0644"
+  loop: "{{ look_tables.files }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
+
 - name: hubd web UI (static, no restart needed)
   ansible.builtin.copy:
     src: "{{ playbook_dir }}/../hub/hubd/static/"

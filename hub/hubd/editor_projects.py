@@ -259,6 +259,34 @@ def rebase_trim(trim_ns, old_range_ns, new_range_ns):
     return None if start == 0 and end == length else [start, end]
 
 
+THUMBNAIL_MAX_DARKEN = 0.8          # as hub/ingest/video_thumbnail.py
+
+
+def validate_thumbnail(thumbnail, range_length_ns):
+    """The YouTube thumbnail (user, 2026-12-01; hub/ingest/video_thumbnail.py), or None:
+    at_ns, the frame (ns from the start of the range, as trim_ns), and darken, how much the
+    frame is darkened under the title (0..THUMBNAIL_MAX_DARKEN)."""
+    if thumbnail is None:
+        return None
+    if not isinstance(thumbnail, dict):
+        raise ProjectError("thumbnail must be an object")
+    at_ns, darken = thumbnail.get("at_ns"), thumbnail.get("darken", 0.3)
+    if not (isinstance(at_ns, int) and not isinstance(at_ns, bool) and 0 <= at_ns <= range_length_ns):
+        raise ProjectError("the thumbnail's frame must be inside the song")
+    if not (isinstance(darken, (int, float)) and not isinstance(darken, bool) and 0 <= darken <= THUMBNAIL_MAX_DARKEN):
+        raise ProjectError("the thumbnail's darken must be 0-%g" % THUMBNAIL_MAX_DARKEN)
+    return {"at_ns": at_ns, "darken": round(float(darken), 3)}
+
+
+def rebase_thumbnail(thumbnail, old_range_ns, new_range_ns):
+    """The thumbnail's frame moved onto a new song range (as rebase_trim); None when it's
+    no longer inside it."""
+    if not isinstance(thumbnail, dict) or not isinstance(thumbnail.get("at_ns"), int):
+        return None
+    at_ns = thumbnail["at_ns"] + old_range_ns[0] - new_range_ns[0]
+    return dict(thumbnail, at_ns=at_ns) if 0 <= at_ns <= new_range_ns[1] - new_range_ns[0] else None
+
+
 def validate_story(story, camera_ids, range_length_ns):
     """The Instagram story (hub/ingest/story_render.py), or None: range_ns, its start and end
     as trim_ns (or None: 30 s from the video's start), and framing, where the 9:16 slice sits
@@ -496,8 +524,9 @@ class EditorProjects:
             if cuts:
                 trim_ns = rebase_trim(saved.get("trim_ns"), saved["range_ns"], range_ns)
                 story = rebase_story(saved.get("story"), saved["range_ns"], range_ns)
+                thumbnail = rebase_thumbnail(saved.get("thumbnail"), saved["range_ns"], range_ns)
                 saved.update(cuts=validate_cuts(cuts, camera_ids, length_ns), range_ns=range_ns, trim_ns=trim_ns,
-                             story=story)
+                             story=story, thumbnail=thumbnail)
                 return saved, "saved"
         except (OSError, ValueError, KeyError, TypeError):
             pass
@@ -602,6 +631,7 @@ class EditorProjects:
         title = validate_title(edit.get("title"), (range_ns[1] - range_ns[0]) / 1e9)
         trim_ns = validate_trim(edit.get("trim_ns"), range_ns[1] - range_ns[0])
         story = validate_story(edit.get("story"), camera_ids, range_ns[1] - range_ns[0])
+        thumbnail = validate_thumbnail(edit.get("thumbnail"), range_ns[1] - range_ns[0])
         ai_run = edit.get("ai_run")                # the AI cut run the cuts came from (ai_cut.py), or None
         if ai_run is not None and not (isinstance(ai_run, str) and re.fullmatch(r"\d{8}-\d{6}(-\d+)?", ai_run)):
             raise ProjectError("ai_run must be a run id")
@@ -619,6 +649,8 @@ class EditorProjects:
             saved["title"] = title
         if story is not None:
             saved["story"] = story
+        if thumbnail is not None:
+            saved["thumbnail"] = thumbnail
         if ai_run:
             saved["ai_run"] = ai_run
         if has_channel:

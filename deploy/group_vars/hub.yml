@@ -35,3 +35,6 @@ ingest_video_timing: real
 # YouTube logins, one per channel, made by mac/youtube_login.py --channel <id> (outside the
 # repo); every <id>.json found here is copied to the hub.
 youtube_logins_local: "{{ lookup('env', 'HOME') }}/.config/studio-multicam/youtube"
+# Colour tables for the editor's filters, made by mac/make_look_table.swift (outside the repo);
+# every <id>.cube found here is copied to the hub.
+look_tables_local: "{{ lookup('env', 'HOME') }}/.config/studio-multicam/look-tables"

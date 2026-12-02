@@ -46,11 +46,18 @@ EFFECTS = ("grain", "vignette", "leak", "glow", "vhs", "halation", "letterbox", 
            "colorpop", "pulse", "denoise")
 
 
+TABLE_FILTER_PREFIX = "table:"     # a look's filter "table:<id>": the colour table <id>.cube (grade.TABLES_DIR)
+
+
 def look_settings(look, looks):
     """(adjust settings, filter settings, filter strength) for a saved look."""
     look = look or {}
     adjust = grade.adjustment_settings(look.get("adjust"), looks.get("adjustments"))
-    filter_settings = next((f["grade"] for f in looks.get("filters", []) if f["id"] == look.get("filter")), {})
+    filter_id = look.get("filter") or ""
+    if filter_id.startswith(TABLE_FILTER_PREFIX):       # a colour table from the Mac (grade.py, "table")
+        filter_settings = {"table": filter_id[len(TABLE_FILTER_PREFIX):]}
+    else:
+        filter_settings = next((f["grade"] for f in looks.get("filters", []) if f["id"] == filter_id), {})
     return adjust, filter_settings, float(look.get("filter_strength", 1))
 
 

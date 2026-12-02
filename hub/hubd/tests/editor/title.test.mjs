@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import {
   cardSize, cardBaseline, letterPositions, stripLayout, opacitiesAt, logoStartSeconds, logoOpacityAt, borderOpacityAt,
   isShown, titleText, linesBelow, stripRows, CARD_TRACKING, CARD_SIZE, DETAIL_LINE_SPACING, STRIP_TITLE_GAP,
+  THUMBNAIL_TITLE_SIZE, THUMBNAIL_DEFAULT_DARKEN, THUMBNAIL_MAX_DARKEN,
 } from "../../static/editor/js/title/title-layout.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -93,6 +94,23 @@ test("a long title gets smaller until it fits; a normal one is 83 px", () => {
   const size = cardSize(long, advance);
   assert.ok(size < CARD_SIZE);
   assert.ok(letterPositions(long, size, CARD_TRACKING, advance).width <= 1632);
+});
+
+test("the YouTube thumbnail's title: the same card, its size and darkening as the render's", () => {
+  const script = `
+import json, sys
+sys.path.insert(0, ${JSON.stringify(ingest)})
+import title_render as t, video_thumbnail as v
+def advance(letter, size):
+    return (0.25 if letter == " " else 0.9 if letter == "W" else 0.62) * size
+print(json.dumps({"size": v.TITLE_SIZE, "darken": v.DEFAULT_DARKEN, "max": v.MAX_DARKEN,
+                  "sizes": [t.card_size(text, advance, t.CARD_TRACKING, v.TITLE_SIZE) for text in sys.argv[1:]]}))`;
+  const texts = ["BLUE", "BLUE IN GREEN", titleText(titles[1])];
+  const python = JSON.parse(execFileSync("python3", ["-c", script, ...texts]));
+  assert.deepEqual([THUMBNAIL_TITLE_SIZE, THUMBNAIL_DEFAULT_DARKEN, THUMBNAIL_MAX_DARKEN], [python.size, python.darken, python.max]);
+  assert.deepEqual(texts.map(text => cardSize(text, advance, CARD_TRACKING, THUMBNAIL_TITLE_SIZE)), python.sizes);
+  assert.equal(python.sizes[0], THUMBNAIL_TITLE_SIZE);
+  assert.ok(python.sizes[2] < python.sizes[1]);
 });
 
 test("the sequence: black, the brand, black, the title, the video, the strip", () => {

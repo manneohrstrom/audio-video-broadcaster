@@ -195,6 +195,22 @@ class ProjectTest(unittest.TestCase):
             with self.assertRaises(ep.ProjectError, msg=bad):
                 self.projects.save_edit(TAKE, "track-1", 1, dict(cut, trim_ns=bad))
 
+    def test_the_thumbnail_is_saved_and_checked(self):
+        cut = {"cuts": [{"at_ns": 0, "camera": "cam2"}]}
+        self.assertNotIn("thumbnail", self.projects.save_edit(TAKE, "track-1", 1, cut))
+        self.projects.save_edit(TAKE, "track-1", 1, dict(cut, thumbnail={"at_ns": 3 * SECOND, "darken": 0.25}))
+        self.assertEqual(self.projects.project(TAKE, "track-1", 1)["edit"]["thumbnail"], {"at_ns": 3 * SECOND, "darken": 0.25})
+        for bad in ({"at_ns": -1}, {"at_ns": 10**15}, {"at_ns": 1.5}, {"at_ns": SECOND, "darken": 0.9},
+                    {"at_ns": SECOND, "darken": True}, "3 s"):
+            with self.assertRaises(ep.ProjectError, msg=bad):
+                self.projects.save_edit(TAKE, "track-1", 1, dict(cut, thumbnail=bad))
+
+    def test_the_thumbnail_moves_with_the_range(self):
+        moved = ep.rebase_thumbnail({"at_ns": 10 * SECOND, "darken": 0.3}, [100 * SECOND, 200 * SECOND], [105 * SECOND, 170 * SECOND])
+        self.assertEqual(moved, {"at_ns": 5 * SECOND, "darken": 0.3})
+        self.assertIsNone(ep.rebase_thumbnail({"at_ns": 2 * SECOND}, [100 * SECOND, 200 * SECOND], [150 * SECOND, 200 * SECOND]))
+        self.assertIsNone(ep.rebase_thumbnail(None, [0, SECOND], [0, SECOND]))
+
     def test_the_songs_youtube_channel_is_kept_with_it(self):
         cut = {"cuts": [{"at_ns": 0, "camera": "cam2"}]}
         self.assertNotIn("youtube_channel", self.projects.save_edit(TAKE, "track-1", 1, cut))   # a page from before channels

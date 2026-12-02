@@ -40,6 +40,11 @@ export class EditorStore {
     // The border and logo on top of everything (brand/brand-border.png and brand-logo.png; the logo fades in): in the preview and the video.
     this.branding = project.edit.branding === true;
     this.brandingColour = project.edit.branding_colour || "#ffffff";
+    // The YouTube thumbnail (user, 2026-12-01; hub/ingest/video_thumbnail.py): the frame at
+    // atSeconds (song seconds, like inSeconds) with the title on it, the frame darkened by
+    // darken; null for none (YouTube picks one).
+    const thumbnail = project.edit.thumbnail;
+    this.thumbnail = thumbnail ? { atSeconds: thumbnail.at_ns / NS_PER_SECOND, darken: thumbnail.darken ?? 0.3 } : null;
     // The song's YouTube channel (user, 2026-12-01: one per song, kept with it): a channel id,
     // null for no upload, or undefined for a song from before channels (MakeVideo.js decides).
     this.youtubeChannel = "youtube_channel" in project.edit ? project.edit.youtube_channel : undefined;
@@ -358,6 +363,13 @@ export class EditorStore {
     this.notify();
   }
 
+  /** @param {{ atSeconds?: number, darken?: number } | null} changes the thumbnail's frame and darkening, or null for none */
+  setThumbnail(changes) {
+    this.thumbnail = changes === null ? null : { atSeconds: 0, darken: 0.3, ...(this.thumbnail || {}), ...changes };
+    this.scheduleSave();
+    this.notify();
+  }
+
   /** @param {string|null} channel a channel id from /api/youtube, or null for no upload */
   setYouTubeChannel(channel) {
     this.youtubeChannel = channel;
@@ -564,6 +576,8 @@ export class EditorStore {
                       story: { framing: this.storyFraming,
                                range_ns: this.storyRange ? this.storyRange.map(seconds => Math.round(seconds * NS_PER_SECOND)) : null },
                       ai_run: this.aiRunId,
+                      thumbnail: this.thumbnail ? { at_ns: Math.round(this.thumbnail.atSeconds * NS_PER_SECOND),
+                                                    darken: this.thumbnail.darken } : null,
                       ...(this.youtubeChannel !== undefined ? { youtube_channel: this.youtubeChannel } : {}) });
       this.saveState = this.saveState === "saving" ? "saved" : this.saveState;
       this.saveProblem = null;

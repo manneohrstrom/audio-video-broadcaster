@@ -3,10 +3,12 @@
 // the title sequence that opens the video (user, 2026-11-21): "Brockley Live" from black,
 // the song's title in its colour, then the video with a strip along the bottom for "Names stay
 // for" seconds: its own one-line title in bold, then the people in a lighter weight (user, 2026-11-29). Drawn in the preview by title/title-layout.js and in the
-// video by hub/ingest/title_render.py.
+// video by hub/ingest/title_render.py. Then the YouTube thumbnail (user, 2026-12-01): a frame
+// of the video with the title on it (hub/ingest/video_thumbnail.py).
 import { html } from "./html.js";
 import { formatSeconds } from "../time-format.js";
-import { MAX_CHARACTERS, MAX_LINES, CREAM, DETAILS_IN, VIDEO_IN, BRAND_AFTER_SEQUENCE_SECONDS, LOGO_WITHOUT_TITLE_SECONDS } from "../title/title-layout.js";
+import { MAX_CHARACTERS, MAX_LINES, CREAM, DETAILS_IN, VIDEO_IN, BRAND_AFTER_SEQUENCE_SECONDS, LOGO_WITHOUT_TITLE_SECONDS,
+         THUMBNAIL_DEFAULT_DARKEN, THUMBNAIL_MAX_DARKEN } from "../title/title-layout.js";
 
 const COLOURS = [["#ffffff", "White"], [CREAM, "Cream"], ["#e8b15a", "Amber"], ["#c0182a", "Red"]];
 const MIN_SECONDS = 3;
@@ -71,7 +73,43 @@ export function TitlePanel({ store, transport }) {
         </div>
       </fieldset>
       <${BorderAndLogo} store=${store} />
+      <${Thumbnail} store=${store} transport=${transport} />
     </section>`;
+}
+
+/** The YouTube thumbnail: the frame at the playhead, with the title on it. */
+function Thumbnail({ store, transport }) {
+  const thumbnail = store.thumbnail;
+  const inVideo = store.playheadSeconds >= store.inSeconds - 1e-6 && store.playheadSeconds <= store.outSeconds + 1e-6;
+  const outside = thumbnail && (thumbnail.atSeconds < store.inSeconds - 1e-6 || thumbnail.atSeconds > store.outSeconds + 1e-6);
+  const show = () => { if (store.isPlaying) transport.pause(); transport.seek(thumbnail.atSeconds); };
+  return html`
+    <div class="look-section thumbnail-section">
+      <span class="row-title">YouTube thumbnail</span>
+      <p class="look-hint">A frame of the video with the title on it, in its colour, twice the size. It's saved with the video
+        and set on YouTube after the upload. Paused on the frame, the preview shows it. Without one, YouTube picks a frame.</p>
+      <div class="title-field">
+        <span>Frame</span>
+        <div class="title-when">
+          <output class="title-time">${thumbnail ? formatSeconds(thumbnail.atSeconds) : "none"}</output>
+          <button class="button small" disabled=${!inVideo}
+                  onClick=${() => { if (store.isPlaying) transport.pause(); store.setThumbnail({ atSeconds: store.playheadSeconds,
+                                    darken: thumbnail ? thumbnail.darken : THUMBNAIL_DEFAULT_DARKEN }); }}
+                  title=${inVideo ? "Use the frame at the playhead" : "Move the playhead into the video first"}>At the playhead</button>
+          ${thumbnail && html`
+            <button class="button small" onClick=${show} title="Go to the frame and show the thumbnail">Show</button>
+            <button class="text-button" onClick=${() => store.setThumbnail(null)}>remove</button>`}
+        </div>
+      </div>
+      ${outside && html`<p class="look-hint problem">That frame is outside the video's start and end: the nearest frame of the video is used.</p>`}
+      ${thumbnail && html`
+        <div class="strength-row">
+          <span>Darken</span>
+          <input type="range" min="0" max=${THUMBNAIL_MAX_DARKEN} step="0.05" value=${thumbnail.darken}
+                 onInput=${event => store.setThumbnail({ darken: Number(event.target.value) })} aria-label="How much the frame is darkened under the title" />
+          <output>${Math.round(thumbnail.darken * 100)} %</output>
+        </div>`}
+    </div>`;
 }
 
 /** The border and the Brockley Live logo on top of everything (user, 2026-11-21: here, not in the footer). */

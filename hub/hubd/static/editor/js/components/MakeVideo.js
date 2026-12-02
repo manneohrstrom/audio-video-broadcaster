@@ -36,10 +36,12 @@ function uploadLabel(upload) {
   const where = `YouTube (${upload.channel})`;
   switch (upload.status) {
     case "queued": return `${where}: waiting to upload`;
-    case "uploading": return `${where}: uploading ${Math.round((upload.progress || 0) * 100)}%`;
+    case "uploading": return upload.progress >= 1 && upload.note ? `${where}: ${upload.note}`
+                                                                 : `${where}: uploading ${Math.round((upload.progress || 0) * 100)}%`;
     case "paused": return `${where}: paused while recording`;
     case "retrying": case "waiting": return `${where}: ${upload.note || "trying again soon"}`;
     case "error": return `${where}: failed: ${upload.error || ""}`;
+    case "done": return upload.thumbnail === "error" ? `${where}: uploaded, but ${upload.thumbnail_error || "the thumbnail failed"}` : null;
     default: return null;
   }
 }
@@ -86,8 +88,10 @@ export function MakeVideo({ store, kind = "edit" }) {
   else if (job.status === "paused") label = "paused while recording";
   else if (job.status === "checking" || job.status === "writing") label = "checking and saving to the drive…";
   else if (job.status === "error") label = `failed: ${job.error || ""}`;
-  else if (job.status === "done") label = uploadLabel(job.upload) || (job.upload_error ? `YouTube: ${job.upload_error}` : null);
-  const uploadProblem = job.status === "done" && ((job.upload && job.upload.status === "error") || job.upload_error);
+  else if (job.status === "done") label = uploadLabel(job.upload) || (job.upload_error ? `YouTube: ${job.upload_error}` : null)
+    || (job.thumbnail_error ? `Thumbnail: ${job.thumbnail_error}` : null);
+  const uploadProblem = job.status === "done" && ((job.upload && (job.upload.status === "error" || job.upload.thumbnail === "error"))
+                                                  || job.upload_error || job.thumbnail_error);
 
   return html`
     <div class="make-video">

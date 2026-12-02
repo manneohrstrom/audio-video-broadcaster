@@ -24,6 +24,7 @@ import { StoryPanel } from "./StoryPanel.js";
 import { MakeVideo } from "./MakeVideo.js";
 import { SyncBar } from "./SyncBar.js";
 import { PreviewNotice } from "./PreviewNotice.js";
+import { withLookTables } from "../look/look-tables.js";
 import { Icon } from "shared/icons.js";
 import { formatSeconds } from "../time-format.js";
 
@@ -72,7 +73,8 @@ function Editor({ project }) {
   useEffect(() => store.subscribe(() => rerender(n => n + 1)), [store]);
   useEffect(() => attachKeyboard(store, transport), [store, transport]);
   useEffect(() => {
-    fetch("/editor/looks.json").then(r => r.json()).then(looks => { store.looks = looks; store.notify(); }).catch(() => {});
+    fetch("/editor/looks.json").then(r => r.json()).then(withLookTables)        // plus the colour tables from the Mac
+      .then(looks => { store.looks = looks; store.notify(); }).catch(() => {});
     fetch("/api/overlays").then(r => r.json()).then(d => { store.overlays = d.overlays || []; store.notify(); }).catch(() => {});
     fetch(project.bounce.waveform_url).then(r => (r.ok ? r.json() : null)).then(setWaveform).catch(() => {});
     transport.player.load().catch(error => store.showToast(`The bounce didn't load: ${error.message}`));

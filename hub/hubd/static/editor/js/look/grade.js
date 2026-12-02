@@ -12,8 +12,59 @@
 // A look is: the Adjust sliders (primary correction) first, then the filter, whose
 // strength blends between its input (0) and the filtered colour (1), then the colour pop
 // effect: lookColour().
+//
+// A filter can instead be a colour table ({ table: id }; user, 2026-12-01: macOS's "Photo
+// Effect Process"): a .cube file made on the Mac (mac/make_look_table.swift), served by the
+// hub at /look-tables/<id>.cube and registered here with registerTable() before use. Its
+// colour is the table's, trilinear between grid points (as grade.py does).
 
 export const LUT_SIZE = 33;
+
+/** @type {Map<string, { size: number, data: Float32Array }>} colour tables by id */
+const TABLES = new Map();
+
+/** A .cube 3D LUT's text as { title, size, data } (data: r, g, b per entry, red fastest). */
+export function parseCube(text) {
+  let size = 0, title = null;
+  const values = [];
+  for (const line of text.split("\n")) {
+    const words = line.trim().split(/\s+/);
+    if (!words[0] || words[0].startsWith("#") || words[0] === "DOMAIN_MIN" || words[0] === "DOMAIN_MAX") continue;
+    if (words[0] === "TITLE") title = line.trim().slice(5).trim().replace(/^"|"$/g, "");
+    else if (words[0] === "LUT_3D_SIZE") size = Number(words[1]);
+    else values.push(Number(words[0]), Number(words[1]), Number(words[2]));
+  }
+  if (!size || values.length !== size ** 3 * 3) throw new Error("not a 3D colour table");
+  return { title, size, data: Float32Array.from(values) };
+}
+
+/** Make a colour table usable as { table: id } (see parseCube). */
+export function registerTable(id, table) {
+  TABLES.set(id, table);
+}
+
+/** The table's colour for [r, g, b], trilinear between its grid points; unchanged if it isn't registered. */
+export function sampleTable(colour, id) {
+  const table = TABLES.get(id);
+  if (!table) return [...colour];
+  const { size, data } = table;
+  const top = size - 1;
+  const position = colour.map(v => clamp01(v) * top);
+  const low = position.map(p => Math.min(Math.floor(p), top - 1));
+  const frac = position.map((p, i) => p - low[i]);
+  const out = [0, 0, 0];
+  for (let db = 0; db < 2; db++) {
+    for (let dg = 0; dg < 2; dg++) {
+      for (let dr = 0; dr < 2; dr++) {
+        const weight = (dr ? frac[0] : 1 - frac[0]) * (dg ? frac[1] : 1 - frac[1]) * (db ? frac[2] : 1 - frac[2]);
+        if (!weight) continue;
+        const at = (((low[2] + db) * size + low[1] + dg) * size + low[0] + dr) * 3;
+        for (let c = 0; c < 3; c++) out[c] += weight * data[at + c];
+      }
+    }
+  }
+  return out;
+}
 
 const LUMA = [0.2126, 0.7152, 0.0722];      // Rec. 709, as the cameras' video
 
@@ -99,6 +150,7 @@ function cssLook(colour, settings) {
 
 /** The graded colour of [r, g, b] with these settings (see looks.json "grade"). */
 export function gradeColour(colour, settings) {
+  if (settings.table) return sampleTable(colour, settings.table).map(clamp01);     // a colour table: the whole filter
   if (settings.css || settings.layers) colour = cssLook([...colour], settings);
   let [r, g, b] = colour;
   const {

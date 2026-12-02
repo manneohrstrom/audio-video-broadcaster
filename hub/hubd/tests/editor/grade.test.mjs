@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { gradeWithStrength, buildLut, LUT_SIZE, lookColour, adjustmentSettings } from "../../static/editor/js/look/grade.js";
+import { gradeWithStrength, buildLut, LUT_SIZE, lookColour, adjustmentSettings, parseCube, registerTable } from "../../static/editor/js/look/grade.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const looksPath = join(here, "../../static/editor/looks.json");
@@ -36,4 +36,29 @@ test("the LUT has the right size and identity corners", () => {
   assert.equal(lut.length, LUT_SIZE ** 3 * 4);
   assert.deepEqual([...lut.slice(0, 4)], [0, 0, 0, 255]);
   assert.deepEqual([...lut.slice(-4)], [255, 255, 255, 255]);
+});
+
+test("a colour table filter gives the same colours in JavaScript and Python", () => {
+  // A made-up table (test_look_tables.py's): the real ones, from Apple's filters, aren't in the repo.
+  const script = `
+import json, os, sys, tempfile
+sys.path.insert(0, ${JSON.stringify(join(here, "../../../ingest"))})
+sys.path.insert(0, ${JSON.stringify(join(here, "../../../ingest/tests"))})
+import grade, test_look_tables as t
+folder = tempfile.mkdtemp()
+path = os.path.join(folder, "madeup.cube")
+t.write_table(path)
+grade.TABLES_DIR = folder
+colours = json.loads(sys.argv[1])
+print(json.dumps({"cube": open(path).read(),
+                  "out": [grade.look_colour(c, {}, {"table": "madeup"}, s) for c, s in colours]}))`;
+  const colours = [[[0, 0, 0], 1], [[1, 1, 1], 1], [[0.3, 0.6, 0.9], 1], [[0.9, 0.1, 0.4], 0.5], [[0.51, 0.49, 0.02], 0.8]];
+  const python = JSON.parse(execFileSync("python3", ["-c", script, JSON.stringify(colours)]));
+  const table = parseCube(python.cube);
+  assert.equal(table.title, "Made up");
+  registerTable("madeup", table);
+  colours.forEach(([colour, strength], i) => {
+    const got = lookColour(colour, {}, { table: "madeup" }, strength);
+    got.forEach((value, c) => assert.ok(Math.abs(value - python.out[i][c]) < 1e-5, `${colour}: ${got} vs ${python.out[i]}`));
+  });
 });

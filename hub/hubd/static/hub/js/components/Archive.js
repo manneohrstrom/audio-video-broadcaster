@@ -214,9 +214,14 @@ function SongGroup({ take, song, say, refresh, openDialog, activity, names, driv
           <small>· bounce v${video.bounce_version}${video.length_s ? " · " + fmtDur(video.length_s) : ""}${video.bytes ? " · " + fmtBytes(video.bytes) : ""}</small>
           <${Download} href=${`/media/${take}/${video.file}`} name=${videoFileName(takeLabel, song, video)}
                        what=${videoLabel(video)} disabled=${!driveOk} tip="The STUDIO drive isn't in the hub" />
+          ${video.thumbnail && html`
+            <a class="key small" href=${`/media/${take}/${video.thumbnail}`} target="_blank" rel="noopener"
+               title="The YouTube thumbnail made with this video (1280×720)">thumbnail</a>`}
           ${video.youtube && video.youtube.status === "done" && html`
             <a class="key small" href=${video.youtube.studio_url || video.youtube.url} target="_blank" rel="noopener"
-               title=${`Private on ${video.youtube.channel || "the channel"}: open it in YouTube Studio to check it and publish`}>On YouTube</a>`}
+               title=${`Private on ${video.youtube.channel || "the channel"}: open it in YouTube Studio to check it and publish`
+                       + (video.youtube.thumbnail === "error" ? `. The thumbnail wasn't set: ${video.youtube.thumbnail_error || ""}` : "")}
+               >On YouTube${video.youtube.thumbnail === "error" ? " (no thumbnail)" : ""}</a>`}
         </div>`)}
     </div>`;
 }

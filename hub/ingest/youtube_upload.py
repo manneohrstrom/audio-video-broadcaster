@@ -27,6 +27,10 @@ A record (<key>.json next to <key>.mp4) is the upload's whole state:
   progress  0..1; bytes; session_uri (YouTube's resumable session, valid about a week)
   video_id, url, studio_url when done; error / note for the person at the editor.
   channel   the channel's id (its login file's name)
+  thumbnail waiting | done | error, when the video has one (<key>.jpg next to it): set on the
+            video once YouTube has it (user, 2026-12-01; video_thumbnail.py makes it).
+            YouTube can refuse it (a channel not allowed custom thumbnails yet): then the
+            video is still done, with thumbnail_error.
 """
 import http.client
 import json
@@ -45,6 +49,7 @@ DEFAULT_CONFIG = {
     "hub_api": "http://127.0.0.1",
     "token_url": "https://oauth2.googleapis.com/token",
     "upload_url": "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status",
+    "thumbnail_url": "https://www.googleapis.com/upload/youtube/v3/thumbnails/set",
     "chunk_bytes": 8 * 1024 * 1024,      # a multiple of 256 KiB, as the protocol asks
     "idle_poll_s": 10,
 }
@@ -141,15 +146,19 @@ def write_record(spool_dir, record):
     os.replace(path + ".tmp", path)
 
 
-def spool_video(spool_dir, video_path, key, metadata, details, channel=None, clock=time.time):
+def spool_video(spool_dir, video_path, key, metadata, details, channel=None, thumbnail_path=None, clock=time.time):
     """Called by hub-ingest: move its finished copy into the upload folder and queue it.
     details: what the editor shows (take, song, video_number, file on the drive).
-    channel: the channel's id (None: the uploader's default channel)."""
+    channel: the channel's id (None: the uploader's default channel).
+    thumbnail_path: the video's thumbnail (a JPEG), moved in too, or None."""
     os.makedirs(spool_dir, exist_ok=True)
     destination = os.path.join(spool_dir, key + ".mp4")
     shutil.move(video_path, destination)               # a rename: the same SD card
+    if thumbnail_path:
+        shutil.move(thumbnail_path, os.path.join(spool_dir, key + ".jpg"))
     record = dict(details, key=key, status="queued", progress=0.0, bytes=os.path.getsize(destination),
-                  metadata=metadata, channel=channel, queued_at=clock(), session_uri=None, error=None, note=None)
+                  metadata=metadata, channel=channel, thumbnail="waiting" if thumbnail_path else None,
+                  queued_at=clock(), session_uri=None, error=None, note=None)
     write_record(spool_dir, record)
     return record
 
@@ -255,6 +264,9 @@ class Uploader:
     def video_path(self, record):
         return os.path.join(self.cfg["spool_dir"], record["key"] + ".mp4")
 
+    def thumbnail_path(self, record):
+        return os.path.join(self.cfg["spool_dir"], record["key"] + ".jpg")
+
     def start_session(self, record):
         size = os.path.getsize(self.video_path(record))
         status, headers, answer = self.call(record, "POST", self.cfg["upload_url"], {
@@ -322,10 +334,36 @@ class Uploader:
                     self.check(status, answer)
                     raise Retry("YouTube: unexpected %d" % status)
         video_id = video["id"]
-        self.save(record, status="done", progress=1.0, video_id=video_id, url="https://youtu.be/" + video_id,
-                  studio_url="https://studio.youtube.com/video/%s/edit" % video_id, finished_at=self.clock(),
-                  session_uri=None, retry_at=None, attempts=0)
+        with_thumbnail = record.get("thumbnail") == "waiting"
+        self.save(record, status="uploading" if with_thumbnail else "done", progress=1.0, video_id=video_id,
+                  url="https://youtu.be/" + video_id, studio_url="https://studio.youtube.com/video/%s/edit" % video_id,
+                  finished_at=self.clock(), session_uri=None, retry_at=None, attempts=0,
+                  note="setting the thumbnail" if with_thumbnail else None)
         os.remove(path)                                # the drive keeps the master
+        return self.set_thumbnail(record) if with_thumbnail else "done"
+
+    def set_thumbnail(self, record):
+        """Set the video's thumbnail (once YouTube has the video). Returns "done". A refusal
+        (e.g. the channel isn't allowed custom thumbnails yet) leaves the video done, with
+        thumbnail_error; server trouble and the daily limit raise, to try again later."""
+        path = self.thumbnail_path(record)
+        try:
+            with open(path, "rb") as f:
+                image = f.read()
+        except OSError as error:
+            self.save(record, status="done", thumbnail="error", thumbnail_error="the thumbnail is gone: %s" % error, note=None)
+            return "done"
+        url = self.cfg["thumbnail_url"] + "?" + urllib.parse.urlencode({"videoId": record["video_id"]})
+        status, _, answer = self.call(record, "POST", url, {"Content-Type": "image/jpeg",
+                                                            "Content-Length": str(len(image))}, image)
+        try:
+            self.check(status, answer)
+            outcome = {"thumbnail": "done", "thumbnail_error": None}
+        except UploadRefused as problem:
+            outcome = {"thumbnail": "error", "thumbnail_error": str(problem).replace("YouTube refused the video",
+                                                                                    "YouTube refused the thumbnail")[-500:]}
+        self.save(record, status="done", note=None, retry_at=None, attempts=0, **outcome)
+        os.remove(path)
         return "done"
 
     # -- the service
@@ -343,6 +381,8 @@ class Uploader:
             return "rig busy"
         record = records[0]
         try:
+            if record.get("video_id") and record.get("thumbnail") == "waiting":     # the video is up already
+                return self.set_thumbnail(record)
             return self.upload(record)
         except Retry as problem:
             attempts = (record.get("attempts") or 0) + 1

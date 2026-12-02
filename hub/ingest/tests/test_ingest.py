@@ -736,6 +736,50 @@ class EditRenderYouTubeTest(RenderFixture, Base):
         with open(os.path.join(self.spool, job["upload"] + ".json")) as f:
             self.assertEqual(json.load(f)["channel"], "yonks")
 
+    def with_thumbnail(self, make):
+        edit_path = os.path.join(self.tmp, "hubd", "edits", TAKE, "song.json")
+        with open(edit_path) as f:
+            edit = json.load(f)
+        with open(edit_path, "w") as f:
+            json.dump(dict(edit, thumbnail={"at_ns": 500_000_000, "darken": 0.3}), f)
+        original = ingest.video_thumbnail.make
+        ingest.video_thumbnail.make = make
+        self.addCleanup(setattr, ingest.video_thumbnail, "make", original)
+
+    def test_the_thumbnail_goes_to_the_drive_and_with_the_upload(self):
+        made = []
+
+        def make(video, edit, song_name, length_s, fonts_dir, out):
+            made.append((edit["thumbnail"]["at_ns"], song_name, length_s))
+            with open(out, "wb") as f:
+                f.write(b"jpeg")
+            return out
+        self.with_thumbnail(make)
+        self.queue_edit(True)
+        self.ing.tick()
+        job = self.ing.state["renders"][TAKE + "/song:edit"]
+        self.assertEqual(job["status"], "done", job.get("error"))
+        self.assertEqual(made, [(500_000_000, "Song name", 1.0)])
+        with open(os.path.join(self.folder(), "edits", "song", "song-video1-thumbnail.jpg"), "rb") as f:
+            self.assertEqual(f.read(), b"jpeg")
+        self.assertEqual(self.ing.state["videos"][TAKE]["song"][-1]["thumbnail"], "edits/song/song-video1-thumbnail.jpg")
+        with open(os.path.join(self.spool, job["upload"] + ".jpg"), "rb") as f:
+            self.assertEqual(f.read(), b"jpeg")
+        self.assertEqual(youtube_upload.read_record(self.spool, job["upload"])["thumbnail"], "waiting")
+        self.assertEqual(os.listdir(os.path.join(self.ing.work, "renders", TAKE)), [])     # nothing left behind
+
+    def test_a_thumbnail_that_fails_never_costs_the_video(self):
+        def make(*args):
+            raise RuntimeError("no frame at 0.50 s")
+        self.with_thumbnail(make)
+        self.queue_edit(True)
+        self.ing.tick()
+        job = self.ing.state["renders"][TAKE + "/song:edit"]
+        self.assertEqual(job["status"], "done", job.get("error"))
+        self.assertIn("no frame", job["thumbnail_error"])
+        self.assertIsNone(self.ing.state["videos"][TAKE]["song"][-1]["thumbnail"])
+        self.assertIsNone(youtube_upload.read_record(self.spool, job["upload"])["thumbnail"])
+
     def test_without_youtube_nothing_is_queued(self):
         self.queue_edit(False)
         self.ing.tick()

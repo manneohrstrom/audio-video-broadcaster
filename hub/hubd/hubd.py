@@ -37,7 +37,8 @@ import scratch  # noqa: E402
 import editor_projects  # noqa: E402
 import health_history  # noqa: E402
 
-VERSION = "0.73.0"
+VERSION = "0.75.0"
+LOOK_TABLE_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")         # a colour table's file name
 YOUTUBE_CHANNEL_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")   # a channel login's file name
 SHOT_LINGER_S = 1.5         # the camera icon stays on this long after a still
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -1163,10 +1164,11 @@ class Hub:
         return edit if isinstance(edit, dict) else None
 
     def media_file(self, take_id, rel, wait_s=8.0):
-        """(path, None) or (None, http_code). rel: "cam1.mov" or "edits/<song>/<name>.mp4"
-        (already checked by the route's pattern). Waits for hub-ingest to mount the drive."""
+        """(path, None) or (None, http_code). rel: "cam1.mov", "edits/<song>/<name>.mp4" or
+        "edits/<song>/<name>-thumbnail.jpg" (already checked by the route's pattern). Waits
+        for hub-ingest to mount the drive."""
         self.touch_lease()
-        if not rel.endswith((".mov", ".mp4")):
+        if not rel.endswith((".mov", ".mp4", ".jpg")):
             rel += ".mov"
         p = os.path.join(self.cfg["drive_mount"], "takes",
                          "%s-%s-%s_%s" % (take_id[:4], take_id[4:6], take_id[6:8], take_id), rel)
@@ -1275,6 +1277,30 @@ class Hub:
             out.append(info)
         return {"overlays": out}
 
+    def look_tables(self):
+        """The colour tables the editor offers as filters (user, 2026-12-01: macOS's Photo
+        Effect Process): <id>.cube files made on the Mac by mac/make_look_table.swift and
+        copied by the deploy to <state_dir>/look-tables; named by their TITLE line."""
+        folder = os.path.join(self.cfg["state_dir"], "look-tables")
+        out = []
+        for file_name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+            table_id = file_name[:-len(".cube")]
+            if not (file_name.endswith(".cube") and LOOK_TABLE_ID.match(table_id)):
+                continue
+            name = table_id
+            try:
+                with open(os.path.join(folder, file_name)) as f:
+                    for line in f:
+                        if line.startswith("TITLE"):
+                            name = line[len("TITLE"):].strip().strip('"')[:60] or table_id
+                            break
+                        if line[:1].isdigit():
+                            break
+            except OSError:
+                continue
+            out.append({"id": table_id, "name": name, "url": "/look-tables/%s.cube" % table_id})
+        return {"tables": out}
+
     def youtube_channels(self):
         """[{id, name}]: the channels the hub has a login for (mac/youtube_login.py, copied by
         the deploy to channels/<id>.json)."""
@@ -1313,7 +1339,8 @@ class Hub:
                 record = json.load(f)
         except (OSError, ValueError):
             return None
-        out = {k: record.get(k) for k in ("status", "progress", "url", "studio_url", "note", "error", "video_number")}
+        out = {k: record.get(k) for k in ("status", "progress", "url", "studio_url", "note", "error", "video_number",
+                                          "thumbnail", "thumbnail_error")}
         out["channel"] = self.youtube_channel_name(record.get("channel"))
         return out
 
@@ -1362,7 +1389,8 @@ class Hub:
                     "youtube_channel": self.youtube_channel_name(waiting[1].get("youtube_channel"))
                     if waiting[1].get("youtube") else None}
         status = {k: job.get(k) for k in ("status", "progress", "eta_s", "error", "file", "status_note", "length_s",
-                                          "render_s", "version", "video_number", "youtube", "upload_error")}
+                                          "render_s", "version", "video_number", "youtube", "upload_error",
+                                          "thumbnail_error")}
         status["upload"] = self.youtube_upload(job.get("upload"))
         status["youtube_channel"] = self.youtube_channel_name(job.get("youtube_channel")) if job.get("youtube") else None
         return status
@@ -1444,9 +1472,11 @@ class Handler(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         return json.loads(self.rfile.read(n)) if n else {}
 
-    # A camera's .mov, or a rendered video: /media/<take>/edits/<song>/<name>.mp4
+    # A camera's .mov, or a rendered video: /media/<take>/edits/<song>/<name>.mp4, or its
+    # YouTube thumbnail: /media/<take>/edits/<song>/<name>-thumbnail.jpg
     MEDIA = re.compile(r"^/media/(\d{8}-\d{6})/((?:[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?\.mov)"
-                       r"|(?:edits/[a-z0-9-]{1,41}/[a-z0-9-]{1,60}\.mp4))$")
+                       r"|(?:edits/[a-z0-9-]{1,41}/[a-z0-9-]{1,60}\.mp4)"
+                       r"|(?:edits/[a-z0-9-]{1,41}/[a-z0-9-]{1,60}-thumbnail\.jpg))$")
     P_CHUNK = re.compile(r"^/api/phone/chunk/([^/]+)/([^/]+)/(\d{1,6})\.(h264|json)$")
     P_HAVE = re.compile(r"^/api/phone/have/([^/]+)/([^/]+)$")
     P_FINISH = re.compile(r"^/api/phone/finish/([^/]+)/([^/]+)$")
@@ -1468,6 +1498,7 @@ class Handler(BaseHTTPRequestHandler):
     P_EDITOR_WAVEFORM = re.compile(r"^/api/editor/(\d{8}-\d{6})/([a-z0-9-]{1,41})/v(\d{1,4})/waveform$")
     # Strip thumbnails (hub-ingest's thumbnails.py): index.json and sheet-NNN.jpg per camera.
     # Film overlays (hub/tools/add_overlay.py): /media-overlay/<id>/clip.mp4 or preview.mp4
+    LOOK_TABLE = re.compile(r"^/look-tables/([a-z0-9][a-z0-9-]{0,39})\.cube$")
     MEDIA_OVERLAY = re.compile(r"^/media-overlay/([a-z0-9][a-z0-9-]{0,40})/(clip|preview)\.mp4$")
     MEDIA_PROXY = re.compile(r"^/media-proxy/(\d{8}-\d{6})/([a-z0-9][a-z0-9-]{0,40})\.mp4$")
     MEDIA_THUMBS = re.compile(r"^/media-thumbs/(\d{8}-\d{6})/([a-z0-9][a-z0-9-]{0,40})/(index\.json|sheet-\d{3}\.jpg)$")
@@ -1557,7 +1588,8 @@ class Handler(BaseHTTPRequestHandler):
             msg = {503: "STUDIO drive not available", 404: "not on the drive"}[err]
             return self._send(err, {"error": msg})
         # H.264 in .mov; browsers play it as mp4. Long reads keep the drive mounted.
-        return self._serve_file(path, "video/mp4", head, keep_drive_alive=True)
+        content_type = "image/jpeg" if rel.endswith(".jpg") else "video/mp4"
+        return self._serve_file(path, content_type, head, keep_drive_alive=True)
 
     def _serve_file(self, path, content_type, head=False, keep_drive_alive=False):
         """Send a file with HTTP Range support (seeking in players and WebCodecs readers)."""
@@ -1629,6 +1661,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, h.youtube_status())
         if self.path.split("?")[0] == "/api/overlays":
             return self._send(200, h.film_overlays())
+        if self.path.split("?")[0] == "/api/look-tables":
+            return self._send(200, h.look_tables())
+        m = self.LOOK_TABLE.match(self.path.split("?")[0])
+        if m:
+            path = os.path.join(h.cfg["state_dir"], "look-tables", m.group(1) + ".cube")
+            if not os.path.isfile(path):
+                return self._send(404, {"error": "no such colour table"})
+            return self._serve_file(path, "text/plain; charset=utf-8")
         m = self.MEDIA_THUMBS.match(self.path.split("?")[0])
         if m:
             path = os.path.join(h.cfg["state_dir"], "thumbs", *m.groups())

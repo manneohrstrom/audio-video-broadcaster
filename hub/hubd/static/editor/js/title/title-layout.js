@@ -19,6 +19,11 @@ export const CREAM = "#f3ead8";
 export const BRAND_TEXT = "Brockley Live";   // in Elastic, not capitals (user, 2026-11-21)
 
 export const CARD_SIZE = 83;
+// The YouTube thumbnail (hub/ingest/video_thumbnail.py, user 2026-12-01): the title card,
+// twice the size, on a frame of the video darkened by `darken`.
+export const THUMBNAIL_TITLE_SIZE = 2 * 83;
+export const THUMBNAIL_DEFAULT_DARKEN = 0.3;
+export const THUMBNAIL_MAX_DARKEN = 0.8;
 export const CARD_TRACKING = 0.33;
 export const CARD_MAX_WIDTH = 1632;
 export const CAP_HEIGHT = 0.706;
@@ -157,9 +162,12 @@ export function letterPositions(text, size, tracking, advance) {
   return { positions, width: x };
 }
 
-/** The card's size: CARD_SIZE, smaller (whole px) while wider than CARD_MAX_WIDTH. @param {string} text @param {Advance} advance */
-export function cardSize(text, advance, tracking = CARD_TRACKING) {
-  let size = CARD_SIZE;
+/**
+ * The card's size: `largest` (CARD_SIZE in the video), smaller (whole px) while wider than CARD_MAX_WIDTH.
+ * @param {string} text @param {Advance} advance @param {number} [tracking] @param {number} [largest]
+ */
+export function cardSize(text, advance, tracking = CARD_TRACKING, largest = CARD_SIZE) {
+  let size = largest;
   while (size > 24 && letterPositions(text, size, tracking, advance).width > CARD_MAX_WIDTH) size -= 1;
   return size;
 }
@@ -206,10 +214,12 @@ function drawRow(context, style, text, size, tracking, rowX, baseline) {
 }
 
 /**
- * A centred card ("Brockley Live" in BRAND_STYLE, or the title), cleared first.
+ * A centred card ("Brockley Live" in BRAND_STYLE, or the title), cleared first. largest: the
+ * size before a long text is made smaller (the YouTube thumbnail's title is bigger).
  * @param {CanvasRenderingContext2D} context @param {string} text @param {string} colour @param {typeof TITLE_STYLE} [style]
+ * @param {number} [largest]
  */
-export function drawCard(context, text, colour, style = TITLE_STYLE) {
+export function drawCard(context, text, colour, style = TITLE_STYLE, largest = CARD_SIZE) {
   context.clearRect(0, 0, WIDTH, HEIGHT);
   if (!text) return;
   context.fillStyle = colour;
@@ -222,7 +232,7 @@ export function drawCard(context, text, colour, style = TITLE_STYLE) {
     return;
   }
   const advance = canvasAdvance(context, style);
-  const size = cardSize(text, advance, style.tracking);
+  const size = cardSize(text, advance, style.tracking, largest);
   const { width } = letterPositions(text, size, style.tracking, advance);
   drawRow(context, style, text, size, style.tracking, (WIDTH - width) / 2, cardBaseline(size, style.capHeight));
 }

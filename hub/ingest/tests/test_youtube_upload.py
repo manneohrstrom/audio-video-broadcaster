@@ -18,6 +18,7 @@ import youtube_upload as yt  # noqa: E402
 TOKEN_URL = "https://oauth2.example/token"
 UPLOAD_URL = "https://upload.example/youtube/v3/videos?uploadType=resumable&part=snippet,status"
 SESSION = "https://upload.example/session/1"
+THUMBNAIL_URL = "https://upload.example/youtube/v3/thumbnails/set"
 
 
 class FakeYouTube:
@@ -35,6 +36,8 @@ class FakeYouTube:
         self.fail_next = []
         self.calls = []
         self.session_expired = False
+        self.thumbnails = []                # (video id, image bytes) set
+        self.thumbnail_answer = 200
 
     def request(self, method, url, headers=None, body=b""):
         headers = headers or {}
@@ -55,6 +58,13 @@ class FakeYouTube:
                     raise yt.Retry("network: connection reset")
                 return answer, {}, json.dumps({"error": {"errors": [{"reason": answer_reason(answer)}],
                                                          "message": "fake"}}).encode()
+        if method == "POST" and url.startswith(THUMBNAIL_URL + "?"):
+            if self.thumbnail_answer != 200:
+                return self.thumbnail_answer, {}, json.dumps({"error": {"errors": [{"reason": "forbidden"}],
+                                                                        "message": "no custom thumbnails"}}).encode()
+            assert headers["Content-Type"] == "image/jpeg"
+            self.thumbnails.append((urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["videoId"][0], body))
+            return 200, {}, b"{}"
         if method == "POST" and url == UPLOAD_URL:
             self.sessions += 1
             self.size = int(headers["X-Upload-Content-Length"])
@@ -99,7 +109,7 @@ class UploaderTest(unittest.TestCase):
         self.busy = [False]
         self.youtube = FakeYouTube()
         self.uploader = yt.Uploader({"channels_dir": self.channels, "spool_dir": self.spool, "token_url": TOKEN_URL,
-                                     "upload_url": UPLOAD_URL, "chunk_bytes": 256 * 1024},
+                                     "upload_url": UPLOAD_URL, "thumbnail_url": THUMBNAIL_URL, "chunk_bytes": 256 * 1024},
                                     self.youtube, clock=lambda: self.now[0], rig_busy=lambda: self.busy[0])
         self.video = os.urandom(256 * 1024 * 3 + 1234)              # 4 chunks, the last one short
         rendered = os.path.join(self.folder, "song-video.tmp.mp4")
@@ -120,12 +130,18 @@ class UploaderTest(unittest.TestCase):
     def record_now(self):
         return yt.read_record(self.spool, self.record["key"])
 
-    def spool_for(self, channel, key):
+    def spool_for(self, channel, key, thumbnail=None):
         rendered = os.path.join(self.folder, key + ".tmp.mp4")
         with open(rendered, "wb") as f:
             f.write(b"x" * 1000)
+        thumbnail_path = None
+        if thumbnail:
+            thumbnail_path = os.path.join(self.folder, key + ".thumbnail.jpg")
+            with open(thumbnail_path, "wb") as f:
+                f.write(thumbnail)
         return yt.spool_video(self.spool, rendered, key, yt.video_metadata("Song", None, "20261117-201741"),
-                              {"take": "20261117-201741", "song": "song"}, channel=channel, clock=lambda: self.now[0])
+                              {"take": "20261117-201741", "song": "song"}, channel=channel,
+                              thumbnail_path=thumbnail_path, clock=lambda: self.now[0])
 
     def test_uploads_in_chunks_as_a_private_music_video(self):
         self.assertEqual(self.uploader.run_once(), "done")
@@ -245,6 +261,41 @@ class UploaderTest(unittest.TestCase):
         self.assertIn("--channel brockley-live", self.record_now()["note"])
         self.assertEqual(self.uploader.run_once(), "done")                  # YONKS' doesn't wait for it
         self.assertEqual(self.youtube.refresh_tokens, ["refresh-yonks"])
+
+    def with_thumbnail(self):
+        os.remove(os.path.join(self.spool, self.record["key"] + ".json"))           # only the one with a thumbnail
+        os.remove(os.path.join(self.spool, self.record["key"] + ".mp4"))
+        return self.spool_for(None, "20261117-201741_song_video1", thumbnail=b"\xff\xd8jpeg")
+
+    def test_the_thumbnail_is_set_once_the_video_is_up(self):
+        record = self.with_thumbnail()
+        self.assertEqual(record["thumbnail"], "waiting")
+        self.assertEqual(self.uploader.run_once(), "done")
+        self.assertEqual(self.youtube.thumbnails, [("abc123XYZ_", b"\xff\xd8jpeg")])
+        record = yt.read_record(self.spool, record["key"])
+        self.assertEqual((record["status"], record["thumbnail"], record["note"]), ("done", "done", None))
+        self.assertEqual(sorted(os.listdir(self.spool)), [record["key"] + ".json"])    # the video and image are gone
+
+    def test_a_refused_thumbnail_leaves_the_video_done(self):
+        record = self.with_thumbnail()
+        self.youtube.thumbnail_answer = 403
+        self.assertEqual(self.uploader.run_once(), "done")
+        record = yt.read_record(self.spool, record["key"])
+        self.assertEqual((record["status"], record["thumbnail"], record["video_id"]), ("done", "error", "abc123XYZ_"))
+        self.assertIn("refused the thumbnail", record["thumbnail_error"])
+        self.assertEqual(self.uploader.run_once(), "nothing to upload")
+
+    def test_trouble_setting_the_thumbnail_tries_again_without_uploading_again(self):
+        record = self.with_thumbnail()
+        self.youtube.thumbnail_answer = 503
+        self.assertEqual(self.uploader.run_once(), "retrying")
+        record = yt.read_record(self.spool, record["key"])
+        self.assertEqual((record["status"], record["video_id"], record["thumbnail"]), ("retrying", "abc123XYZ_", "waiting"))
+        self.youtube.thumbnail_answer = 200
+        self.now[0] += 60
+        self.assertEqual(self.uploader.run_once(), "done")
+        self.assertEqual(self.youtube.sessions, 1)                                    # the video went up once
+        self.assertEqual(yt.read_record(self.spool, record["key"])["thumbnail"], "done")
 
     def test_the_signed_in_channels(self):
         self.sign_in("yonks", "YONKS", "refresh-yonks")
