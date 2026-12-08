@@ -133,6 +133,9 @@
   /* Recording, then sending after STOP: one word, dim grey, in the middle */
   #tripod .deck { display: none; font-size: clamp(14px, 2.4vw, 20px); font-weight: 400; letter-spacing: 0.3em; color: #3b3733; }
   #tripod.rec .deck, #tripod.send .deck { display: block; }
+  /* Still holding a take: readable from across the room (not while recording: nothing new in the shot) */
+  #tripod.send .deck { color: #8a8277; letter-spacing: 0.12em; }
+  #tripod .last.pending { font-size: 15px; color: #8a8277; }
   #tripod.rec .idle, #tripod.send .idle { display: none; }
 
   /* The round key on the right, half way down (off the bottom, where Chrome's full-screen and
@@ -237,6 +240,8 @@ const S = {
   shutterUs: 30000,       // the rig's shutter, from the hub
   model: null, storageFreeGb: null, rig: null, hubOk: false, recStart: 0,
   lastDone: null,         // {take, length_s, at}: the hub has every piece of this phone's last take
+  leftoverTakes: new Set(),   // takes kept on the phone that the hub doesn't have all of yet (uploadLeftovers)
+  leftoversChecked: false,    // the phone's storage has been looked through once since the page loaded
 };
 $("origin").textContent = location.origin;
 
@@ -653,6 +658,7 @@ async function finish(take, part, body, opfsName) {
     const m = await r.json();
     if (!r.ok) throw new Error(m.error || r.status);
     if (m.complete) {
+      S.leftoverTakes.delete(take);
       S.lastDone = {take, length_s: m.duration_s, at: performance.now()};
       msg(`Take ${take} is on the hub: ${hms(m.duration_s)}, ${m.frames} frames${m.dropped_frames ? ", " + m.dropped_frames + " dropped" : ""}.`);
       if (opfsName) { try { await S.opfs.removeEntry(opfsName, {recursive: true}); } catch (e) {} }
@@ -667,17 +673,23 @@ function hms(s) { s = Math.floor(s || 0); return [s / 3600 | 0, (s / 60 | 0) % 6
 
 // ---------- leftovers from a crash, reload or Wi-Fi drop: send them, then delete them here
 async function uploadLeftovers() {
+  try { await sendLeftovers(); } finally { S.leftoversChecked = true; }
+}
+async function sendLeftovers() {
   if (!S.opfs) return;
   const names = [];
   for await (const [n, h] of S.opfs.entries()) {
     if (h.kind === "directory" && /^\d{8}-\d{6}_[a-z0-9-]+$/.test(n)) names.push(n);   // a take's pieces, nothing else (a test's folder)
   }
+  const current = S.state === "recording" ? S.take + "_" + S.part : null;
+  // What the tripod page shows as "sending … · leave on" until the hub has it all
+  S.leftoverTakes = new Set(names.filter(n => n !== current).map(n => n.split("_")[0]));
   for (const n of names) {
-    if (S.state === "recording" && n === S.take + "_" + S.part) continue;
+    if (n === current) continue;
     const [take, part] = n.split("_");
     const dir = await S.opfs.getDirectoryHandle(n);
     const have = await (await fetch(`/api/phone/have/${take}/${part}`)).json();
-    if (have.complete) { await S.opfs.removeEntry(n, {recursive: true}); continue; }
+    if (have.complete) { S.leftoverTakes.delete(take); await S.opfs.removeEntry(n, {recursive: true}); continue; }
     const got = new Set(have.have || []);
     let body = null; const saved = new Set();
     for await (const [f, h] of dir.entries()) {
@@ -787,8 +799,9 @@ if (TRIPOD) {
     if (q(".tname").textContent !== shownName()) q(".tname").textContent = shownName();
     if (q(".hint").textContent !== hint) q(".hint").textContent = hint;
     q(".hint").classList.toggle("err", !!err);
-    const last = S.lastDone && S.state !== "off" ? `✓ take ${S.lastDone.take.slice(9, 11)}:${S.lastDone.take.slice(11, 13)} is on the hub` : "";
+    const last = sendingLine();
     if (q(".last").textContent !== last) q(".last").textContent = last;
+    q(".last").classList.toggle("pending", last.startsWith("sending"));
     const showSaying = hint || !saying ? "" : saying.text + "|" + (saying.by || "");
     if (q(".saying").dataset.shown !== showSaying) {
       q(".saying").dataset.shown = showSaying;
@@ -797,9 +810,22 @@ if (TRIPOD) {
     $("aim").hidden = S.state !== "ready";
   };
 
-  // Recording / sending: the word only changes with the state
+  // Whether the phone may be switched off (user, 2026-12-08: a phone still holding pieces of a
+  // take looked idle, and "sending" was too dim to see). Every take kept on the phone counts:
+  // the one just stopped and leftovers from before a reload or a Wi-Fi drop. "free to switch
+  // off" only once the phone's storage has been looked through and the hub answers.
+  const hhmm = take => `${take.slice(9, 11)}:${take.slice(11, 13)}`;
+  const sendingLine = () => {
+    const pending = new Set(S.leftoverTakes);
+    if ((S.state === "finishing" || S.state === "uploading") && S.take) pending.add(S.take);
+    if (pending.size) return pending.size === 1 ? `sending take ${hhmm([...pending][0])} · leave on` : `sending ${pending.size} takes · leave on`;
+    if (S.state === "off" || !S.hubOk || !S.leftoversChecked) return "";
+    return S.lastDone ? `✓ take ${hhmm(S.lastDone.take)} is on the hub · free to switch off` : "✓ all on the hub · free to switch off";
+  };
+
+  // Recording / sending: the words only change with the state
   const drawDeck = () => {
-    const word = S.state === "recording" ? "recording" : "sending";
+    const word = S.state === "recording" ? "recording" : sendingLine() || "sending";
     if (q(".deck").textContent !== word) q(".deck").textContent = word;
   };
 

@@ -201,6 +201,24 @@ async function run(mode) {
   T.running = false; buttons();
 }
 
+// Keep the screen on for the whole run (2026-12-08: the first 9 GB run on the Pixel 9a went
+// quiet at 0.75 GB with nothing logged, most likely the screen going off), and log when the
+// page is hidden or shown again, so a run that stops can be told from one that failed.
+let screenLock = null;
+async function keepScreenOn() {
+  if (screenLock || !("wakeLock" in navigator) || document.visibilityState !== "visible") return;
+  try {
+    screenLock = await navigator.wakeLock.request("screen");
+    screenLock.addEventListener("release", () => { screenLock = null; });
+  } catch (e) { line("Couldn't keep the screen on (" + e.message + "): keep it on by hand.", "bad"); }
+}
+document.addEventListener("visibilitychange", () => {
+  if (T.running) hublog({ev: "stress_" + document.visibilityState, mode: T.mode, gb: +(T.bytes / 1e9).toFixed(2),
+                         s: Math.round((performance.now() - T.startedAt) / 1000)});
+  keepScreenOn();
+});
+keepScreenOn();
+
 $("old").onclick = () => run("old");
 $("new").onclick = () => run("new");
 $("stop").onclick = () => { T.stop = true; };
