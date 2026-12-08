@@ -195,6 +195,7 @@ code { font-size: 13px; color: var(--color-text-muted); }
   color: var(--color-well); background: var(--color-cream, #f3ead8);
 }
 .download { padding: 4px 7px; }
+.hub-mic-player { display: block; width: 100%; max-width: 640px; height: 36px; margin: 4px 0; }
 .take-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; font-size: 13px; }
 .key.small.quiet { background: transparent; box-shadow: none; color: var(--color-text-muted); }
 .key.small.quiet:hover:not(:disabled) { color: var(--color-problem); }

@@ -5,6 +5,7 @@
 //
 // The list follows the STUDIO drive (docs/stick-db-plan.md): takes on another drive are
 // only counted; while the drive is out, its takes stay listed, greyed.
+import { useState } from "preact/hooks";
 import { html } from "shared/html.js";
 import { Icon } from "shared/icons.js";
 import { requestSync } from "../api.js";
@@ -241,16 +242,23 @@ function Songs({ id, take, say, refresh, openDialog, activity, names, driveOk })
     </div>`;
 }
 
-/** The hub mic's recording of the take: how long, where it is, and a download (it stays on
- * the hub's SD card, so it downloads without the drive: what was played, before the bounce). */
+/** The hub mic's recording of the take: how long, where it is, a player and a download (it
+ * stays on the hub's SD card, so it plays and downloads without the drive: what was played,
+ * before the bounce). The player only appears on "listen" (user, 2026-12-08: to hear what each
+ * take sounds like), so the archive doesn't fetch every take's recording. */
 function HubMic({ id, take, activity, names }) {
+  const [listening, setListening] = useState(false);
   const scratch = (take.audio || {}).scratch;
   if (!scratch) return null;
   const takeLabel = takeName(names, id) || id.slice(0, 4) + "-" + id.slice(4, 6) + "-" + id.slice(6, 8);
+  const src = `/media-scratch/${id}`;
   return html`<p class="note"><${Icon} name="mic" size=${14} /> hub mic recorded ${fmtDur(scratch.seconds)}
-    ${scratch.seconds > 0 && html` <${Download} href=${`/media-scratch/${id}`} name=${`${takeLabel} - hub mic.wav`} what="the hub mic's recording" />`}
+    ${scratch.seconds > 0 && html` <button class="key small" aria-pressed=${listening} onClick=${() => setListening(!listening)}
+                                           title=${listening ? "Close the player" : "Listen to the hub mic's recording"}>${listening ? "■ close" : "▶ listen"}</button>
+      <${Download} href=${src} name=${`${takeLabel} - hub mic.wav`} what="the hub mic's recording" />`}
     ${scratch.on_drive ? html` <span class="good">on drive</span>` : copyingTo(activity, id) ? " · copying to the drive" : " · waiting for ingest"}
-    ${scratch.problems.length > 0 && html` <span class="bad">⚠ ${scratch.problems[0]}</span>`}</p>`;
+    ${scratch.problems.length > 0 && html` <span class="bad">⚠ ${scratch.problems[0]}</span>`}</p>
+    ${listening && html`<audio class="hub-mic-player" src=${src} controls autoplay preload="metadata"></audio>`}`;
 }
 
 function Problems({ recorded }) {
