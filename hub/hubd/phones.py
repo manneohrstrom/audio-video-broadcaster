@@ -80,14 +80,26 @@ def capture_delay_ms(table, model):
     return float(table.get("default", 0))
 
 
+def lost_chunks(meta):
+    """The chunk numbers the phone says are gone for good: it couldn't read them back from its
+    own storage, or never saved them there (2026-12-07: Chrome's blob storage ran out and the
+    rest of the take was stuck). The take finishes without them; the hole is a gap in the
+    frame times, so ingest treats it like dropped frames (a rough section)."""
+    lost = meta.get("lost")
+    if not isinstance(lost, list):
+        return []
+    return sorted({s for s in lost if isinstance(s, int) and not isinstance(s, bool) and s >= 0})
+
+
 def missing_chunks(d, meta):
-    """(chunk numbers on the hub, chunk numbers still missing) for a phone's part folder."""
+    """(chunk numbers on the hub, chunk numbers still missing) for a phone's part folder.
+    Pieces the phone has given up on (lost_chunks) aren't missing."""
     cdir = os.path.join(d, "chunks")
     seqs = sorted(int(f[:-5]) for f in os.listdir(cdir) if f.endswith(".json")) if os.path.isdir(cdir) else []
     last = meta.get("chunks")
     want = range(last) if isinstance(last, int) and last >= 0 else range(seqs[-1] + 1 if seqs else 0)
-    have = set(seqs)
-    return seqs, [s for s in want if s not in have]
+    skip = set(seqs) | set(lost_chunks(meta))
+    return seqs, [s for s in want if s not in skip]
 
 
 def quick_summary(d, seqs):
@@ -115,6 +127,7 @@ def stage(d, meta):
     man = {"schema": 1, "camera": meta.get("phone"), "label": meta.get("label"), "take_id": meta.get("take_id"), "source": "phone",
            "phone_model": (meta.get("info") or {}).get("model"), "complete": not missing, "joined": False,
            "chunks": len(seqs), "missing_chunks": missing,
+           "lost_chunks": [s for s in lost_chunks(meta) if s not in set(seqs)],
            "mount": meta.get("mount"),     # tripod | handheld: the page the phone was on
            "capture_delay_ms": meta.get("capture_delay_ms"),
            "settings": meta.get("settings"), "encoder": meta.get("encoder"), "phone": meta.get("info"),

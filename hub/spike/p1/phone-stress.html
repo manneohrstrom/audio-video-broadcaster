@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phone storage stress test</title>
+<style>
+  body { font: 16px/1.4 system-ui, sans-serif; background: #111; color: #eee; margin: 0; padding: 16px; }
+  h1 { font-size: 20px; margin: 0 0 8px; }
+  p { color: #aaa; margin: 0 0 12px; }
+  button { font: inherit; padding: 14px 16px; margin: 0 8px 8px 0; border: 0; border-radius: 8px; background: #2d6cdf; color: #fff; }
+  button.alt { background: #444; }
+  button:disabled { opacity: .4; }
+  label { display: block; margin: 8px 0 16px; color: #aaa; }
+  input { font: inherit; width: 5em; padding: 6px; background: #222; color: #eee; border: 1px solid #555; border-radius: 6px; }
+  #big { font-size: 48px; font-variant-numeric: tabular-nums; margin: 12px 0 4px; }
+  #state { font-size: 18px; margin-bottom: 12px; }
+  .bad { color: #f66; } .good { color: #6d6; }
+  #log { font: 12px/1.4 ui-monospace, monospace; color: #999; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<!--
+Spike P1 (2026-12-07): does the phone page break after a few GB because of Blobs?
+
+In a long session every phone page failed for good after a fixed amount of video since it
+loaded (~3 GB on the Pixel 3/3a, ~6.5 GB on the Pixel 9a): saving a piece on the phone and
+uploading it both failed with NotReadableError. hubd 0.76.0 changed the page from one Blob per
+~2 s piece to one Uint8Array. This page pushes fake pieces through both ways, as fast as the
+phone can, without the camera or the hub:
+
+  old: the 60 frames' bytes -> new Blob(frames) -> saved in OPFS (createWritable, reads the
+       Blob) -> uploaded to the hub with fetch, the Blob as the body
+  new: the 60 frames' bytes -> one Uint8Array -> saved in OPFS -> dropped, then read back from
+       the OPFS file (the retry path: getFile, the worst case) and uploaded as bytes
+
+First run (2026-12-07, Pixel 3a, phone-fzgh) read the Blob back locally instead of uploading
+it: 5 GB the old way in 114 s with no error, so the uploads were added. They go at Wi-Fi speed.
+
+Pieces are ~3.8 MB (16 Mbps, 2 s), 265 to a "take" (~1 GB) in its own OPFS folder, deleted at
+the end of the take as the page does once the hub has the take. Progress and the first error
+go to the hub's phone log (/var/lib/hubd/phones/logs/stress-<phone id>.jsonl).
+
+Run on the phone at http://studio-hub.local/phone-stress.html (the hub's origin: the Chrome
+flag that gives the phone page OPFS covers it). Old way first, then reload and run the new way.
+Its OPFS folder is "stress-test"; it's removed at start, at the end and by "Clean up".
+-->
+<h1>Phone storage stress test</h1>
+<p>Pushes fake video through the phone page's save and upload steps, the old way (Blobs) and the new way (bytes), and counts how far it gets.
+Reload the page between the two runs.</p>
+<label>Stop after <input id="target" type="number" min="0.1" max="50" step="any" value="5"> GB</label>
+<button id="old">Old way (Blobs)</button><button id="new">New way (bytes)</button>
+<button id="stop" class="alt" disabled>Stop</button><button id="clean" class="alt">Clean up</button>
+<div id="big">0.00 GB</div>
+<div id="state">Not started.</div>
+<div id="log"></div>
+<script>
+"use strict";
+const PIECE_FRAMES = 60;                     // ~2 s at 30 fps: the page's piece
+const FRAME_BYTES = 66_000;                  // 60 x 66 kB = ~3.8 MB: 16 Mbps for 2 s
+const PIECES_PER_TAKE = 265;                 // ~1 GB, a 9-minute take
+const LOG_EVERY_BYTES = 0.25e9;
+const FOLDER = "stress-test";
+
+const $ = id => document.getElementById(id);
+const DEVICE = (() => { try { return localStorage.getItem("phone_device") || "unknown"; } catch (e) { return "unknown"; } })();
+const LOG_ID = "stress-" + DEVICE.replace(/[^a-z0-9-]/g, "").slice(0, 16);
+const T = {running: false, stop: false, mode: null, bytes: 0, pieces: 0, startedAt: 0, nextLog: LOG_EVERY_BYTES};
+
+// Random bytes once (no dedup in Chrome's blob storage, but no reason to make it easy); each
+// frame is a fresh copy with a counter in front, as the encoder hands the page a new array per frame.
+const template = new Uint8Array(FRAME_BYTES * PIECE_FRAMES);
+for (let at = 0; at < template.length; at += 65536) crypto.getRandomValues(template.subarray(at, Math.min(at + 65536, template.length)));
+
+function line(text, cls) {
+  const d = document.createElement("div"); d.textContent = new Date().toLocaleTimeString() + "  " + text;
+  if (cls) d.className = cls;
+  $("log").prepend(d);
+}
+async function hublog(o) {
+  try {
+    await fetch("/api/phone/log/" + LOG_ID, {method: "POST", body: JSON.stringify(Object.assign({perf_ms: performance.now(), device: DEVICE}, o))});
+  } catch (e) {}
+}
+async function storage() {
+  try { const e = await navigator.storage.estimate(); return {usage_gb: +(e.usage / 1e9).toFixed(2), quota_gb: +(e.quota / 1e9).toFixed(2)}; }
+  catch (e) { return {}; }
+}
+function frames(seq) {
+  const out = [];
+  for (let i = 0; i < PIECE_FRAMES; i++) {
+    const f = template.slice(i * FRAME_BYTES, (i + 1) * FRAME_BYTES);
+    f[0] = seq & 255; f[1] = i;
+    out.push(f);
+  }
+  return out;
+}
+function frameList(seq) {          // the piece's .json, like the page's 60 frame entries
+  return JSON.stringify({frames: Array.from({length: PIECE_FRAMES}, (_, i) =>
+    ({ts_us: (seq * PIECE_FRAMES + i) * 33333, arr_ms: performance.now(), key: i === 0}))});
+}
+function joinBytes(parts) {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.byteLength, 0));
+  let at = 0;
+  for (const p of parts) { out.set(p, at); at += p.byteLength; }
+  return out;
+}
+async function writeFile(dir, name, data) {
+  const w = await (await dir.getFileHandle(name, {create: true})).createWritable(); await w.write(data); await w.close();
+}
+
+// One piece, each step named so the first failure says where it was.
+async function pieceOld(dir, seq, step) {
+  step.at = "new Blob"; const blob = new Blob(frames(seq));
+  step.at = "save .h264 (OPFS)"; await writeFile(dir, seq + ".h264", blob);
+  step.at = "save .json (OPFS)"; await writeFile(dir, seq + ".json", frameList(seq));
+  step.at = "upload the Blob"; await upload(blob);
+  return blob.size;
+}
+async function pieceNew(dir, seq, step) {
+  step.at = "join bytes"; let data = joinBytes(frames(seq)); const size = data.byteLength;
+  step.at = "save .h264 (OPFS)"; await writeFile(dir, seq + ".h264", data);
+  step.at = "save .json (OPFS)"; await writeFile(dir, seq + ".json", frameList(seq));
+  data = null;
+  step.at = "read back from OPFS (retry path)";
+  const got = new Uint8Array(await (await (await dir.getFileHandle(seq + ".h264")).getFile()).arrayBuffer());
+  if (got.byteLength !== size) throw new Error("short read " + got.byteLength);
+  step.at = "upload the bytes"; await upload(got);
+  return size;
+}
+
+// The upload, as the page sends a piece (fetch with the piece as the body), to a sink: hubd
+// reads the whole body of a POST to /api/phone/log/<id>, finds it isn't JSON and answers 400
+// without keeping anything (and without a line in its log). A network error is tried again
+// a few times, as the page does; then it counts as the failure.
+async function upload(body) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const r = await fetch("/api/phone/log/stress-sink", {method: "POST", body});
+      if (r.status !== 400) throw new Error("sink answered " + r.status);
+      return;
+    } catch (e) {
+      if (attempt >= 4) throw e;
+      await new Promise(res => setTimeout(res, 1000));
+    }
+  }
+}
+async function cleanUp() {
+  try { await (await navigator.storage.getDirectory()).removeEntry(FOLDER, {recursive: true}); } catch (e) {}
+}
+function show() {
+  const s = (performance.now() - T.startedAt) / 1000;
+  $("big").textContent = (T.bytes / 1e9).toFixed(2) + " GB";
+  $("state").textContent = `${T.mode} way: ${T.pieces} pieces, ${(T.bytes / 1e6 / Math.max(s, 0.001)).toFixed(1)} MB/s, ${Math.round(s)} s`;
+}
+function buttons() {
+  $("old").disabled = $("new").disabled = $("clean").disabled = T.running;
+  $("stop").disabled = !T.running;
+}
+
+async function run(mode) {
+  if (T.running) return;
+  if (T.mode) { line("Reload the page before the next run: the first run's leftovers would count.", "bad"); return; }
+  const targetBytes = Math.max(0.1, +$("target").value || 5) * 1e9;
+  Object.assign(T, {running: true, stop: false, mode, bytes: 0, pieces: 0, startedAt: performance.now(), nextLog: LOG_EVERY_BYTES});
+  buttons();
+  await cleanUp();
+  const root = await (await navigator.storage.getDirectory()).getDirectoryHandle(FOLDER, {create: true});
+  const piece = mode === "old" ? pieceOld : pieceNew;
+  line(`${mode} way: started, stopping at ${targetBytes / 1e9} GB`);
+  await hublog({ev: "stress_start", mode, target_gb: targetBytes / 1e9, ua: navigator.userAgent, ...(await storage())});
+  const step = {at: ""};
+  let result = "done";
+  try {
+    for (let take = 0; T.bytes < targetBytes && !T.stop; take++) {
+      step.at = "make the take's folder"; const dir = await root.getDirectoryHandle("take" + take, {create: true});
+      for (let seq = 0; seq < PIECES_PER_TAKE && T.bytes < targetBytes && !T.stop; seq++) {
+        T.bytes += await piece(dir, seq, step); T.pieces++;
+        if (T.pieces % 5 === 0) show();
+        if (T.bytes >= T.nextLog) {
+          T.nextLog += LOG_EVERY_BYTES;
+          hublog({ev: "stress_progress", mode, gb: +(T.bytes / 1e9).toFixed(2), s: Math.round((performance.now() - T.startedAt) / 1000), ...(await storage())});
+        }
+      }
+      step.at = "delete the take's folder"; await root.removeEntry("take" + take, {recursive: true});
+    }
+    if (T.stop) result = "stopped";
+  } catch (e) {
+    result = "failed";
+    const gb = +(T.bytes / 1e9).toFixed(2);
+    line(`FAILED at ${gb} GB, step "${step.at}": ${e}`, "bad");
+    await hublog({ev: "stress_failed", mode, gb, step: step.at, err: String(e), pieces: T.pieces, ...(await storage())});
+  }
+  show();
+  if (result !== "failed") {
+    line(`${mode} way: ${result} at ${(T.bytes / 1e9).toFixed(2)} GB with no errors`, result === "done" ? "good" : "");
+    await hublog({ev: "stress_" + result, mode, gb: +(T.bytes / 1e9).toFixed(2), pieces: T.pieces, s: Math.round((performance.now() - T.startedAt) / 1000), ...(await storage())});
+  }
+  await cleanUp();
+  line("Cleaned up the test's files. Reload the page before the next run.");
+  T.running = false; buttons();
+}
+
+$("old").onclick = () => run("old");
+$("new").onclick = () => run("new");
+$("stop").onclick = () => { T.stop = true; };
+$("clean").onclick = async () => { await cleanUp(); line("Test files removed."); };
+line("Phone " + DEVICE + ". Results go to the hub's log as " + LOG_ID + ".");
+// ?run=old|new&gb=N starts a run without a tap (for checking the page itself).
+const ask = new URLSearchParams(location.search);
+if (ask.get("gb")) $("target").value = ask.get("gb");
+if (["old", "new"].includes(ask.get("run"))) run(ask.get("run")); else cleanUp();   // anything left by a run closed half way
+</script>
+</body>
+</html>

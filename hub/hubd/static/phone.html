@@ -230,6 +230,8 @@ const S = {
   name: "", nameEdited: false, starting: false, id: null, stream: null, track: null, state: "off", take: null, part: null, seq: 0, buf: [], bufFrames: [],
   encoded: 0, missing: 0, lastTs: null, pendingMeta: new Map(), encoder: null, encCfg: null, reader: null,
   clock: [], doneCmd: null, queue: [], uploaded: 0, bytesUp: 0, uploading: false, chunkDir: null,
+  lost: [],               // this take's pieces given up on: unreadable here and not on the hub
+  bytesSinceLoad: 0,      // video recorded since the page loaded (RELOAD_AFTER_BYTES)
   battery: null, lastErr: "", hidden: 0, wake: null, opfs: null, maxGapMs: 0, lastArr: null,
   exposureLocked: false,  // a tripod phone's exposure, locked for the take (lockExposureAtRec)
   shutterUs: 30000,       // the rig's shutter, from the hub
@@ -497,7 +499,7 @@ async function pickEncoder(w, h) {
 async function startRec(takeId, part) {
   if (S.state !== "ready") return;
   Object.assign(S, {take: takeId, part: part || S.id, seq: 0, buf: [], bufFrames: [], encoded: 0, missing: 0, lastTs: null,
-                    uploaded: 0, bytesUp: 0, clock: [], hidden: 0, maxGapMs: 0, lastArr: null, queue: [], lastErr: ""});
+                    uploaded: 0, bytesUp: 0, clock: [], hidden: 0, maxGapMs: 0, lastArr: null, queue: [], lastErr: "", lost: []});
   S.pendingMeta.clear();
   setState("recording");
   if (TRIPOD) {                                            // a tripod phone holds its exposure through the take
@@ -545,31 +547,46 @@ function onChunk(chunk) {
   S.buf.push(data);
   S.bufFrames.push({ts_us: chunk.timestamp, arr_ms: arr, key});
 }
+// A piece is one plain byte array, never a Blob (2026-12-07). Chrome frees a Blob's bytes only
+// when the page's garbage collector gets round to the Blob, which it doesn't see as big: pages
+// making ~1 GB of them a take ran out of blob storage after ~3 GB (Pixel 3/3a) or ~6.5 GB
+// (Pixel 9a), and from then on every save and upload failed with NotReadableError. Byte
+// arrays count as the page's own memory, so they're freed in time; once a piece is saved on
+// the phone its bytes are dropped and read back from there if the upload has to be retried.
 function flushChunk() {
   if (!S.bufFrames.length) return;
-  const item = {take: S.take, part: S.part, seq: S.seq++, blob: new Blob(S.buf), meta: JSON.stringify({frames: S.bufFrames})};
+  const data = joinBytes(S.buf);
+  const item = {take: S.take, part: S.part, seq: S.seq++, data, size: data.byteLength, dir: S.chunkDir,
+                meta: JSON.stringify({frames: S.bufFrames})};
+  S.bytesSinceLoad += data.byteLength;
   S.buf = []; S.bufFrames = [];
   S.queue.push(item);
   saveLocal(item);
   if (item.seq % 5 === 0) pingBurst(5);     // a clock sample every ~10 s
   pump();
 }
+function joinBytes(parts) {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.byteLength, 0));
+  let at = 0;
+  for (const p of parts) { out.set(p, at); at += p.byteLength; }
+  return out;
+}
 async function saveLocal(item) {
-  if (!S.chunkDir) return;
+  if (!item.dir || !item.data) return;
   try {
-    for (const [n, d] of [[item.seq + ".h264", item.blob], [item.seq + ".json", item.meta]]) {
-      const w = await (await S.chunkDir.getFileHandle(n, {create: true})).createWritable(); await w.write(d); await w.close();
+    for (const [n, d] of [[item.seq + ".h264", item.data], [item.seq + ".json", item.meta]]) {
+      const w = await (await item.dir.getFileHandle(n, {create: true})).createWritable(); await w.write(d); await w.close();
     }
-    item.saved = true;
-    if (item.seq % 15 === 0) await writeMeta(S.chunkDir, finishBody());
+    item.data = null;          // kept on the phone now: an upload still to do reads it back (readSaved)
+    if (item.seq % 15 === 0) await writeMeta(item.dir, finishBody());
   } catch (e) { if (!S.saveErr) { S.saveErr = String(e); hublog({ev: "opfs_err", err: S.saveErr}); } }
 }
 async function writeMeta(dir, body) {
   const w = await (await dir.getFileHandle("finish.json", {create: true})).createWritable(); await w.write(JSON.stringify(body)); await w.close();
 }
-async function putChunk(take, part, seq, blob, meta) {
+async function putChunk(take, part, seq, bytes, meta) {
   const base = `/api/phone/chunk/${take}/${part}/${seq}`;
-  let r = await fetch(base + ".h264", {method: "PUT", body: blob}); if (!r.ok) throw new Error("upload " + r.status);
+  let r = await fetch(base + ".h264", {method: "PUT", body: bytes}); if (!r.ok) throw new Error("upload " + r.status);
   r = await fetch(base + ".json", {method: "PUT", body: meta}); if (!r.ok) throw new Error("upload " + r.status);
 }
 async function pump() {
@@ -578,14 +595,30 @@ async function pump() {
   try {
     while (S.queue.length) {
       const it = S.queue[0];
-      try { await putChunk(it.take, it.part, it.seq, it.blob, it.meta); }
-      catch (e) { S.lastErr = "upload: " + e.message; await wait(2000); continue; }
-      S.queue.shift(); S.uploaded++; S.bytesUp += it.blob.size; S.lastErr = "";
+      let bytes;
+      try { bytes = it.data || await readSaved(it.dir, it.seq); }
+      catch (e) { S.queue.shift(); giveUp(it.seq, e); continue; }   // retrying can't help: go on without it
+      try { await putChunk(it.take, it.part, it.seq, bytes, it.meta); }
+      catch (e) { S.lastErr = "upload: " + e.message; await wait(2000); continue; }   // the network: retry
+      S.queue.shift(); S.uploaded++; S.bytesUp += it.size; S.lastErr = "";
     }
   } finally { S.uploading = false; }
 }
+// A piece saved on the phone, as bytes. Read before uploading, so a piece that can't be read
+// shows up here and not as an upload that fails for ever.
+async function readSaved(dir, seq) {
+  const file = await (await dir.getFileHandle(seq + ".h264")).getFile();
+  return new Uint8Array(await file.arrayBuffer());
+}
+// A piece of this take that is neither on the hub nor readable here: the take finishes without
+// it (the hub's lost_chunks), and the phone is ready for the next take.
+function giveUp(seq, err) {
+  S.lost.push(seq);
+  S.lastErr = `lost piece ${seq}`;
+  hublog({ev: "chunk_lost", seq, err: String(err)});
+}
 function finishBody() {
-  return {label: shownName(), clock: S.clock, settings: S.settingsAtRec, settings_end: S.track && S.track.getSettings(), encoder: S.encCfg, chunks: S.seq,
+  return {label: shownName(), clock: S.clock, settings: S.settingsAtRec, settings_end: S.track && S.track.getSettings(), encoder: S.encCfg, chunks: S.seq, lost: S.lost.slice(),
           info: {model: S.model, ua: navigator.userAgent, battery: S.battery && {level: S.battery.level, charging: S.battery.charging}},
           stats: {encoded: S.encoded, missing: S.missing, max_arrival_gap_ms: Math.round(S.maxGapMs), hidden: S.hidden, exposure_locked: S.exposureLocked}};
 }
@@ -604,7 +637,16 @@ async function stopRec() {
   setState("ready");
   releaseExposure().catch(() => {});
   updateStorage();
+  if (TRIPOD && S.bytesSinceLoad >= RELOAD_AFTER_BYTES) {
+    await hublog({ev: "reload", reason: "recorded since load", bytes: S.bytesSinceLoad});
+    location.reload();          // starts the camera again by itself (autoStart)
+  }
 }
+// A safety net (2026-12-07): a tripod page starts afresh between takes once it has recorded this
+// much, whatever Chrome keeps hold of for it. The pages that broke had recorded 3 GB (Pixel 3/3a)
+// and 6.5 GB (Pixel 9a); a 9-minute take is about 1 GB. The handheld page isn't reloaded: it
+// needs a tap to start its camera again, and handheld takes are short.
+const RELOAD_AFTER_BYTES = 1e9;
 async function finish(take, part, body, opfsName) {
   try {
     const r = await fetch(`/api/phone/finish/${take}/${part}`, {method: "POST", body: JSON.stringify(body)});
@@ -627,7 +669,9 @@ function hms(s) { s = Math.floor(s || 0); return [s / 3600 | 0, (s / 60 | 0) % 6
 async function uploadLeftovers() {
   if (!S.opfs) return;
   const names = [];
-  for await (const [n, h] of S.opfs.entries()) if (h.kind === "directory") names.push(n);
+  for await (const [n, h] of S.opfs.entries()) {
+    if (h.kind === "directory" && /^\d{8}-\d{6}_[a-z0-9-]+$/.test(n)) names.push(n);   // a take's pieces, nothing else (a test's folder)
+  }
   for (const n of names) {
     if (S.state === "recording" && n === S.take + "_" + S.part) continue;
     const [take, part] = n.split("_");
@@ -635,20 +679,28 @@ async function uploadLeftovers() {
     const have = await (await fetch(`/api/phone/have/${take}/${part}`)).json();
     if (have.complete) { await S.opfs.removeEntry(n, {recursive: true}); continue; }
     const got = new Set(have.have || []);
-    let body = null; const seqs = [];
+    let body = null; const saved = new Set();
     for await (const [f, h] of dir.entries()) {
       if (f === "finish.json") body = JSON.parse(await (await h.getFile()).text());
-      else if (f.endsWith(".json")) seqs.push(parseInt(f));
-    }
-    for (const seq of seqs.sort((a, b) => a - b)) {
-      if (got.has(seq)) continue;
-      msg(`sending a leftover piece of take ${take} (${seq})`);
-      const blob = await (await dir.getFileHandle(seq + ".h264")).getFile();
-      const meta = await (await (await dir.getFileHandle(seq + ".json")).getFile()).text();
-      await putChunk(take, part, seq, blob, meta);
+      else if (f.endsWith(".json")) saved.add(parseInt(f));
     }
     if (!body) { await pingBurst(8); body = {clock: S.clock.slice(-8), info: {model: S.model}}; }
-    if (!body.chunks || body.chunks < seqs.length) body.chunks = seqs.length ? Math.max(...seqs) + 1 : 0;
+    body.chunks = Math.max(body.chunks || 0, saved.size ? Math.max(...saved) + 1 : 0);
+    // Nothing of this take is waiting in memory any more (the page reloaded, or the take's own
+    // upload is done), so a piece the hub lacks that isn't readable here is gone for good.
+    const lost = new Set(body.lost || []);
+    for (let seq = 0; seq < body.chunks; seq++) {
+      if (got.has(seq) || lost.has(seq)) continue;
+      let bytes, meta;
+      try {
+        if (!saved.has(seq)) throw new Error("never saved on the phone");
+        bytes = await readSaved(dir, seq);
+        meta = await (await (await dir.getFileHandle(seq + ".json")).getFile()).text();
+      } catch (e) { lost.add(seq); hublog({ev: "chunk_lost", take, seq, err: String(e)}); continue; }
+      msg(`sending a leftover piece of take ${take} (${seq})`);
+      await putChunk(take, part, seq, bytes, meta);      // a network error: tried again in a minute
+    }
+    body.lost = [...lost].sort((a, b) => a - b);
     await finish(take, part, body, n);
   }
 }

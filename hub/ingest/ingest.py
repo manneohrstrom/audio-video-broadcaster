@@ -47,7 +47,7 @@ import drive_records  # noqa: E402
 import motion  # noqa: E402
 import phone_join  # noqa: E402
 
-VERSION = "0.46.0"
+VERSION = "0.48.0"
 FPS = 30
 TIMESCALE = 90000            # mov track and movie timescale for rewrapped (real-timing) files
 TIME_TOLERANCE_MS = 1.0      # rewrap verify: each frame's time against the manifest (editor plan E1)
@@ -685,9 +685,9 @@ class Ingest:
         return out
 
     def commands_waiting(self):
-        """A request from hubd is waiting (a render, a delete, an eject …). The long rounds of
-        thumbnails, preview copies and movement stop between cameras for it, so the next
-        round reads it first: renders and deletes don't wait behind a night's preview copies
+        """A request from hubd is waiting (a render, a delete, an eject …). Ingesting takes and
+        the long rounds of thumbnails, preview copies and movement stop between cameras for it,
+        so the next round reads it first (a sync then runs before anything else): renders and deletes don't wait behind a night's preview copies
         (user, 2026-11-28: a YouTube render waited unseen behind the older takes' copies)."""
         try:
             return any(not name.endswith(".tmp") for name in os.listdir(self.cmd_dir))
@@ -1606,14 +1606,18 @@ class Ingest:
         self.manual = True                    # asked for by the user: don't wait for 30 min idle
         self.save()
 
-    def renders_ready(self):
-        """A queued render whose take is on the drive (others wait for its ingest)."""
+    def renders_ready(self, youtube_only=False):
+        """A queued render whose take is on the drive (others wait for its ingest); with
+        youtube_only, only a finished video going to YouTube."""
         return any(j["status"] == "queued" and (self.state["takes"].get(j["take"]) or {}).get("complete")
+                   and (j.get("youtube") or not youtube_only)
                    for j in (self.state.get("renders") or {}).values())
 
-    def run_renders(self):
+    def run_renders(self, youtube_only=False):
+        """Queued renders whose take is on the drive, in order. youtube_only: only the videos
+        going to YouTube, which go before ingest (user, 2026-12-08: a night's ingest held one up)."""
         for key, job in sorted((self.state.get("renders") or {}).items()):
-            if job["status"] != "queued":
+            if job["status"] != "queued" or (youtube_only and not job.get("youtube")):
                 continue
             t = self.state["takes"].get(job["take"]) or {}
             if not t.get("complete"):
@@ -2020,6 +2024,8 @@ class Ingest:
         for c in todo:
             if c in errs:
                 continue
+            if self.commands_waiting() or self.renders_ready(youtube_only=True):
+                break                       # the rest of the take next round, after the request or video
             m = cams[c]
             cs = self.cam_state(take_id, c)
             try:
@@ -2097,7 +2103,16 @@ class Ingest:
                 self.settle_drive()
                 self.save(status="idle: nothing to ingest")
                 return "nothing to ingest"
+            if self.renders_ready(youtube_only=True):    # a YouTube video before more ingest
+                self.save(status="ingesting", step="render")
+                self.run_renders(youtube_only=True)
+                self.save(step=None)
             for take_id, cams in todo.items():
+                if self.commands_waiting() or self.renders_ready(youtube_only=True):
+                    # A request from hubd, or a YouTube video whose take is now on the drive,
+                    # first: the next round reads the request (a bounce's sync takes seconds,
+                    # user 2026-12-07) and renders the video before ingesting more (2026-12-08).
+                    return "a request first"
                 self.save(status="ingesting")
                 self.ingest_take(take_id, cams)
             audio = self.audio_pending()        # a take registered just now may have audio

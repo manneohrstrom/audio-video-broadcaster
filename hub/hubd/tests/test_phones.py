@@ -84,6 +84,19 @@ class PhonesTest(unittest.TestCase):
         chunks(self.ph, "20261116-100000", "phone1", n=3)                    # the phone resends
         self.assertTrue(self.ph.finish("20261116-100000", "phone1", {"clock": clock_samples(), "chunks": 3})["complete"])
 
+    def test_pieces_the_phone_lost_dont_hold_the_take_back(self):
+        """A phone that couldn't read pieces back (Chrome's blob storage ran out, 2026-12-07) finishes
+        without them: the take is complete, the hole is a gap in the frame times."""
+        chunks(self.ph, "20261116-100000", "phone1", n=4)
+        cdir = os.path.join(self.ph.take_dir("20261116-100000", "phone1"), "chunks")
+        for n in ("000001.json", "000001.h264", "000003.json", "000003.h264"):
+            os.remove(os.path.join(cdir, n))
+        man = self.ph.finish("20261116-100000", "phone1", {"clock": clock_samples(), "chunks": 4, "lost": [1]})
+        self.assertEqual((man["complete"], man["missing_chunks"]), (False, [3]))   # 3 isn't given up: still wanted
+        man = self.ph.finish("20261116-100000", "phone1", {"clock": clock_samples(), "chunks": 4, "lost": [1, 3, "x", -1, True]})
+        self.assertEqual((man["complete"], man["chunks"], man["lost_chunks"]), (True, 2, [1, 3]))
+        self.assertEqual((man["frames"], man["dropped_frames"]), (120, 60))        # chunk 1's 60 frames are a gap
+
     def test_bad_input(self):
         for take, part in (("../x", "phone1"), ("20261116-100000", "cam1"), ("20261116-100000", "phone1/..")):
             with self.assertRaises(phones.PhoneError):

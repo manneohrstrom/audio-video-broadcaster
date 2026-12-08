@@ -276,6 +276,66 @@ class IngestTest(Base):
         self.assertFalse(self.drive.is_mounted)                                       # unmounted after
         self.assertEqual(self.ing.tick(), "nothing to ingest")
 
+    def test_a_sync_asked_for_mid_ingest_runs_before_the_rest(self):
+        """A bounce's sync takes seconds: it doesn't wait for a night's takes (user, 2026-12-07).
+        Ingest stops before the next camera; the next round reads the request and syncs first."""
+        take2 = "20261116-110000"
+        for take in (TAKE, take2):
+            self.rig.add_take("cam1", take=take)
+            self.rig.add_take("cam2", take=take)
+        self.command("start")
+        run = self.runner.run
+
+        def run_then_ask(cmd, **kw):                 # the sync arrives while cam1 is worked on
+            if cmd[0] != "rsync" and not os.listdir(self.ing.cmd_dir):
+                with open(os.path.join(self.ing.cmd_dir, "sync.json"), "w") as f:
+                    json.dump({"cmd": "sync", "take": take2, "song": "track-1", "version": 1}, f)
+            return run(cmd, **kw)
+        self.runner.run = run_then_ask
+        order = []
+        self.ing.run_syncs = lambda: order.append(("sync", [(k, j["status"]) for k, j in self.ing.state["syncs"].items()]))
+        self.assertEqual(self.ing.tick(), "a request first")
+        self.assertIn("written", self.ing.cam_state(TAKE, "cam1")["done"])
+        self.assertNotIn("checked", self.ing.cam_state(TAKE, "cam2")["done"])   # stopped before cam2
+        self.assertEqual(order, [])
+        self.runner.run = run
+        self.assertEqual(self.ing.tick(), "ingested")
+        self.assertEqual(order, [("sync", [(take2 + "/track-1/v1", "queued")])])  # first thing next round
+        self.assertTrue(all(self.ing.state["takes"][t]["complete"] for t in (TAKE, take2)))
+
+    def test_a_youtube_video_renders_before_more_ingest(self):
+        """A YouTube video whose take is on the drive goes before ingesting other takes; other
+        renders still wait for the end of the round (user, 2026-12-08)."""
+        take2 = "20261116-110000"
+        self.rig.add_take("cam1", take=take2)
+        self.ing.state["takes"][TAKE] = {"complete": True}
+        self.ing.state["renders"] = {
+            TAKE + "/song:edit": {"take": TAKE, "song": "song", "version": 1, "kind": "edit", "status": "queued", "youtube": True},
+            TAKE + "/song:story": {"take": TAKE, "song": "song", "version": 1, "kind": "story", "status": "queued", "youtube": False}}
+        order = []
+        self.ing.render_edit_job = lambda job: (order.append(job["kind"]), job.update(status="done"))
+        ingest_take = self.ing.ingest_take
+        self.ing.ingest_take = lambda take_id, cams: (order.append(take_id), ingest_take(take_id, cams))
+        self.command("start")
+        self.assertEqual(self.ing.tick(), "ingested")
+        self.assertEqual(order, ["edit", take2, "story"])
+
+    def test_a_youtube_video_waiting_for_its_take_goes_before_the_next_take(self):
+        take2 = "20261116-110000"
+        for take in (TAKE, take2):
+            self.rig.add_take("cam1", take=take)
+        self.ing.state["renders"] = {TAKE + "/song:edit": {"take": TAKE, "song": "song", "version": 1, "kind": "edit",
+                                                            "status": "queued", "youtube": True}}
+        order = []
+        self.ing.render_edit_job = lambda job: (order.append("edit"), job.update(status="done"))
+        ingest_take = self.ing.ingest_take
+        self.ing.ingest_take = lambda take_id, cams: (order.append(take_id), ingest_take(take_id, cams))
+        self.command("start")
+        self.assertEqual(self.ing.tick(), "a request first")      # its take is in: the video next
+        self.assertEqual(order, [TAKE])
+        self.assertEqual(self.ing.tick(), "ingested")
+        self.assertEqual(order, [TAKE, "edit", take2])
+
     def test_busy_pauses_and_resumes(self):
         self.rig.add_take("cam1")
         self.command("start")
