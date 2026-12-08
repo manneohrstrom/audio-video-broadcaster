@@ -44,8 +44,12 @@ def make_thumbnails(mov_path, out_dir, ffmpeg="ffmpeg", ffprobe="ffprobe", nice=
     work = out_dir + ".tmp"
     shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work)
+    # -reinit_filter 0: keep one filter chain for the whole file. A phone's video can switch
+    # from full to limited range after its first keyframe; ffmpeg would then rebuild the chain
+    # and drop the half-filled sheet, losing the first tile and shifting every tile after it
+    # (2026-12-08, "5 sheets for 501 keyframes"). scale takes the switch in its stride.
     subprocess.run(["nice", "-n", str(nice), ffmpeg, "-nostdin", "-v", "error", "-skip_frame", "nokey",
-                    "-i", mov_path, "-vf",
+                    "-reinit_filter", "0", "-i", mov_path, "-vf",
                     "scale=%d:%d,tile=%dx%d" % (TILE_WIDTH, TILE_HEIGHT, TILES_ACROSS, TILES_DOWN),
                     "-fps_mode", "passthrough", "-q:v", "5", os.path.join(work, "sheet-%03d.jpg")],
                    check=True, capture_output=True)
