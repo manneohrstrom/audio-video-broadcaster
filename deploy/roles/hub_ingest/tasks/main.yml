@@ -70,6 +70,13 @@
   loop: [beats.py, motion.py]
   notify: Restart hub-ingest
 
+- name: hub-ingest the archive's "all done by" (when everything queued should be done)
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../hub/ingest/forecast.py"
+    dest: /opt/hub-ingest/forecast.py
+    mode: "0644"
+  notify: Restart hub-ingest
+
 - name: hub-ingest drive records (the STUDIO drive as the record of every take, docs/stick-db-plan.md)
   ansible.builtin.copy:
     src: "{{ playbook_dir }}/../hub/ingest/drive_records.py"

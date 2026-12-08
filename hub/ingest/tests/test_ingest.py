@@ -11,6 +11,8 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import ingest  # noqa: E402
+import forecast  # noqa: E402
+import youtube_upload  # noqa: E402
 import youtube_upload  # noqa: E402
 
 TAKE = "20261114-202934"
@@ -588,6 +590,50 @@ class ProgressTest(Base):
         self.ing.mark(TAKE, "cam1", "verified")
         self.assertEqual(self.ing.rates()["verified"], before)
         self.assertIsNone(cs.get("step"))
+
+    def test_all_done_counts_the_cameras_and_their_caches(self):
+        self.rig.add_take("cam1")
+        self.ing.register(self.ing.pending())
+        self.ing.save()
+        caches = sum(forecast.cache_seconds({}, kind, 10.0) for kind in forecast.DEFAULT_CACHE_RATES)
+        self.assertAlmostEqual(self.ing.state["all_done_s"], self.ing.state["eta_s"] + caches, delta=1)
+
+    def test_all_done_adds_ingest_s_idle_wait_and_a_queued_video(self):
+        self.ing.state["takes"][TAKE] = {"complete": True}
+        self.ing.state["renders"] = {TAKE + "/song:edit": {"take": TAKE, "song": "song", "version": 1, "kind": "edit",
+                                                            "status": "queued", "youtube": False, "length_s": 100}}
+        self.ing.last_busy = self.now[0] - 600                    # 20 of the 30 min idle to go
+        self.assertEqual(self.ing.all_done_s(), 1200 + 100 * forecast.DEFAULT_RENDER_RATES["edit"])
+        self.ing.manual = True                                    # asked for: no wait
+        self.assertEqual(self.ing.all_done_s(), 100 * forecast.DEFAULT_RENDER_RATES["edit"])
+
+    def test_all_done_counts_hub_upload_s_queue(self):
+        spool = os.path.join(self.tmp, "uploads")
+        os.makedirs(spool)
+        self.ing.cfg["youtube_spool_dir"] = spool
+        youtube_upload.write_record(spool, {"key": "v1", "status": "uploading", "bytes": 1000 * forecast.UPLOAD_BYTES_PER_S,
+                                            "progress": 0.25})
+        youtube_upload.write_record(spool, {"key": "v0", "status": "done", "bytes": 1e12, "progress": 1.0})
+        self.assertEqual(self.ing.all_done_s(), 750)
+
+    def test_nothing_queued_no_all_done(self):
+        self.ing.save()
+        self.assertIsNone(self.ing.state["all_done_s"])
+
+    def test_cache_rate_learned_when_the_item_is_made(self):
+        cs = self.ing.cam_state(TAKE, "cam1")
+        cs.update(duration_s=100.0, frames_cam=3000)
+        self.ing.cfg["proxies_dir"] = os.path.join(self.tmp, "proxies")
+        self.ing.doing("proxy", take=TAKE, camera="cam1")
+        self.now[0] += 52
+        self.ing.done_doing()                                     # stopped: no file, nothing learned
+        self.assertNotIn("proxy", self.ing.state.get("cache_rates") or {})
+        self.ing.doing("proxy", take=TAKE, camera="cam1")
+        self.now[0] += 52
+        os.makedirs(os.path.join(self.tmp, "proxies", TAKE))
+        open(os.path.join(self.tmp, "proxies", TAKE, "cam1.mp4"), "w").close()
+        self.ing.done_doing()
+        self.assertAlmostEqual(self.ing.state["cache_rates"]["proxy"], 0.6 * 0.28 + 0.4 * 0.5)
 
     def test_full_run_ends_with_no_eta_and_no_current_step(self):
         self.rig.add_take("cam1")

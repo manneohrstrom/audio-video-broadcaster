@@ -45,6 +45,16 @@ export function takeStart(id) {
   return `${sameDay ? "" : day.toLocaleDateString(undefined, { day: "numeric", month: "short" }) + " "}${m[4]}:${m[5]}`;
 }
 
+/** "03:40", "tomorrow 03:40" or "10 Dec 03:40": a time ahead, from a Unix time in seconds,
+ * rounded to 5 minutes (it's an estimate). */
+export function clockAhead(unixSeconds) {
+  const at = new Date(Math.round(unixSeconds / 300) * 300 * 1000);
+  const time = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const days = Math.round((new Date(at).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86400e3);
+  if (days <= 0) return time;
+  return (days === 1 ? "tomorrow" : at.toLocaleDateString([], { day: "numeric", month: "short" })) + " " + time;
+}
+
 /** "16 Nov, 14:05" from a Unix time in seconds. */
 export function when(unixSeconds) {
   return new Date(unixSeconds * 1000).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });

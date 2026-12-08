@@ -46,8 +46,9 @@ import youtube_upload  # noqa: E402
 import drive_records  # noqa: E402
 import motion  # noqa: E402
 import phone_join  # noqa: E402
+import forecast  # noqa: E402
 
-VERSION = "0.48.0"
+VERSION = "0.49.0"
 FPS = 30
 TIMESCALE = 90000            # mov track and movie timescale for rewrapped (real-timing) files
 TIME_TOLERANCE_MS = 1.0      # rewrap verify: each frame's time against the manifest (editor plan E1)
@@ -448,6 +449,7 @@ class Ingest:
         with self.lock:            # pull threads save concurrently
             self.state.update(status, version=VERSION, updated=self.clock(), last_busy=self.last_busy)
             self.state["eta_s"] = self.eta()
+            self.state["all_done_s"] = self.all_done_s()      # a few hundred stats: cheap enough every 2 s
             self._saved_at = time.monotonic()
             tmp = os.path.join(self.sd, "state.json.tmp")
             with open(tmp, "w") as f:
@@ -487,10 +489,30 @@ class Ingest:
         as they apply. None: nothing (camera ingest, renders and syncs have their own records).
         Each change also brings the cameras' "prep" up to date (the item before is done)."""
         with self.lock:
+            self._learn_cache_rate(self.state.get("activity"))
             self.state["activity"] = (dict(fields, kind=kind, phase=fields.get("phase"), started=self.clock(),
                                            progress=None, eta_s=None) if kind else None)
         self.update_prep()
         self.save()
+
+    CACHE_OUTPUTS = {"thumbnails": lambda self, t, c: thumbnails.have_thumbnails(os.path.join(self.cfg["thumbs_dir"], t, c)),
+                     "proxy": lambda self, t, c: os.path.exists(os.path.join(self.cfg["proxies_dir"], t, c + ".mp4")),
+                     "motion": lambda self, t, c: os.path.exists(motion.motion_path(self.cfg["proxies_dir"], t, c))}
+
+    def _learn_cache_rate(self, act):
+        """When a camera's thumbnails, preview copy or movement readings are done, learn how
+        long that takes (forecast.py), unless the rig was busy meanwhile or it didn't finish."""
+        if not act or act.get("kind") not in self.CACHE_OUTPUTS or self.last_busy > act["started"]:
+            return
+        take_id, camera_id = act.get("take"), act.get("camera")
+        camera = ((self.state.get("takes") or {}).get(take_id) or {}).get(camera_id) or {}
+        try:
+            finished = self.CACHE_OUTPUTS[act["kind"]](self, take_id, camera_id)
+        except (OSError, TypeError):
+            return
+        if finished:
+            forecast.learn(self.state.setdefault("cache_rates", {}), act["kind"],
+                           self.clock() - act["started"], camera.get("duration_s") or 0)
 
     def done_doing(self):
         if self.state.get("activity"):
@@ -569,6 +591,107 @@ class Ingest:
                 if e is not None:
                     total, any_ = total + e, True
         return round(total) if any_ else None
+
+    # -- the archive's "all done by" (forecast.py)
+    RENDER_ACTIVE = ("queued", "rendering", "paused", "checking")
+
+    def all_done_s(self):
+        """Seconds until everything queued is done if the rig is left alone, or None when
+        nothing is left. Never stops a save: a problem only leaves the time out."""
+        try:
+            return self._all_done_s()
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            sys.stderr.write("all done by: %s\n" % e)
+            return None
+
+    def _all_done_s(self):
+        takes = self.state.get("takes") or {}
+        cache_rates = dict(forecast.DEFAULT_CACHE_RATES, **(self.state.get("cache_rates") or {}))
+
+        # The takes still to ingest: their cameras (eta() has each one's time left), then the
+        # caches each camera gets once its take is on the drive.
+        camera_work, caches_s = [], 0.0
+        for take_id, take in sorted(takes.items()):
+            cameras = [cs for cs in take.values() if isinstance(cs, dict) and "done" in cs]
+            going = [cs for cs in cameras if "marked" not in cs["done"] and cs.get("eta_s") is not None]
+            if going:
+                camera_work.append((take_id, sum(cs["eta_s"] for cs in going)))
+            if not take.get("complete") and self.wants_caches(take):
+                for cs in cameras:
+                    if cs in going or "marked" in cs["done"]:      # not one ingest gave up on
+                        caches_s += sum(forecast.cache_seconds(cache_rates, kind, cs.get("duration_s"))
+                                        for kind in forecast.DEFAULT_CACHE_RATES)
+
+        # The takes on the drive: what they're missing, the one being made with its time left.
+        activity = self.state.get("activity") or {}
+
+        def cache_s(kind, take_id, camera_id):
+            estimate = forecast.cache_seconds(cache_rates, kind,
+                                              ((takes.get(take_id) or {}).get(camera_id) or {}).get("duration_s"))
+            if (activity.get("kind"), activity.get("take"), activity.get("camera")) == (kind, take_id, camera_id):
+                if activity.get("eta_s") is not None:
+                    return activity["eta_s"]
+                return max(estimate - (self.clock() - activity["started"]), 1.0)
+            return estimate
+        caches_s += sum(cache_s("thumbnails", t, c) for t, c in self.thumbnails_pending())
+        caches_s += sum(cache_s("proxy", t, c) + cache_s("motion", t, c) for t, c in self.proxies_pending())
+        caches_s += sum(cache_s("motion", t, c) for t, c in self.motion_pending())
+
+        # Renders: the running one with its own time left; queued ones from their length.
+        jobs = self.state.get("renders") or {}
+        render_rates = forecast.render_rates(jobs.values())
+        video_bytes_per_s = forecast.video_bytes_per_s(
+            [video for songs in (self.state.get("videos") or {}).values() for made in songs.values() for video in made])
+        renders = []
+        for _, job in sorted(jobs.items()):
+            if job.get("status") not in self.RENDER_ACTIVE:
+                continue
+            kind = job.get("kind") or "quick"
+            video_s = job.get("length_s") or self.render_video_s(job)
+            seconds = render_rates[kind] * video_s
+            if job["status"] != "queued":
+                seconds = job["eta_s"] if job.get("eta_s") is not None else \
+                    max(seconds - (self.clock() - (job.get("started") or self.clock())), 60.0)
+            renders.append({"take": job["take"], "seconds": seconds,
+                            "ready": bool((takes.get(job["take"]) or {}).get("complete")),
+                            "youtube": kind == "edit" and bool(job.get("youtube")),
+                            "upload_bytes": video_bytes_per_s * video_s})
+
+        # hub-upload's queue: what's left of each video handed to it.
+        spool = self.cfg.get("youtube_spool_dir")
+        uploads_bytes = 0.0
+        for name in sorted(os.listdir(spool)) if spool and os.path.isdir(spool) else []:
+            record = youtube_upload.read_record(spool, name[:-len(".json")]) if name.endswith(".json") else None
+            if record and record.get("status") in youtube_upload.WAITING:
+                uploads_bytes += (record.get("bytes") or 0) * (1 - (record.get("progress") or 0))
+
+        syncs = sum(1 for job in (self.state.get("syncs") or {}).values() if job.get("status") in ("queued", "syncing"))
+        beats = len(self.beats_pending())
+        wait_s = 0.0
+        if not self.manual and (camera_work or renders or caches_s):     # ingest's idle wait
+            wait_s = max(0.0, self.cfg["idle_minutes"] * 60 - (self.clock() - self.last_busy))
+        left = forecast.seconds_left(wait_s=wait_s, syncs=syncs, beats=beats, takes=camera_work, renders=renders,
+                                     caches_s=caches_s, uploads_bytes=uploads_bytes)
+        return round(left) if left > 0 else None
+
+    def render_video_s(self, job):
+        """A queued render's length in seconds of video, before it's planned: the edit's video
+        (from its start to its end) or its story, else the bounce; 10 min if none can be read."""
+        try:
+            if job.get("kind") in ("edit", "story"):
+                path = os.path.join(self.cfg["hubd_state_dir"], "edits", job["take"], job["song"] + ".json")
+                with open(path) as f:
+                    edit = json.load(f)
+                if job["kind"] == "story":
+                    start, end = story_render.story_range_ns(edit)
+                else:
+                    start, end = edit.get("trim_ns") or edit["range_ns"]
+                return max(0.0, (end - start) / 1e9)
+            path = os.path.join(self.cfg["audio_dir"], job["take"], job["song"], "v%d" % job["version"], "version.json")
+            with open(path) as f:
+                return float(json.load(f)["duration_s"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return 600.0
 
     def register(self, todo):
         """Put every pending camera-take in the state, so the UI can list the queue."""

@@ -8,7 +8,7 @@
 import { html } from "shared/html.js";
 import { Icon } from "shared/icons.js";
 import { requestSync } from "../api.js";
-import { fmtBytes, fmtDur, fmtEta, takeStart } from "../format.js";
+import { clockAhead, fmtBytes, fmtDur, fmtEta, takeStart } from "../format.js";
 import { STEPS, PREP_STEPS, camerasOf, allCamerasOf, isPhone, notIngested, labelOf, prepOf, prepUnfinished } from "../takes.js";
 import { EditableName, takeName } from "../names.js";
 
@@ -358,7 +358,9 @@ export function Archive({ ingest, status: rig, act, say, refreshIngest, openDial
           ${ejected ? html`<b class="good">Drive ejected: safe to unplug</b>` : html`<b>${status}</b>`}
           ${takes.length > 0 && html` · ${doneCount} of ${takes.length} takes ingested`}
           ${waitingCount > 0 && html`, <b class="warn">${waitingCount} only on the cameras</b>`}
-          ${(running || paused) && ingest.eta_s != null && ` · ${fmtEta(ingest.eta_s)} left`}
+          ${ingest.all_done_s != null && driveOk && html` · <b>${paused || status === "rig busy"
+            ? `${fmtEta(ingest.all_done_s)} of work left once recording stops`
+            : `all done by ${clockAhead(ingest.updated + ingest.all_done_s)}`}</b>`}
           ${ingest.drive_free_gb != null && ` · drive ${ingest.drive_free_gb} GB free`}
           ${driveView.present === false && !ejected && html` · <b>drive not plugged in</b>: its takes are greyed`}
           ${driveView.other_drive_takes ? ` · ${driveView.other_drive_takes} ${driveView.other_drive_takes === 1 ? "take" : "takes"} on another drive` : ""}
