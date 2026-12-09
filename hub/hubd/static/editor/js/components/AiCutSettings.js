@@ -8,6 +8,7 @@ import { Icon } from "shared/icons.js";
 import { RoleEditor } from "shared/camera-role.js";
 import { addInstrument, aiSongAudioUrl, loadAiModels, loadAiSettings, previewAiCut, saveAiSettings, saveTakeCameraTags } from "../api.js";
 import { CopyText } from "./CopyText.js";
+import { copyName, copyOfRoles, loadCopiedRoles, pasteRoles, saveCopiedRoles } from "../camera-roles-copy.js";
 import { money } from "../money.js";
 
 const TABS = [["model", "Model"], ["prompts", "Prompts"], ["cameras", "Cameras"]];
@@ -38,6 +39,10 @@ export function AiCutSettings({ store, onClose }) {
   const changeTags = (cameraId, next) => {
     setTags(current => ({ ...current, [cameraId]: next }));
     setChangedCameras(current => new Set(current).add(cameraId));
+  };
+  const pasteTags = (next, cameraIds) => {               // a paste: saved with the rest on "save"
+    setTags(next);
+    setChangedCameras(current => new Set([...current, ...cameraIds]));
   };
 
   async function save() {
@@ -70,7 +75,7 @@ export function AiCutSettings({ store, onClose }) {
           ${!draft ? html`<p class="ai-note">${problem || "Loading…"}</p>`
             : tab === "model" ? html`<${ModelTab} page=${page} draft=${draft} models=${models} change=${change} />`
             : tab === "prompts" ? html`<${PromptsTab} page=${page} draft=${draft} change=${change} store=${store} />`
-            : html`<${CamerasTab} store=${store} tags=${tags} changeTags=${changeTags} onProblem=${setProblem} />`}
+            : html`<${CamerasTab} store=${store} tags=${tags} changeTags=${changeTags} pasteTags=${pasteTags} onProblem=${setProblem} />`}
         </div>
         <footer>
           <span class="ai-note problem">${problem || ""}</span>
@@ -170,8 +175,10 @@ function PromptBox({ label, value, fixed, schema, placeholders, onChange, onRese
     </div>`;
 }
 
-function CamerasTab({ store, tags, changeTags, onProblem }) {
+function CamerasTab({ store, tags, changeTags, pasteTags, onProblem }) {
   const [vocabulary, setVocabulary] = useState(store.project.tag_vocabulary);
+  const [copied, setCopied] = useState(loadCopiedRoles);
+  const [copyNote, setCopyNote] = useState(null);
   if (!vocabulary) return html`<p class="ai-note">This hub doesn't have camera tags yet.</p>`;
   async function addOne(name) {                          // a new instrument, for every camera
     try {
@@ -182,10 +189,34 @@ function CamerasTab({ store, tags, changeTags, onProblem }) {
       onProblem(error.message);
     }
   }
+  const { take_id: takeId, take_name: takeName } = store.project;
+  const label = id => (store.camerasById.get(id) || { label: id }).label;
+  function copy() {
+    const next = copyOfRoles(takeId, takeName, tags);
+    saveCopiedRoles(next);
+    setCopied(next);
+    setCopyNote(`Copied: open the other take's smart cut settings and press paste there.`);
+  }
+  function paste() {
+    const { tags: next, pasted, notInCopy } = pasteRoles(copied, store.cameras.map(camera => camera.id), tags);
+    pasteTags(next, pasted);
+    setCopyNote(`Pasted from ${copyName(copied)}: ${pasted.length} of ${store.cameras.length} cameras`
+      + (notInCopy.length ? `; not in the copy, unchanged: ${notInCopy.map(label).join(", ")}` : "")
+      + ". Press save to keep them.");
+  }
+  const pasteFromHere = copied && copied.takeId === takeId;
   const from = { take: "this take's", recorded: "as at REC", current: "the camera's current role", null: "not said yet" };
   return html`
     <p class="ai-note">What each camera shows in this take: it goes into the edit prompt as the camera table ({{cameras}}).
       Changes here are for this take only; the hub page sets a camera's role for the takes to come.</p>
+    <div class="ai-keys">
+      <button class="button quiet" onClick=${copy} title="Keep every camera's role here, to paste into another take">copy roles</button>
+      <button class="button quiet" disabled=${!copied || pasteFromHere} onClick=${paste}
+              title=${!copied ? "Copy the roles in another take first"
+                : pasteFromHere ? "The copy is from this take"
+                : `Give each camera its role from ${copyName(copied)} (cameras are matched by id)`}>paste roles${copied && !pasteFromHere ? ` from ${copyName(copied)}` : ""}</button>
+    </div>
+    ${copyNote && html`<p class="ai-note">${copyNote}</p>`}
     ${store.cameras.map(camera => html`
       <div class="ai-camera">
         <div class="ai-camera-name" style=${{ "--camera-colour": `var(--color-camera-${(camera.index % 6) + 1})` }}>
