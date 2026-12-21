@@ -14,6 +14,7 @@ import ingest  # noqa: E402
 import forecast  # noqa: E402
 import youtube_upload  # noqa: E402
 import youtube_upload  # noqa: E402
+import notices  # noqa: E402
 
 TAKE = "20261114-202934"
 WC0 = 1794688178_123456789          # some first-frame wall clock (ns)
@@ -916,6 +917,97 @@ class EjectTest(Base):
         self.drive.is_present = False                    # unplugged: forget it
         self.ing.tick()
         self.assertIsNone(self.ing.state["drive_free_gb"])
+
+
+class FakeNotifier:
+    def __init__(self):
+        self.sent = []
+
+    def send(self, title, message, priority=3, tags=None, click=None):
+        self.sent.append({"title": title, "message": message, "priority": priority})
+
+
+class NotificationTest(Base):
+    """Phone notifications (notices.py): one summary when a round has done all it can."""
+    def make(self):
+        super().make()
+        self.notifier = self.ing.notifier = FakeNotifier()
+
+    def titles(self):
+        return [n["title"] for n in self.notifier.sent]
+
+    def test_one_summary_when_the_takes_are_in(self):
+        self.rig.add_take("cam1")
+        self.rig.add_take("cam2")
+        self.command("start")
+        self.ing.tick()
+        self.assertEqual(self.titles(), ["Session ready: 1 take"])
+        self.assertIn(TAKE + ": 2 Pis", self.notifier.sent[0]["message"])
+        self.ing.tick()                                  # nothing new: no second message
+        self.assertEqual(len(self.notifier.sent), 1)
+
+    def test_a_failing_camera_is_said_once(self):
+        self.rig.add_take("cam1")
+        self.rig.add_take("cam2")
+        orig = self.ing.conform
+
+        def conform(take_id, cam, man):
+            if cam == "cam2":
+                raise RuntimeError("ffmpeg failed (1): ")
+            orig(take_id, cam, man)
+        self.ing.conform = conform
+        self.command("start")
+        self.ing.tick()
+        self.assertEqual(self.titles(), ["Ingest needs attention"])
+        self.assertIn("cam2: ffmpeg failed", self.notifier.sent[0]["message"])
+        self.assertEqual(self.notifier.sent[0]["priority"], 4)
+        self.command("start")
+        self.ing.tick()                                  # the same failure again: already said
+        self.assertEqual(len(self.notifier.sent), 1)
+
+    def test_a_phone_still_holding_part_of_a_take(self):
+        folder = os.path.join(self.tmp, "phones", TAKE, "phone-k7q2")
+        os.makedirs(folder)
+        with open(os.path.join(folder, "manifest.json"), "w") as f:
+            json.dump({"source": "phone", "complete": False, "label": "Pixel 7"}, f)
+        self.command("start")
+        self.ing.tick()
+        self.assertEqual(self.titles(), ["Ingest needs attention"])
+        self.assertIn("Pixel 7, " + TAKE, self.notifier.sent[0]["message"])
+
+    def test_problems_from_before_notifications_are_not_news(self):
+        folder = os.path.join(self.tmp, "phones", TAKE, "phone-k7q2")
+        os.makedirs(folder)
+        with open(os.path.join(folder, "manifest.json"), "w") as f:
+            json.dump({"source": "phone", "complete": False}, f)
+        self.ing.state.pop("notify")
+        self.ing.save()
+        self.make()                                      # the first start with notifications
+        self.command("start")
+        self.ing.tick()
+        self.assertEqual(self.notifier.sent, [])
+
+    def test_the_drive_filling_up_is_said_once(self):
+        self.ing.cfg["notify_drive_free_gb"] = 150       # the fake drive has 100 GB free
+        self.ing.tick()
+        self.ing.tick()
+        self.assertEqual(self.titles(), ["STUDIO drive nearly full"])
+        self.assertIn("100 GB free", self.notifier.sent[0]["message"])
+
+
+class NoticesTest(unittest.TestCase):
+    def test_a_finished_video_going_to_youtube(self):
+        job = {"take": TAKE, "song": "track-1", "song_name": "Blue in Green", "kind": "edit", "video_number": 3,
+               "length_s": 662, "bytes": 9_100_000_000, "upload": "key"}
+        title, message, priority, _ = notices.render_finished(job, {"takes": {TAKE: "Sunday jam"}}, "Brockley Live")
+        self.assertEqual(title, "Video ready: Blue in Green")
+        self.assertEqual(message, "Sunday jam (%s)\nvideo 3 · 11:02 · 9.1 GB\nUploading to YouTube (Brockley Live) next." % TAKE)
+
+    def test_a_failed_render(self):
+        job = {"take": TAKE, "song": "track-1", "kind": "story", "error": "render check failed: 3 frames short"}
+        title, message, priority, _ = notices.render_failed(job, {})
+        self.assertEqual((title, priority), ("Story failed: track-1", 4))
+        self.assertIn("3 frames short", message)
 
 
 class RunnerTest(unittest.TestCase):

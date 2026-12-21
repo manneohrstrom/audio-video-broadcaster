@@ -239,6 +239,18 @@ class RunTest(unittest.TestCase):
         self.assertTrue(run["listening"]["reused_from"])               # the listening still fits
         self.assertEqual(self.ai.runs("20261127-192905", "track-1")[0]["extra"], "An even spread over the cameras, for {{song_name}}.")
 
+    def test_the_phone_hears_when_a_run_is_done_or_failed(self):
+        sent = []
+        self.ai.notifier = type("FakeNotifier", (), {"send": lambda _, title, message, **kw: sent.append((title, message))})()
+        self.ai.start("20261127-192905", "track-1", 1)
+        self.assertEqual(sent[0][0], "Smart cut done: First Light")
+        self.assertIn("2 cuts", sent[0][1])
+        self.client.answers = [gemini.GeminiError("credit", "429: Your prepayment credits are depleted")]
+        self.ai.clock = lambda: 1_795_870_100.0
+        self.ai.start("20261127-192905", "track-1", 1, listen_again=True)
+        self.assertEqual(sent[1][0], "Smart cut failed: First Light")
+        self.assertIn("top it up", sent[1][1])
+
     def test_a_failure_is_kept_with_its_explanation(self):
         self.client.answers = [gemini.GeminiError("credit", "429: Your prepayment credits are depleted")]
         started = self.ai.start("20261127-192905", "track-1", 1)

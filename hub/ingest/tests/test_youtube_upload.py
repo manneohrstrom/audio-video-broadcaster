@@ -306,6 +306,39 @@ class UploaderTest(unittest.TestCase):
         self.assertIsNone(yt.read_login(self.channels, "../channels/yonks"))
 
 
+class UploadNotificationTest(UploaderTest):
+    """Phone notifications (notify.py): done, refused, and a login that stopped working."""
+    def setUp(self):
+        super().setUp()
+        self.sent = []
+        self.uploader.notifier = type("FakeNotifier", (), {
+            "send": lambda _, title, message, **kw: self.sent.append((title, message, kw))})()
+
+    def test_done_says_where_and_opens_youtube_studio(self):
+        self.uploader.run_once()
+        title, message, options = self.sent[0]
+        self.assertEqual(title, "On YouTube: Blue in Green")
+        self.assertIn("Private on Brockley Live", message)
+        self.assertEqual(options["click"], "https://studio.youtube.com/video/abc123XYZ_/edit")
+
+    def test_a_refused_video(self):
+        self.youtube.fail_next = [("POST", 400)]
+        self.uploader.run_once()
+        self.assertEqual([s[0] for s in self.sent], ["YouTube upload failed: Blue in Green"])
+
+    def test_a_revoked_login_is_said_once(self):
+        self.youtube.token_status = 400
+        self.uploader.run_once()
+        self.now[0] += 601
+        self.uploader.run_once()
+        self.assertEqual([s[0] for s in self.sent], ["YouTube needs a new sign-in: Brockley Live"])
+
+    def test_retries_say_nothing(self):
+        self.youtube.fail_next = [("POST", 503)]
+        self.uploader.run_once()
+        self.assertEqual(self.sent, [])
+
+
 class MetadataTest(unittest.TestCase):
     def test_title_and_lines_from_the_editor(self):
         meta = yt.video_metadata("Track 1", {"on": True, "text": "  Blue <in> Green ", "lines": ["Anna, piano", "", "Ben, bass"]},

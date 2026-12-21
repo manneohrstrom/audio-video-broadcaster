@@ -101,3 +101,24 @@ Setting it up (once):
 5. Keep the lamp out of shot or dim: coloured light spills onto the scene, and white balance is fixed per take. Brightness per look can be changed under `hubd_lamp.looks` (e.g. `ready: {dim: 5}`).
 
 Dry run without a bulb: `type: log` writes what it would send to the hubd journal.
+
+## Phone notifications (ntfy)
+
+The hub sends a notification to your phone through [ntfy](https://ntfy.sh) (user, 2026-12-09; `hub/hubd/notify.py`, texts in `hub/ingest/notices.py`):
+
+- **Session ready:** one message when a round of ingest has done all it can: the takes now ready to edit (cameras, length, rough sections), cameras whose ingest failed, and phones still holding part of a take. A failure is said once, not every round.
+- **Video, story or quick mix ready** (or failed), and whether it goes on to YouTube.
+- **On YouTube** (tap: opens it in YouTube Studio), **YouTube upload failed**, and **YouTube needs a new sign-in** (once). Retries and quota waits stay quiet.
+- **Smart cut done** (cuts, cost) or **failed**.
+- **STUDIO drive nearly full:** below 30 GB free (`notify_drive_free_gb` in `/etc/hubd/ingest.json`), once until it's above 35 GB again.
+
+Tapping any other message opens the hub page (on the studio Wi-Fi).
+
+Setting it up (once):
+1. Install the ntfy app on the phone (Android or iOS).
+2. Make up a long random topic name: there's no account, so anyone who knows the name can read the messages. For example `python3 -c "import secrets; print('studio-' + secrets.token_urlsafe(16))"`.
+3. Put that name in a file called `ntfy_topic` in the repo folder on the Mac (it's in `.gitignore`; the repo is public). For a different ntfy server, put the whole URL there instead (`https://ntfy.example.org/<topic>`).
+4. Subscribe to the topic in the app (on ntfy.sh, the default server). Others in the band can subscribe to the same topic.
+5. Deploy the hub. Press **test notification** in the archive: the phone should buzz. If something's wrong, the page says what.
+
+Without the file there are no notifications and nothing else changes. A notification that can't be sent (no internet) is written to the service's log and dropped; it never holds up ingest, renders or uploads.

@@ -42,6 +42,11 @@ import sys
 import time
 import urllib.parse
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+# notify.py is hubd's; Ansible copies it here too. In the repo it's next door, in hub/hubd.
+sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "hubd"))
+import notify  # noqa: E402
+
 DEFAULT_CONFIG = {
     "channels_dir": "/var/lib/hubd/youtube/channels",      # one login per channel: <id>.json
     "default_channel": "brockley-live",                     # for records from before there were channels
@@ -52,6 +57,8 @@ DEFAULT_CONFIG = {
     "thumbnail_url": "https://www.googleapis.com/upload/youtube/v3/thumbnails/set",
     "chunk_bytes": 8 * 1024 * 1024,      # a multiple of 256 KiB, as the protocol asks
     "idle_poll_s": 10,
+    "ntfy_topic_path": notify.DEFAULT_TOPIC_PATH,           # phone notifications (notify.py)
+    "hubd_state_dir": "/var/lib/hubd",                      # the take names people gave on the hub page
 }
 CATEGORY_MUSIC = "10"
 TITLE_MAX = 100                          # YouTube's limits; neither may contain < or >
@@ -213,8 +220,9 @@ def error_reason(body):
 # ------------------------------------------------------------------ the uploader
 
 class Uploader:
-    def __init__(self, cfg, http_client=None, clock=time.time, rig_busy=lambda: False):
+    def __init__(self, cfg, http_client=None, clock=time.time, rig_busy=lambda: False, notifier=None):
         self.cfg = dict(DEFAULT_CONFIG, **(cfg or {}))
+        self.notifier = notifier or notify.from_config(self.cfg)
         self.http = http_client or Http()
         self.clock = clock
         self.rig_busy = rig_busy
@@ -258,8 +266,40 @@ class Uploader:
 
     # -- one upload
     def save(self, record, **changes):
+        status_before = record.get("status")
         record.update(changes)
         write_record(self.cfg["spool_dir"], record)
+        if record.get("status") != status_before and record.get("status") in ("done", "error"):
+            self.tell_outcome(record)
+
+    def tell_outcome(self, record):
+        """A phone notification when an upload is done or refused (notify.py). Retries and
+        quota waits sort themselves out: no message for those."""
+        name = (record.get("metadata") or {}).get("snippet", {}).get("title") or record.get("song") or record["key"]
+        take = notify.take_label(record["take"], notify.read_names(self.cfg["hubd_state_dir"])) if record.get("take") else ""
+        if record["status"] == "done":
+            thumbnail = ("\nThe thumbnail wasn't set: %s" % record.get("thumbnail_error")
+                         if record.get("thumbnail") == "error" else "")
+            self.notifier.send("On YouTube: %s" % name,
+                               "Private on %s, ready to check and publish.\n%s%s" % (self.channel_name(record), take, thumbnail),
+                               tags=["tv"], click=record.get("studio_url") or record.get("url"))
+        else:
+            self.notifier.send("YouTube upload failed: %s" % name, "%s\n%s" % (take, record.get("error") or ""),
+                               priority=notify.HIGH, tags=["warning"])
+
+    def tell_login_problem(self, record, problem):
+        """The channel's login stopped working: uploads to it wait until the user signs in
+        again on the Mac. Said once per problem, not every 10 minutes it's tried again."""
+        if record.get("note") == str(problem):
+            return
+        channel = self.channel_name(record)
+        self.notifier.send("YouTube needs a new sign-in: %s" % channel,
+                           "Uploads to %s wait until then.\n%s" % (channel, problem), priority=notify.HIGH, tags=["warning"])
+
+    def channel_name(self, record):
+        channel = self.channel_of(record)
+        login = read_login(self.cfg["channels_dir"], channel) or {}
+        return clean_text(login.get("name")) or channel
 
     def video_path(self, record):
         return os.path.join(self.cfg["spool_dir"], record["key"] + ".mp4")
@@ -394,6 +434,7 @@ class Uploader:
             self.save(record, status="waiting", retry_at=self.clock() + QUOTA_WAIT_S, note=str(problem))
             return "waiting"
         except LoginProblem as problem:
+            self.tell_login_problem(record, problem)
             self.save(record, status="waiting", retry_at=self.clock() + 600, note=str(problem))
             return "login problem"
         except UploadRefused as problem:

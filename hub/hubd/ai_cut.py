@@ -28,6 +28,7 @@ import time
 import ai_cut_place
 import ai_cut_prompts
 import gemini
+import notify
 
 UPLOAD_KEPT_S = 46 * 3600            # Google deletes uploads after 48 h; reuse them for 46
 AUDIO_TOKENS_PER_S = 32              # Google's audio tokenization
@@ -38,7 +39,7 @@ STEPS = {"audio": "preparing the bounce", "upload": "uploading the bounce", "lis
 
 class AiCut:
     def __init__(self, state_dir, client, editor, prices_path, clock=time.time, ffmpeg="ffmpeg",
-                 spawn=lambda fn: threading.Thread(target=fn, daemon=True).start()):
+                 spawn=lambda fn: threading.Thread(target=fn, daemon=True).start(), notifier=None):
         self.folder = os.path.join(state_dir, "ai_cut")
         self.client = client                # gemini.Gemini
         self.editor = editor                # editor_projects.EditorProjects
@@ -46,6 +47,7 @@ class AiCut:
         self.clock = clock
         self.ffmpeg = ffmpeg
         self.spawn = spawn
+        self.notifier = notifier            # notify.Notifier: "smart cut done" on the phone, or None
         self.lock = threading.Lock()
         self.running = None                 # the run in progress (its document), or None
         self.models_cache = (0.0, None)
@@ -240,6 +242,21 @@ class AiCut:
             self.save_run(run)
             with self.lock:
                 self.running = None
+            self.tell_finished(run, found)
+
+    def tell_finished(self, run, found):
+        """A phone notification: the run is done (open the editor) or failed (and why)."""
+        if not self.notifier:
+            return
+        project = found.get("project") or {}
+        song = (project.get("song") or {}).get("name") or run["song"]
+        take = project.get("take_name") or run["take"]
+        if run["status"] == "done":
+            self.notifier.send("Smart cut done: %s" % song, "%s · %d cuts · $%.2f. Open the song in the editor to see it."
+                               % (take, len(run.get("cuts") or []), run.get("cost_usd") or 0), tags=["scissors"])
+        else:
+            self.notifier.send("Smart cut failed: %s" % song, "%s\n%s" % (take, (run.get("error") or {}).get("message") or ""),
+                               priority=notify.HIGH, tags=["warning"])
 
     def save_run(self, run):
         write_json(os.path.join(self.runs_dir(run["take"], run["song"]), run["id"] + ".json"), run)

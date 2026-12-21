@@ -30,6 +30,7 @@ import camera_tags  # noqa: E402
 import gemini  # noqa: E402
 import lamp  # noqa: E402
 import names  # noqa: E402
+import notify  # noqa: E402
 import phones  # noqa: E402
 import request_guard  # noqa: E402
 import sharpness  # noqa: E402
@@ -37,7 +38,7 @@ import scratch  # noqa: E402
 import editor_projects  # noqa: E402
 import health_history  # noqa: E402
 
-VERSION = "0.80.0"
+VERSION = "0.81.0"
 LOOK_TABLE_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")         # a colour table's file name
 YOUTUBE_CHANNEL_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")   # a channel login's file name
 SHOT_LINGER_S = 1.5         # the camera icon stays on this long after a still
@@ -68,6 +69,8 @@ DEFAULT_CONFIG = {
     # in git) and the price table its costs come from.
     "ai_key_path": "/var/lib/hubd/ai/ai_studio_key",
     "ai_prices_path": os.path.join(HERE, "ai_prices.json"),
+    # Phone notifications (notify.py): the ntfy topic, deployed from ntfy_topic on the Mac.
+    "ntfy_topic_path": notify.DEFAULT_TOPIC_PATH,
     # Phone cameras (docs/phone-plan.md): footage staged here during a take.
     "phones_dir": None,                 # default: <state_dir>/phones
     # Fixed capture->page delay per phone model (ms), subtracted from first-frame times.
@@ -448,8 +451,9 @@ class Hub:
             read_drive_edit=self.read_drive_edit, sync_job=self.sync_job, names=self.names, tags=self.tags)
         self.scratch = scratch.Scratch(cfg.get("scratch"), adir, log)
         # The AI cut (docs/ai-cut-plan.md): only when the user presses the editor's AI cut.
+        self.notifier = notify.from_config(cfg)
         self.ai_cut = ai_cut.AiCut(cfg["state_dir"], gemini.Gemini(cfg["ai_key_path"]), self.editor,
-                                   cfg["ai_prices_path"], clock=clock)
+                                   cfg["ai_prices_path"], clock=clock, notifier=self.notifier)
 
     @property
     def state(self):
@@ -1324,6 +1328,17 @@ class Hub:
         channel = channel or self.cfg["youtube_default_channel"]
         return next((c["name"] for c in self.youtube_channels() if c["id"] == channel), channel)
 
+    def notify_test(self):
+        """The archive's "test notification": send one now, and say what went wrong if it can't."""
+        try:
+            self.notifier.send_now("Test from the studio hub", "Notifications work. You'll hear from the hub "
+                                   "when takes are ready, videos are rendered and uploads are done.", tags=["wave"])
+        except notify.NotConfigured as error:
+            return {"ok": False, "errors": {"notifications": str(error)}}
+        except Exception as error:  # noqa: BLE001 - the page shows it
+            return {"ok": False, "errors": {"notifications": "ntfy didn't take it: %s" % error}}
+        return {"ok": True}
+
     def youtube_status(self):
         """The channels the hub can upload to, and the one old requests go to."""
         channels = self.youtube_channels()
@@ -1659,6 +1674,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._media_overlay()
         if self.path.split("?")[0] == "/api/youtube":
             return self._send(200, h.youtube_status())
+        if self.path.split("?")[0] == "/api/notify":
+            return self._send(200, {"configured": h.notifier.configured()})
         if self.path.split("?")[0] == "/api/overlays":
             return self._send(200, h.film_overlays())
         if self.path.split("?")[0] == "/api/look-tables":
@@ -1900,6 +1917,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, h.ingest_command("start"))
             if self.path == "/api/drive/eject":
                 return self._send(200, h.ingest_command("eject"))
+            if self.path == "/api/notify/test":
+                return self._send(200, h.notify_test())
             if self.path == "/api/lamp/preview":       # {"look": "recording", "seconds": 5}
                 return self._send(200, h.lamp.preview(b.get("look"), b.get("seconds", 5)))
         except Refused as e:

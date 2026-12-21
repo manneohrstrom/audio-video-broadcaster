@@ -376,6 +376,8 @@ export function Archive({ ingest, status: rig, act, say, refreshIngest, openDial
         <div class="archive-keys">
           <button class="key" onClick=${() => act("/api/ingest/start", {}, "Queued ingest")}><${Icon} name="ingest" size=${18} />ingest now</button>
           <button class="key" onClick=${() => act("/api/drive/eject", {}, "Ejecting drive")}><${Icon} name="eject" size=${18} />eject drive</button>
+          <button class="key" title="Send a test notification to the phones subscribed to the hub's ntfy topic"
+                  onClick=${() => act("/api/notify/test", {}, "Sending a test notification")}><${Icon} name="bell" size=${18} />test notification</button>
         </div>
       </div>
       ${takes.length === 0 && html`<p class="empty">Nothing here yet. Go make some noise.</p>`}

@@ -35,6 +35,8 @@ import time
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+# notify.py is hubd's; Ansible copies it here too. In the repo it's next door, in hub/hubd.
+sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "hubd"))
 import render  # noqa: E402
 import thumbnails  # noqa: E402
 import proxies  # noqa: E402
@@ -47,8 +49,10 @@ import drive_records  # noqa: E402
 import motion  # noqa: E402
 import phone_join  # noqa: E402
 import forecast  # noqa: E402
+import notify  # noqa: E402
+import notices  # noqa: E402
 
-VERSION = "0.50.0"
+VERSION = "0.51.0"
 FPS = 30
 TIMESCALE = 90000            # mov track and movie timescale for rewrapped (real-timing) files
 TIME_TOLERANCE_MS = 1.0      # rewrap verify: each frame's time against the manifest (editor plan E1)
@@ -149,6 +153,10 @@ DEFAULT_CONFIG = {
     "fonts_dir": "/opt/hubd/static/shared/vendor/fonts",
     # Finished videos the editor sends to YouTube wait here for hub-upload (youtube_upload.py).
     "youtube_spool_dir": "/var/lib/hubd/youtube/uploads",
+    # Phone notifications (notify.py, notices.py): the ntfy topic file, and the drive's free
+    # space below which it says the drive is nearly full.
+    "ntfy_topic_path": notify.DEFAULT_TOPIC_PATH,
+    "notify_drive_free_gb": 30,
 }
 TAKE_RE = re.compile(r"^\d{8}-\d{6}$")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -393,8 +401,9 @@ class Drive:
 class Ingest:
     STEPS = ("pulled", "checked", "conformed", "verified", "written", "marked")
 
-    def __init__(self, cfg, runner=None, drive=None, http=None, clock=time.time):
+    def __init__(self, cfg, runner=None, drive=None, http=None, clock=time.time, notifier=None):
         self.cfg, self.clock = cfg, clock
+        self.notifier = notifier or notify.from_config(cfg)
         self.sd = cfg["state_dir"]
         self.lock = threading.RLock()
         self.work = os.path.join(self.sd, "work")
@@ -424,6 +433,12 @@ class Ingest:
         self.last_busy = self.state.get("last_busy", 0)
         self.manual = False
         self.last_free = self.state.get("drive_free_gb")
+        if "notify" not in self.state:
+            # The first run with notifications: what's already wrong was there before; only
+            # say what happens from now on.
+            self.state["notify"] = {"ready": [], "reported": notices.camera_problems(self.state.get("takes")),
+                                    "phones_reported": ["%s/%s" % (t, p) for t, p, _ in self.phones_holding()],
+                                    "drive_low_sent": False}
 
     def drive_free(self):
         """The drive's free space. It is mounted only while writing or playing back, so
@@ -1751,6 +1766,7 @@ class Ingest:
                     self.render_edit_job(job)
                 else:
                     self.render_job(job)
+                self.tell(notices.render_finished(job, self.names(), self.channel_name(job)))
             except Paused:
                 job["status"] = "queued"
                 raise
@@ -1761,6 +1777,7 @@ class Ingest:
             except Exception as e:  # noqa: BLE001 - one bad render must not stop ingest
                 job.update(status="error", error=str(e)[-500:], progress=None)
                 self.save()
+                self.tell(notices.render_failed(job, self.names()))
 
     def _audio_src(self, job):
         d = os.path.join(self.cfg["audio_dir"], job["take"], job["song"], "v%d" % job["version"])
@@ -2183,8 +2200,74 @@ class Ingest:
                     self.begin(take_id, c, "marked")
                     self.mark_on_camera(take_id, c, mans[c])
             self.state["takes"][take_id]["complete"] = True
+            self.state["notify"]["ready"].append(take_id)      # in the next session summary
             shutil.rmtree(os.path.join(self.work, take_id), ignore_errors=True)
         self.save(current=None, step=None)
+
+    # -- notifications (notify.py: ntfy on the user's phone; notices.py: what they say)
+    def tell(self, notice):
+        """Send one notice (title, message, priority, tags), if any; never raises."""
+        if notice:
+            title, message, priority, tags = notice
+            self.notifier.send(title, message, priority=priority, tags=tags)
+
+    def names(self):
+        return notify.read_names(self.cfg["hubd_state_dir"])
+
+    def channel_name(self, job):
+        """The YouTube channel's name for a video going there, or None."""
+        if not job.get("upload"):
+            return None
+        channels = youtube_upload.signed_in_channels(os.path.join(os.path.dirname(self.cfg["youtube_spool_dir"]), "channels"))
+        wanted = job.get("youtube_channel")
+        return next((c["name"] for c in channels if c["id"] == wanted), wanted)
+
+    def phones_holding(self):
+        """[(take_id, phone, label)]: phone recordings with pieces still on the phone."""
+        root = self.cfg.get("phones_dir")
+        out = []
+        for take_id in sorted(os.listdir(root)) if root and os.path.isdir(root) else []:
+            if not TAKE_RE.match(take_id) or not os.path.isdir(os.path.join(root, take_id)):
+                continue
+            for phone in sorted(os.listdir(os.path.join(root, take_id))):
+                try:
+                    with open(os.path.join(root, take_id, phone, "manifest.json")) as f:
+                        manifest = json.load(f)
+                except (OSError, ValueError):
+                    continue
+                if manifest.get("source") == "phone" and not manifest.get("complete"):
+                    out.append((take_id, phone, manifest.get("label")))
+        return out
+
+    def summarise_if_settled(self, todo):
+        """Once a round has done all it can (every camera-take in it ingested or failed), send
+        what's new: the takes ready to edit, failures, phones holding part of a take."""
+        if any(not ("marked" in cs.get("done", []) or cs.get("error") or cs.get("gave_up"))
+               for cs in (self.cam_state(t, c) for t, cams in todo.items() for c in cams)):
+            return
+        record = self.state["notify"]
+        problems = notices.camera_problems(self.state["takes"])
+        new_problems = {key: error for key, error in problems.items() if record["reported"].get(key) != error}
+        holding = self.phones_holding()
+        new_holding = [h for h in holding if "%s/%s" % h[:2] not in record["phones_reported"]]
+        ready = [t for t in record["ready"] if t in self.state["takes"]]       # not deleted meanwhile
+        self.tell(notices.session_summary(ready, self.state["takes"], new_problems, new_holding, self.names()))
+        now = {"ready": [], "reported": problems, "phones_reported": ["%s/%s" % h[:2] for h in holding]}
+        if any(record.get(key) != value for key, value in now.items()):     # called every idle round
+            record.update(now)
+            self.save()
+
+    def check_drive_space(self):
+        """Say once when the drive's free space drops below the limit (again once it's back up)."""
+        free, limit = self.state.get("drive_free_gb"), self.cfg["notify_drive_free_gb"]
+        record = self.state["notify"]
+        if free is None:
+            return
+        if free < limit and not record.get("drive_low_sent"):
+            record["drive_low_sent"] = True
+            self.tell(notices.drive_low(free, self.cfg["drive_label"]))
+        elif free >= limit + 5 and record.get("drive_low_sent"):
+            record["drive_low_sent"] = False
 
     # -- main loop
     def tick(self):
@@ -2193,6 +2276,7 @@ class Ingest:
         if self.state.get("drive") == "ejected" and self.drive.present():
             self.state["drive"] = None           # plugged back in
         self.state["drive_free_gb"] = self.drive_free()
+        self.check_drive_space()
         self.run_deletes()                  # quick: a quiet rig and the drive are enough
         if self.syncs_ready():              # needs neither the drive nor 30 min idle, only a quiet rig
             self.run_syncs()
@@ -2225,6 +2309,7 @@ class Ingest:
                 self.manual = False
                 self.settle_drive()
                 self.save(status="idle: nothing to ingest")
+                self.summarise_if_settled({})
                 return "nothing to ingest"
             if self.renders_ready(youtube_only=True):    # a YouTube video before more ingest
                 self.save(status="ingesting", step="render")
@@ -2262,6 +2347,7 @@ class Ingest:
                 self.save(status="ingesting", step="motion")
                 self.measure_motion(motion_work)
                 self.save(step=None)
+            self.summarise_if_settled(todo)
             return "ingested"
         except Paused:
             self.save(status="paused: rig busy")

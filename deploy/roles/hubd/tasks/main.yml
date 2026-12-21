@@ -31,7 +31,7 @@
     dest: "/opt/hubd/{{ item }}"
     mode: "0644"
   loop: [audio.py, scratch.py, editor_projects.py, hand_sync.py, health_history.py, names.py, camera_tags.py, request_guard.py,
-         ai_cut.py, ai_cut_place.py, ai_cut_prompts.py, gemini.py, ai_prices.json]
+         ai_cut.py, ai_cut_place.py, ai_cut_prompts.py, gemini.py, ai_prices.json, notify.py]
   notify: Restart hubd
 
 - name: hubd's old rule-based cut is gone (2026-11-28, the AI cut replaced it)
@@ -94,6 +94,35 @@
     group: studio
     mode: "0600"
   when: ai_studio_key.stat.exists
+  no_log: true
+
+# Phone notifications (hub/hubd/notify.py, user 2026-12-09): the ntfy topic is the secret
+# (anyone who knows it can read the messages), so it lives in ntfy_topic in the repo folder on
+# the Mac (in .gitignore, never in git). hubd, hub-ingest and hub-upload all read it. No file:
+# no notifications.
+- name: Notifications folder (the ntfy topic; only studio can read it)
+  ansible.builtin.file:
+    path: /var/lib/hubd/notify
+    state: directory
+    owner: studio
+    group: studio
+    mode: "0700"
+
+- name: Is there an ntfy topic on this Mac?
+  ansible.builtin.stat:
+    path: "{{ playbook_dir }}/../ntfy_topic"
+  delegate_to: localhost
+  become: false
+  register: ntfy_topic
+
+- name: ntfy topic
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../ntfy_topic"
+    dest: /var/lib/hubd/notify/ntfy_topic
+    owner: studio
+    group: studio
+    mode: "0600"
+  when: ntfy_topic.stat.exists
   no_log: true
 
 # Colour tables for the editor's filters (user, 2026-12-01: macOS's Photo Effect Process):

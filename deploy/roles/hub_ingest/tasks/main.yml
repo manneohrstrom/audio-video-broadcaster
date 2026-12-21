@@ -62,6 +62,14 @@
   loop: [edit_render.py, story_render.py, look_render.py, camera_move.py, grade.py, title_render.py, video_thumbnail.py, youtube_upload.py]
   notify: [Restart hub-ingest, Restart hub-upload]
 
+- name: hub-ingest and hub-upload phone notifications (notify.py is hubd's, copied here too)
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../hub/{{ item }}"
+    dest: "/opt/hub-ingest/{{ item | basename }}"
+    mode: "0644"
+  loop: [hubd/notify.py, ingest/notices.py]
+  notify: [Restart hub-ingest, Restart hub-upload]
+
 - name: hub-ingest analysis for the automatic cut (beats of each bounce, movement per camera)
   ansible.builtin.copy:
     src: "{{ playbook_dir }}/../hub/ingest/{{ item }}"
