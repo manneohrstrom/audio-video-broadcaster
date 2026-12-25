@@ -69,6 +69,21 @@ class HelpersTest(unittest.TestCase):
         self.assertEqual(cams[1]["rough_sections_ns"], [[FIRST_FRAME + 10 * SECOND, FIRST_FRAME + 11 * SECOND]])
         self.assertLessEqual(cams[0]["file_zero_ns"], cams[0]["first_frame_ns"])
 
+    def test_a_stopped_phone_has_a_hole_and_dropped_frames_are_rough(self):
+        # As phone-we68 in 20261207-204906: it stopped, then sent one last frame at STOP.
+        document = take_document()
+        first = FIRST_FRAME + 2 * SECOND
+        document["manifests"]["pixel-9a"]["gaps"] = [{"at_s": 10.0, "gap_ms": 133.0, "missing": 3},
+                                                     {"at_s": 20.0, "gap_ms": 40000.0, "missing": 1199}]
+        document["cameras"]["pixel-9a"]["rough"] = [
+            {"start_wallclock_ns": first + 10 * SECOND, "end_wallclock_ns": first + 10 * SECOND + 133_000_000},
+            {"start_wallclock_ns": first + 19 * SECOND, "end_wallclock_ns": first + 60 * SECOND}]
+        phone = ep.describe_cameras(document)[2]
+        self.assertEqual(phone["holes_ns"], [[first + 20 * SECOND, first + 60 * SECOND]])
+        self.assertEqual(phone["rough_sections_ns"], [[first + 10 * SECOND, first + 10 * SECOND + 133_000_000],
+                                                      [first + 19 * SECOND, first + 20 * SECOND]])
+        self.assertEqual(ep.describe_cameras(take_document())[0]["holes_ns"], [])
+
     def test_range_is_the_overlap(self):
         cams = ep.describe_cameras(take_document())
         start, end = ep.song_range_ns(FIRST_FRAME - 5 * SECOND, 120.0, cams)

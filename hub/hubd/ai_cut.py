@@ -133,7 +133,7 @@ class AiCut:
             "video_start": ai_cut_prompts.clock((project["range_ns"][0] - project["bounce"]["start_ns"]) / 1e9),
             "video_end": ai_cut_prompts.clock((project["range_ns"][1] - project["bounce"]["start_ns"]) / 1e9),
             "bars": ai_cut_prompts.bar_list((beats or {}).get("downbeats_s") or []),
-            "cameras": ai_cut_prompts.camera_table(project["cameras"]),
+            "cameras": ai_cut_prompts.camera_table(project["cameras"], project["range_ns"], project["bounce"]["start_ns"]),
         }
         return {"project": project, "bounce_path": bounce_path, "beats": beats, "settings": settings,
                 "prompts": ai_cut_prompts.prompts(settings, values, extra), "duration_s": duration_s}

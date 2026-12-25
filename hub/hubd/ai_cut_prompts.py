@@ -1,4 +1,4 @@
-"""The AI cut's prompts and settings (docs/ai-cut-plan.md). Standard library only.
+"""The AI cut's prompts and settings (docs/ai-cut-plan.md). Standard library, and footage.py.
 
 Each of the two prompts (listen, edit) is the user's creative direction (in the settings)
 followed by a fixed part owned here: what data comes with it and what the answer must hold.
@@ -10,6 +10,8 @@ The defaults are the prompts of the user's manual test in AI Studio (2026-11-28)
 import copy
 import re
 
+import footage
+
 PLACEHOLDERS = {
     "song_name": "the song's name",
     "take_name": "the take's name (or its id)",
@@ -17,7 +19,7 @@ PLACEHOLDERS = {
     "video_start": "where in the recording the video starts, m:ss.s",
     "video_end": "where in the recording the video ends, m:ss.s",
     "bars": "where each bar starts, from the beat tracker",
-    "cameras": "the camera table: id, name, what it shows, shot, mount, note",
+    "cameras": "the camera table: id, name, what it shows, shot, mount, when it has a picture, note",
 }
 PLACEHOLDER = re.compile(r"\{\{\s*([a-z_]+)\s*\}\}")
 
@@ -63,7 +65,9 @@ EDIT_FIXED = """
 
 ---
 There is video from {{video_start}} to {{video_end}} of the recording: cut only within that. \
-The cameras all film the whole song. What each one shows:
+What each camera shows, and in "picture" when it has one: a camera can stop part of the way \
+through, and outside those times there is nothing to show, so a shot on it must end before its picture does. \
+"stutters" is where it dropped some frames: usable, but another camera is better there if it serves the music as well.
 
 {{cameras}}
 
@@ -158,16 +162,41 @@ def bar_list(downbeats_s, per_line=8):
     return "\n".join(lines) or "(no bars found: cut on the music itself)"
 
 
-def camera_table(cameras):
+STUTTERS_JOINED_S = 5.0      # dropped frames nearer than this are one stretch in the table
+
+
+def picture_times(camera, range_ns, bounce_start_ns):
+    """When the camera has a picture, for the table: "the whole video", or the times in the
+    recording (as every time in the prompts), then where it stutters."""
+    start, end = range_ns
+    def times(sections):
+        return ", ".join("%s-%s" % (clock((a - bounce_start_ns) / 1e9), clock((b - bounce_start_ns) / 1e9))
+                         for a, b in sections)
+    if footage.covers(camera, start, end):
+        text = "the whole video"
+    else:
+        spans = footage.clipped(footage.spans_ns(camera), start, end)
+        text = "only %s" % times(spans) if spans else "none"
+    stutters = []
+    for a, b in footage.clipped(camera["rough_sections_ns"], start, end):
+        if stutters and a - stutters[-1][1] < STUTTERS_JOINED_S * 1e9:
+            stutters[-1][1] = b
+        else:
+            stutters.append([a, b])
+    return text + ("; stutters %s" % times(stutters) if stutters else "")
+
+
+def camera_table(cameras, range_ns, bounce_start_ns):
     """The cameras as a table for the prompt. cameras: the editor project's (with tags)."""
-    lines = ["| id | name | shows | shot | mount | note |", "|---|---|---|---|---|---|"]
+    lines = ["| id | name | shows | shot | mount | picture | note |", "|---|---|---|---|---|---|---|"]
     for camera in cameras:
         tags = camera["tags"]
         mount = {"fixed": "fixed on the wall", "tripod": "phone on a tripod",
                  "handheld": "phone, handheld (it shakes)"}.get(camera.get("mount"), camera.get("mount") or "")
-        lines.append("| %s | %s | %s | %s | %s | %s |" % (
+        lines.append("| %s | %s | %s | %s | %s | %s | %s |" % (
             camera["id"], camera["label"].replace("|", "/"), ", ".join(tags["shows"]) or "not said",
-            tags["shot"] or "not said", mount, (tags["note"] or "").replace("|", "/")))
+            tags["shot"] or "not said", mount,
+            picture_times(camera, range_ns, bounce_start_ns), (tags["note"] or "").replace("|", "/")))
     return "\n".join(lines)
 
 

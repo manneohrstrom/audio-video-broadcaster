@@ -204,7 +204,7 @@ export class TimelineDrawing {
     for (let tile = first; tile <= last; tile++) {
       const x = tile * tileWidth - viewStartX;
       const middleSeconds = Math.min(store.songSeconds, (tile + 0.5) * tileWidth / store.pixelsPerSecond);
-      if (!store.isRecording(camera, middleSeconds) || !thumbnails ||
+      if (!store.hasPicture(camera, middleSeconds) || !thumbnails ||
           !thumbnails.draw(context, store.cameraFileSeconds(camera, middleSeconds), x, top, tileWidth, height)) {
         context.fillStyle = this.colours.noPicture;
         context.fillRect(x, top, tileWidth, height);
@@ -276,6 +276,9 @@ export class TimelineDrawing {
       context.rect(this.snap(x0), lane.top, this.snap(x1) - this.snap(x0), lane.height);
       context.clip();
       this.drawFilmstrip(context, shot.camera, lane.top, lane.height, x0, x1);
+      this.drawNoPicture(context, lane, store.holes(shot.camera)
+        .filter(([start, end]) => start < shot.end && shot.start < end)
+        .map(([start, end]) => [Math.max(start, shot.start), Math.min(end, shot.end)]));
       for (const [roughStart, roughEnd] of store.roughSections(shot.camera)) {
         if (roughStart < shot.end && shot.start < roughEnd) {
           const a = store.xOf(Math.max(roughStart, shot.start));
@@ -406,17 +409,23 @@ export class TimelineDrawing {
     context.restore();
   }
 
-  /** Not recording: dark and striped. Rough sections (dropped frames): striped. */
-  drawRecordingMarks(context, lane, camera) {
+  /** Stretches (song seconds) with no picture: dark and striped. */
+  drawNoPicture(context, lane, stretches) {
     const store = this.store;
-    const [recordStart, recordEnd] = store.recordedSpan(camera);
-    for (const [a, b] of [[0, recordStart], [recordEnd, store.songSeconds]]) {
+    for (const [a, b] of stretches) {
       if (b <= a) continue;
       const x0 = store.xOf(a);
       context.fillStyle = this.colours.noPicture;
       context.fillRect(x0, lane.top, store.xOf(b) - x0, lane.height);
       this.hatch(context, x0, lane.top, store.xOf(b) - x0, lane.height, this.colours.notRecording);
     }
+  }
+
+  /** Not recording, or stopped for a while: dark and striped. Rough sections (dropped frames): striped. */
+  drawRecordingMarks(context, lane, camera) {
+    const store = this.store;
+    const [recordStart, recordEnd] = store.recordedSpan(camera);
+    this.drawNoPicture(context, lane, [[0, recordStart], ...store.holes(camera), [recordEnd, store.songSeconds]]);
     for (const [a, b] of store.roughSections(camera)) {
       this.hatch(context, store.xOf(a), lane.top, store.xOf(b) - store.xOf(a), lane.height, this.colours.rough, 5);
     }

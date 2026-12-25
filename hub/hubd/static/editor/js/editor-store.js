@@ -145,6 +145,18 @@ export class EditorStore {
     return songSeconds >= start && songSeconds <= end;
   }
 
+  /** Holes (the camera stopped for a while: no picture) in song seconds: [[start, end], ...]. */
+  holes(camera) {
+    return (camera.holes_ns || []).map(([start, end]) => [
+      (start - this.rangeStartNs) / NS_PER_SECOND, (end - this.rangeStartNs) / NS_PER_SECOND]);
+  }
+
+  /** Recording, and not in a hole. (In a hole the preview and the video hold the last picture.) */
+  hasPicture(camera, songSeconds) {
+    return this.isRecording(camera, songSeconds)
+      && !this.holes(camera).some(([start, end]) => start < songSeconds && songSeconds < end);
+  }
+
   /** Rough sections (dropped frames) in song seconds: [[start, end], ...]. */
   roughSections(camera) {
     return camera.rough_sections_ns.map(([start, end]) => [
@@ -179,6 +191,8 @@ export class EditorStore {
     const [recordStart, recordEnd] = this.recordedSpan(camera);
     if (start < recordStart - 0.05 || end > recordEnd + 0.05) {
       this.showToast(`${camera.label} didn't record all of this: the picture is black where it didn't`);
+    } else if (this.holes(camera).some(([holeStart, holeEnd]) => holeStart < end - 0.05 && start + 0.05 < holeEnd)) {
+      this.showToast(`${camera.label} stopped during part of this: the picture stands still there`);
     } else if (this.hasRoughSectionIn(camera, start, end)) {
       this.showToast(`${camera.label} dropped frames in this stretch: it may stutter (striped)`);
     }
@@ -196,7 +210,7 @@ export class EditorStore {
       return;
     }
     const at = this.playheadSeconds;
-    if (!this.isRecording(camera, at)) {
+    if (!this.hasPicture(camera, at)) {
       this.showToast(`${camera.label} wasn't recording here`);
       return;
     }

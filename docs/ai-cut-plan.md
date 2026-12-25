@@ -44,7 +44,7 @@ part the hub owns (what data comes with it and the answer's format). Placeholder
 | `{{song_length}}` | the bounce's length, m:ss |
 | `{{video_start}}`, `{{video_end}}` | where in the recording the video starts and ends (the bounce often starts earlier) |
 | `{{bars}}` | where each bar starts (beats.json), `bar=m:ss.s` |
-| `{{cameras}}` | the camera table: id, name, what it shows, shot size, mount, note |
+| `{{cameras}}` | the camera table: id, name, what it shows, shot size, mount, when it has a picture, note |
 
 Step 2 is the same conversation as step 1 (the bounce and the listening answer are in it),
 so the edit prompt doesn't repeat the listening. The hub's fixed part comes after the user's
@@ -94,13 +94,31 @@ cello), for every camera. Standard names help the cut; an unusual one only makes
 - Times are bounce seconds; the hub turns them into the song's time with the sync (and its
   drift), the same way the beats are placed.
 - Each cut moves to the nearest bar start within 1.2 s, else the nearest beat within 0.5 s.
-- A camera that wasn't recording then is replaced: by a wide camera that covers it, else the
-  previous camera. Dropped frames in a shot are tolerated, as everywhere, and said in the note.
+- A shot never sits on a camera without a picture ("Cameras with gaps", below). Dropped frames
+  in a shot are tolerated, as everywhere, and said in the note.
 - A cut before the video starts opens it (the last such one). Cuts after the song's end, to
   unknown cameras, or less than 2 s after the previous one are left out (Gemini 3 Flash went
   on cutting past the end of a 12-minute song in the first test: the edit prompt now says
   where the video starts and ends).
 - Every change the hub makes is kept on the cut (`note`), next to the model's `reason`.
+
+## Cameras with gaps
+
+Added 2026-12-25 (user: "handle phones that have gaps more effectively"). `hub/hubd/footage.py`
+tells two kinds apart; in the takes of 2026-12-07 every gap was under 0.3 s or over 270 s:
+
+- **Dropped frames:** a slight stutter, tolerated and marked (rough sections), as before.
+- **A hole** (1 s or more without a frame): the camera stopped. A phone that stops and sends one
+  last frame at STOP looks as if it recorded to the end, so its first and last frame aren't enough.
+
+- **The model is told:** the camera table has a "picture" column, worked out from the footage:
+  "the whole video", or "only 0:12.6-1:31.7", and where it stutters. No need to type it in the note.
+- **The hub makes sure:** a camera that stops during its shot keeps the part it has if that's 3 s
+  or more, up to a bar or beat, and another camera takes the rest; otherwise the other camera takes
+  the whole shot. The other one shows the same players if there is one, else it's a wide one,
+  preferably among the cameras the model used (one it left out may be left out by direction).
+- **By hand:** the editor's timeline shows a hole like time not recorded, a cut to a camera inside
+  one is refused, and stretching a shot over one says so. The preview and the video hold the last picture there.
 
 ## Runs, cost and errors
 

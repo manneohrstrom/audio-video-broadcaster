@@ -26,6 +26,7 @@ The hub is also the **clock** for the whole rig (chrony, `chrony/studio-hub.conf
 | `audio.py` | Bounce uploads: songs and versions per take, resumable |
 | `scratch.py` | The hub mic: records every take, stamped with the hub's clock |
 | `editor_projects.py` | What the editor loads and saves for each song |
+| `footage.py` | When a camera has a picture: holes (it stopped) told apart from dropped frames |
 | `ai_cut.py`, `ai_cut_prompts.py`, `ai_cut_place.py`, `gemini.py` | The smart cut: Gemini listens to the bounce and cuts the song; the prompts and schemas; its cuts placed on bars and beats; the AI Studio client |
 | `camera_tags.py` | What each camera shows (instruments, shot, note), now and per take |
 | `hand_sync.py` | Sync by hand from the editor |

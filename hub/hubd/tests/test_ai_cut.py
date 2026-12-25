@@ -18,9 +18,9 @@ S = 1_000_000_000
 START = 1_000 * S          # the song range's start on the hub clock
 
 
-def camera(camera_id, first=START, last=START + 120 * S, rough=(), shot=None, shows=()):
+def camera(camera_id, first=START, last=START + 120 * S, rough=(), shot=None, shows=(), holes=()):
     return {"id": camera_id, "label": camera_id, "kind": "pi", "mount": "fixed", "first_frame_ns": first,
-            "last_frame_ns": last, "rough_sections_ns": [list(r) for r in rough],
+            "last_frame_ns": last, "rough_sections_ns": [list(r) for r in rough], "holes_ns": [list(h) for h in holes],
             "tags": {"shows": list(shows), "shot": shot, "note": ""}}
 
 
@@ -44,15 +44,48 @@ class PlaceCutsTest(unittest.TestCase):
         self.assertEqual(cuts[1]["reason"], "solo starts")
         self.assertEqual(left_out, [])
 
-    def test_no_footage_takes_the_wide_camera_and_dropped_frames_are_only_said(self):
+    def test_no_picture_takes_the_wide_camera_and_dropped_frames_are_only_said(self):
         cuts, _ = self.place([{"time_s": 2.0, "camera": "cam2", "why": "a"},
                               {"time_s": 12.0, "camera": "phone-a", "why": "sax"},       # phone-a starts at 30 s
-                              {"time_s": 42.0, "camera": "cam2", "why": "b"},
+                              {"time_s": 32.0, "camera": "cam2", "why": "b"},
                               {"time_s": 58.0, "camera": "phone-b", "why": "keys"}])
         self.assertEqual(cuts[1]["camera"], "cam1")
-        self.assertIn("phone-a has no footage here: cam1 instead", cuts[1]["note"])
+        self.assertIn("phone-a has no picture here: cam1 instead", cuts[1]["note"])
         self.assertEqual(cuts[3]["camera"], "phone-b")
         self.assertIn("drops frames", cuts[3]["note"])
+
+    def on_the_drums(self, holes=(), last=START + 120 * S, decisions=None):
+        """A drums close-up that stops, and what the hub makes of a shot on it from 10 to 30 s."""
+        self.cameras = [camera("cam1", shot="wide", shows=["whole band"]), camera("cam2", shot="close", shows=["keys"]),
+                        camera("phone-d", shot="close", shows=["drums"], last=last, holes=holes),
+                        camera("phone-e", shot="medium", shows=["drums"])]
+        cuts, _ = self.place(decisions or [{"time_s": 2.0, "camera": "cam2", "why": "head"},
+                                           {"time_s": 12.0, "camera": "phone-d", "why": "drum solo", "move": "in"},
+                                           {"time_s": 32.0, "camera": "cam1", "why": "head out"},
+                                           {"time_s": 42.0, "camera": "phone-e", "why": "fill"}])
+        return [(c["at_ns"] / S, c["camera"]) for c in cuts], cuts
+
+    def test_a_camera_that_stops_during_its_shot_keeps_the_start_and_the_same_players_follow(self):
+        # It stops at 21.1 s and sends one last frame at the end, as the phones of 2026-12-07 did.
+        hole = [(START + int(21.1 * S), START + 120 * S)]
+        for stopped in ({"holes": hole}, {"last": START + int(21.1 * S)}):
+            times, cuts = self.on_the_drums(**stopped)
+            self.assertEqual(times, [(0, "cam2"), (10, "phone-d"), (20, "phone-e"), (30, "cam1"), (40, "phone-e")])
+            self.assertEqual(cuts[1]["move"]["kind"], "in")
+            self.assertNotIn("move", cuts[2])
+            self.assertIn("phone-d has no picture from here: phone-e instead", cuts[2]["note"])
+
+    def test_a_shot_inside_a_hole_goes_to_another_camera_whole(self):
+        times, cuts = self.on_the_drums(holes=[(START + 11 * S, START + 100 * S)])       # 1 s of it: not worth a shot
+        self.assertEqual(times, [(0, "cam2"), (10, "phone-e"), (30, "cam1"), (40, "phone-e")])
+        self.assertIn("phone-d has no picture here: phone-e instead", cuts[1]["note"])
+
+    def test_a_camera_the_model_left_out_is_not_brought_in(self):
+        # Not using phone-e may be the user's direction: the wide camera, which it did use, stands in.
+        times, _ = self.on_the_drums(holes=[(START + 9 * S, START + 100 * S)], decisions=[
+            {"time_s": 2.0, "camera": "cam1", "why": "head"}, {"time_s": 7.0, "camera": "cam2", "why": "keys"},
+            {"time_s": 12.0, "camera": "phone-d", "why": "drums"}, {"time_s": 32.0, "camera": "cam2", "why": "keys"}])
+        self.assertEqual(times, [(0, "cam1"), (4, "cam2"), (10, "cam1"), (30, "cam2")])
 
     def test_unknown_too_close_outside_and_repeated_cuts_are_left_out(self):
         cuts, left_out = self.place([{"time_s": 2.0, "camera": "cam1", "why": "a"},
@@ -113,8 +146,19 @@ class PromptsTest(unittest.TestCase):
 
     def test_bars_and_camera_table(self):
         self.assertEqual(ai_cut_prompts.bar_list([0.2, 2.9, 65.25], per_line=2), "1=0:00.2  2=0:02.9\n3=1:05.2")
-        table = ai_cut_prompts.camera_table([camera("cam1", shot="wide", shows=["whole band"])])
-        self.assertIn("| cam1 | cam1 | whole band | wide | fixed on the wall |  |", table)
+        whole = [START, START + 120 * S]
+        table = ai_cut_prompts.camera_table([camera("cam1", shot="wide", shows=["whole band"])], whole, START)
+        self.assertIn("| cam1 | cam1 | whole band | wide | fixed on the wall | the whole video |  |", table)
+
+    def test_the_table_says_when_a_camera_has_a_picture(self):
+        def times(**camera_like):                          # the bounce starts 5 s before the video
+            return ai_cut_prompts.picture_times(camera("x", **camera_like), [START, START + 120 * S], START - 5 * S)
+        self.assertEqual(times(last=START + 60 * S), "only 0:05.0-1:05.0")
+        self.assertEqual(times(holes=[(START + 60 * S, START + 119 * S + S // 2)]), "only 0:05.0-1:05.0")   # a last frame
+        self.assertEqual(times(holes=[(START + 20 * S, START + 40 * S)]), "only 0:05.0-0:25.0, 0:45.0-2:05.0")
+        self.assertEqual(times(rough=[(START + 10 * S, START + 11 * S), (START + 14 * S, START + 15 * S)]),
+                         "the whole video; stutters 0:15.0-0:20.0")
+        self.assertEqual(times(first=START + 200 * S, last=START + 300 * S), "none")
 
 
 class ErrorsTest(unittest.TestCase):

@@ -78,6 +78,7 @@ Each session: open the home-screen icon. It starts its camera by itself. The scr
 - "already open in another tab": the phone page is open twice on that phone; close one.
 - Tripod page says "tap to start the camera" after a reload: the camera permission was only allowed once; tap, and choose **Allow while using the app**.
 - Hub space: each phone uses ~7 GB per hour on the hub's SD until ingest has run. The phone card warns when space is short.
+- A phone that stopped part of the way through a take is fine to use: the editor shows where it has no picture, and the smart cut keeps off it there by itself (no note needed on its role).
 - Dropped frames are kept and marked: the take list shows "rough sections" per camera, to avoid in the edit.
 
 ## Editor (full video)

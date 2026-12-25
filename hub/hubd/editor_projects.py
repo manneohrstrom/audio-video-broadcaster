@@ -37,6 +37,7 @@ import subprocess
 import time
 
 import camera_tags
+import footage
 import hand_sync
 from names import base_camera as names_base
 
@@ -74,6 +75,7 @@ def describe_cameras(take_document):
         rough_sections = [[section["start_wallclock_ns"], section["end_wallclock_ns"]]
                           for section in ingested[camera_id].get("rough") or []
                           if "start_wallclock_ns" in section]
+        holes = footage.holes_ns(manifest.get("gaps"), first_frame_ns)
         is_phone = manifest.get("source") == "phone"
         cameras.append({
             "id": camera_id,
@@ -87,7 +89,8 @@ def describe_cameras(take_document):
             "first_frame_ns": first_frame_ns,
             "last_frame_ns": last_frame_ns,
             "frames": manifest.get("frames"),
-            "rough_sections_ns": rough_sections,
+            "holes_ns": holes,                                   # stopped for a while: no picture
+            "rough_sections_ns": footage.without(rough_sections, holes),   # dropped frames: it stutters
             "timing": ingested[camera_id].get("timing"),
         })
     cameras.sort(key=lambda camera: (camera["kind"] != "pi", camera["id"]))

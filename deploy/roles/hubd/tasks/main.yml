@@ -31,7 +31,7 @@
     dest: "/opt/hubd/{{ item }}"
     mode: "0644"
   loop: [audio.py, scratch.py, editor_projects.py, hand_sync.py, health_history.py, names.py, camera_tags.py, request_guard.py,
-         ai_cut.py, ai_cut_place.py, ai_cut_prompts.py, gemini.py, ai_prices.json, notify.py]
+         ai_cut.py, ai_cut_place.py, ai_cut_prompts.py, footage.py, gemini.py, ai_prices.json, notify.py]
   notify: Restart hubd
 
 - name: hubd's old rule-based cut is gone (2026-11-28, the AI cut replaced it)
