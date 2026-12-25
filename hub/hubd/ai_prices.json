@@ -1,23 +1,29 @@
 {
- "note": "US dollars per million tokens, AI Studio paid tier, standard (not batch). Output includes thinking. Edit by hand when Google changes prices; models not listed show their tokens and 'price not known'.",
- "as_of": "2026-11-28",
- "coming": "Google's page: gemini-4-argon and gemini-4-carbon go to 4.00 in / 20.00 out from 2026-12-01; gemini-3.6-flash and gemini-3.8-flash to 1.50 / 7.50 from 2027-01-01.",
- "source": "https://ai.google.dev/gemini-api/docs/pricing",
+ "note": "US dollars per million tokens, AI Studio paid tier, standard (not batch). Output includes thinking. cached: the share of the input price paid for input Google had cached. changes: new prices from a date on (used by themselves from that day). routed: models Google has retired and answers with another one, at that one's price. Edit by hand when Google changes prices; models not listed show their tokens and 'price not known'.",
+ "as_of": "2026-12-25",
+ "coming": "From 2027-01-12 Google charges 1.25x the input price for what it caches on Gemini 4 models: a few cents more per smart cut, not counted here.",
+ "source": "https://aistudio.google.com/docs/pricing",
  "models": {
-  "gemini-3-flash-preview": {"input": 0.50, "audio": 1.00, "output": 3.00},
-  "gemini-3.1-pro-preview": {"input": 2.00, "audio": 2.00, "output": 12.00,
+  "gemini-4-carbon": {"input": 4.00, "audio": 4.00, "output": 20.00, "cached": 0.05},
+  "gemini-4-neon": {"input": 3.00, "audio": 3.00, "output": 15.00, "cached": 0.05},
+  "gemini-4-hydrogen": {"input": 1.50, "audio": 1.50, "output": 7.50, "cached": 0.05},
+  "gemini-helium": {"input": 1.50, "audio": 1.50, "output": 7.50, "cached": 0.05},
+  "gemini-3.8-flash": {"input": 0.75, "audio": 0.75, "output": 3.75, "cached": 0.1,
+                       "changes": {"2027-01-01": {"input": 1.50, "audio": 1.50, "output": 7.50}}},
+  "gemini-3.6-flash": {"input": 0.75, "audio": 0.75, "output": 3.75, "cached": 0.1,
+                       "changes": {"2027-01-01": {"input": 1.50, "audio": 1.50, "output": 7.50}}},
+  "gemini-3.5-flash-lite": {"input": 0.30, "audio": 0.30, "output": 2.50, "cached": 0.1},
+  "gemini-3.1-pro-preview": {"input": 2.00, "audio": 2.00, "output": 12.00, "cached": 0.1,
                              "above_tokens": 200000, "above": {"input": 4.00, "audio": 4.00, "output": 18.00}},
-  "gemini-3.1-flash-lite": {"input": 0.25, "audio": 0.50, "output": 1.50},
-  "gemini-3.5-flash-lite": {"input": 0.30, "audio": 0.30, "output": 2.50},
-  "gemini-3.6-flash": {"input": 0.75, "audio": 0.75, "output": 3.75},
-  "gemini-3.8-flash": {"input": 0.75, "audio": 0.75, "output": 3.75},
-  "gemini-4-hydrogen": {"input": 1.50, "audio": 1.50, "output": 7.50},
-  "gemini-4-neon": {"input": 3.00, "audio": 3.00, "output": 15.00},
-  "gemini-4-argon": {"input": 2.00, "audio": 2.00, "output": 10.00},
-  "gemini-4-carbon": {"input": 2.00, "audio": 2.00, "output": 10.00},
-  "gemini-2.5-pro": {"input": 1.25, "audio": 1.25, "output": 10.00,
-                     "above_tokens": 200000, "above": {"input": 2.50, "audio": 2.50, "output": 15.00}},
-  "gemini-2.5-flash": {"input": 0.30, "audio": 1.00, "output": 2.50},
-  "gemini-2.5-flash-lite": {"input": 0.10, "audio": 0.30, "output": 0.40}
+  "gemini-3.1-flash-lite": {"input": 0.25, "audio": 0.50, "output": 1.50, "cached": 0.1},
+  "gemini-3-flash-preview": {"input": 0.50, "audio": 1.00, "output": 3.00, "cached": 0.1},
+  "gemini-2.5-flash-lite": {"input": 0.10, "audio": 0.30, "output": 0.40, "cached": 0.1}
+ },
+ "routed": {
+  "gemini-4-argon": "gemini-4-carbon",
+  "gemini-3.7-flash": "gemini-3.8-flash",
+  "gemini-3.5-flash": "gemini-3.6-flash",
+  "gemini-2.5-pro": "gemini-3.8-flash",
+  "gemini-2.5-flash": "gemini-3.5-flash-lite"
  }
 }

@@ -127,12 +127,12 @@ function RunConfirm({ preview, onRun, onCancel, onSettings }) {
   const [reuse, setReuse] = useState(true);            // the earlier run's listening, when it fits
   const [extra, setExtra] = useState(rememberedDirection);
   const go = () => onRun(preview.reuses_listening && !reuse, extra.trim());
+  const editOnly = preview.reuses_listening && reuse;     // one call of the two: half the wait, about half the cost
   return html`
     <div class="ai-popover" role="dialog" aria-label="Run the smart cut">
       <p><strong>Cut this song with ${preview.model || "Gemini"}?</strong></p>
-      <p>About ${money(estimate.cost_usd)}: ${Math.round(estimate.input_tokens / 1000)}k tokens in, up to
-         ~${Math.round(estimate.output_tokens / 1000)}k out${preview.reuses_listening && reuse ? ", less with the listening reused" : ""}.
-         It takes a minute or two. The new cut replaces this one; Undo brings it back.</p>
+      <p>About ${money(editOnly ? estimate.edit_cost_usd : estimate.cost_usd)}${editOnly ? " with the listening reused" : ""}.
+         It takes about ${editOnly ? "two" : "four"} minutes. The new cut replaces this one; Undo brings it back.</p>
       <label class="ai-extra"><span>Direction for this cut <small>(optional; added to the edit prompt after the one in the settings)</small></span>
         <textarea rows="4" maxlength="4000" value=${extra} placeholder="e.g. cut it like a film editor would · an even spread over all the cameras · more of the drummer in the second half"
                   onInput=${event => setExtra(event.target.value)}

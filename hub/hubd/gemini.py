@@ -17,6 +17,9 @@ import urllib.request
 
 API = "https://generativelanguage.googleapis.com"
 UPLOAD_CHUNK = 1 << 20
+# How long to wait for an answer. Real calls took 13-139 s (2026-11-28 to 2026-12-24); the one that
+# went past this never came.
+ANSWER_TIMEOUT_S = 360
 
 # What the user is told for each kind of failure (the editor shows it next to the Smart cut button).
 EXPLAINED = {
@@ -27,6 +30,7 @@ EXPLAINED = {
     "model": "That model isn't available for this key (any more): choose another in the smart cut settings.",
     "too_big": "The request was too big for the model: try a shorter answer or less thinking.",
     "busy": "Gemini is overloaded or had an error: try again in a few minutes.",
+    "timeout": "Gemini didn't answer in time: run the smart cut again.",
     "network": "The hub couldn't reach Google: check the hub's internet connection.",
     "blocked": "Gemini didn't answer: it stopped for a safety or policy reason.",
     "answer": "Gemini's answer wasn't what was asked for (cut short, or not valid JSON).",
@@ -65,7 +69,7 @@ def classify(status, message):
 
 
 class Gemini:
-    def __init__(self, key_path, timeout_s=600, opener=urllib.request.urlopen):
+    def __init__(self, key_path, timeout_s=ANSWER_TIMEOUT_S, opener=urllib.request.urlopen):
         self.key_path = key_path
         self.timeout_s = timeout_s
         self.opener = opener
@@ -109,12 +113,14 @@ class Gemini:
             except (ValueError, KeyError, TypeError, AttributeError):
                 message = text[:300]
             raise GeminiError(classify(error.code, message), "%d: %s" % (error.code, message[:300])) from None
-        except (urllib.error.URLError, TimeoutError, OSError) as error:
+        except TimeoutError:                             # connected and sent, but no answer came
+            raise GeminiError("timeout", "nothing after %d s" % self.timeout_s) from None
+        except (urllib.error.URLError, OSError) as error:
             raise GeminiError("network", str(getattr(error, "reason", error))[:200]) from None
 
     def models(self):
         """[{id, name, thinking, input_tokens, output_tokens}] of the Gemini models this key can
-        use for text answers (no speech, image, live, embedding or robotics models)."""
+        use for text answers (no speech, image, live, embedding, robotics or Omni (video) models)."""
         found, token = [], None
         while True:
             url = API + "/v1beta/models?pageSize=200" + ("&pageToken=" + token if token else "")
@@ -124,7 +130,7 @@ class Gemini:
                 if ("generateContent" not in (model.get("supportedGenerationMethods") or [])
                         or not model_id.startswith("gemini")
                         or any(word in model_id for word in ("tts", "image", "live", "embedding", "robotics",
-                                                             "computer-use", "transcribe", "banana", "customtools"))):
+                                                             "computer-use", "transcribe", "banana", "customtools", "omni"))):
                     continue
                 found.append({"id": model_id, "name": model.get("displayName") or model_id,
                               "thinking": bool(model.get("thinking")),

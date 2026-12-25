@@ -31,7 +31,12 @@ import gemini
 import notify
 
 UPLOAD_KEPT_S = 46 * 3600            # Google deletes uploads after 48 h; reuse them for 46
-AUDIO_TOKENS_PER_S = 32              # Google's audio tokenization
+# For the estimate before a run, from the runs of 2026-11-28 to 2026-12-24 (Gemini 4 Neon):
+AUDIO_TOKENS_PER_S = 30              # Gemini 4 counted 30 (Gemini 3 Flash 25)
+CHARS_PER_TOKEN_LISTEN = 0.9         # the bar times are nearly all digits, a token each
+CHARS_PER_TOKEN = 4                  # ordinary text
+LISTENING_ANSWER_TOKENS = 5500       # the listening, which the edit call carries (3900-7500)
+OUTPUT_TOKENS_PER_CALL = 14000       # answer and thinking (10000-19500)
 RUN_ID = re.compile(r"^\d{8}-\d{6}(-\d+)?$")
 STEPS = {"audio": "preparing the bounce", "upload": "uploading the bounce", "listen": "listening",
          "edit": "editing", "place": "placing the cuts"}
@@ -98,8 +103,7 @@ class AiCut:
         if cached is None or self.clock() - at > 600:
             cached = self.client.models()
             self.models_cache = (self.clock(), cached)
-        prices = self.prices().get("models") or {}
-        return [dict(model, price=prices.get(model["id"])) for model in cached]
+        return [dict(model, price=self.price(model["id"])) for model in cached]
 
     def prices(self):
         try:
@@ -107,6 +111,10 @@ class AiCut:
                 return json.load(f)
         except (OSError, ValueError):
             return {}
+
+    def price(self, model):
+        """What the model costs today (price_for), or None if the table doesn't say."""
+        return price_for(self.prices(), model, time.strftime("%Y-%m-%d", time.localtime(self.clock())))
 
     # ---------------------------------------------------------------- one song's inputs
 
@@ -159,16 +167,18 @@ class AiCut:
         return path
 
     def estimate(self, found):
-        """About what a run costs: the audio twice (both calls carry it), the prompts' text
-        (~4 characters a token), and ~8000 tokens of answer and thinking per call."""
+        """About what a run costs: both calls carry the audio and the listen prompt, the edit
+        call also the listening's answer. edit_cost_usd: the edit call alone, which is all that
+        is paid when an earlier listening is reused."""
         audio = int(found["duration_s"] * AUDIO_TOKENS_PER_S)
-        text = sum(len(p) for p in found["prompts"].values()) // 4
-        usage = [{"audio": audio, "text": len(found["prompts"]["listen"]) // 4, "output": 8000},
-                 {"audio": audio, "text": text + 6000, "output": 8000}]          # + the listening answer
-        price = (self.prices().get("models") or {}).get(found["settings"]["model"])
-        costs = [cost_of(price, u["text"], u["audio"], u["output"]) for u in usage]
-        return {"input_tokens": sum(u["audio"] + u["text"] for u in usage), "output_tokens": 16000,
-                "cost_usd": None if None in costs else round(sum(costs), 4)}
+        listen_text = int(len(found["prompts"]["listen"]) / CHARS_PER_TOKEN_LISTEN)
+        edit_text = listen_text + LISTENING_ANSWER_TOKENS + len(found["prompts"]["edit"]) // CHARS_PER_TOKEN
+        price = self.price(found["settings"]["model"])
+        listen, edit = [cost_of(price, {"text": text, "audio": audio, "output": OUTPUT_TOKENS_PER_CALL})
+                        for text in (listen_text, edit_text)]
+        return {"input_tokens": 2 * audio + listen_text + edit_text, "output_tokens": 2 * OUTPUT_TOKENS_PER_CALL,
+                "cost_usd": None if price is None else round(listen + edit, 4),
+                "edit_cost_usd": None if price is None else round(edit, 4)}
 
     # ---------------------------------------------------------------- runs
 
@@ -266,7 +276,6 @@ class AiCut:
 
     def _steps(self, run, found):
         settings, project = found["settings"], found["project"]
-        price = (self.prices().get("models") or {}).get(settings["model"])
         self._step(run, "audio")
         small = self.small_bounce(found["bounce_path"])
         run["audio_file"] = os.path.basename(small)
@@ -279,14 +288,14 @@ class AiCut:
             run["listening"] = dict(earlier["listening"], reused_from=earlier["id"], cost_usd=0.0)
         else:
             self._step(run, "listen")
-            run["listening"] = self._call(settings, [listen_turn], ai_cut_prompts.LISTEN_SCHEMA, price)
+            run["listening"] = self._call(settings, [listen_turn], ai_cut_prompts.LISTEN_SCHEMA)
         run["listen_key"] = listening_key(found)
         run["cost_usd"] = round(run["listening"]["cost_usd"] or 0.0, 6)
         self._step(run, "edit")
         camera_ids = [camera["id"] for camera in project["cameras"]]
         conversation = [listen_turn, {"role": "model", "parts": [{"text": run["listening"]["text"]}]},
                         {"role": "user", "parts": [{"text": run["prompts"]["edit"]}]}]
-        run["editing"] = self._call(settings, conversation, ai_cut_prompts.edit_schema(camera_ids), price)
+        run["editing"] = self._call(settings, conversation, ai_cut_prompts.edit_schema(camera_ids))
         known = [c["cost_usd"] for c in (run["listening"], run["editing"])]
         run["cost_usd"] = None if None in known else round(sum(known), 6)
         self._step(run, "place")
@@ -301,14 +310,15 @@ class AiCut:
                    bounce_start_ns=sync["start_ns"], drift_ppm=(sync.get("sync") or {}).get("drift_ppm"),
                    summary=run["editing"]["answer"].get("summary"))
 
-    def _call(self, settings, contents, schema, price):
+    def _call(self, settings, contents, schema):
         started = time.monotonic()
         config = ai_cut_prompts.generation_config(settings, schema)
         text, usage, finish, version = self.client.generate(settings["model"], contents, config)
         tokens = token_counts(usage)
+        price = self.price(version) or self.price(settings["model"])     # the model that answered, if known
         call = {"text": text, "config": config, "usage": usage, "tokens": tokens, "finish": finish, "model_version": version,
                 "seconds": round(time.monotonic() - started, 1),
-                "cost_usd": cost_of(price, tokens["text"], tokens["audio"], tokens["output"])}
+                "cost_usd": cost_of(price, tokens)}
         try:
             call["answer"] = json.loads(text)
         except ValueError:
@@ -369,22 +379,43 @@ def listening_key(found):
 
 
 def token_counts(usage):
-    """{"text", "audio", "output"} tokens from Gemini's usageMetadata (output includes thinking)."""
-    details = {d.get("modality"): d.get("tokenCount", 0) for d in usage.get("promptTokensDetails") or []}
-    audio = details.get("AUDIO", 0)
-    prompt = usage.get("promptTokenCount", 0)
-    return {"text": max(0, prompt - audio), "audio": audio,
+    """Tokens from Gemini's usageMetadata: "text" and "audio" in, "output" (thinking included),
+    and how much of the text and audio Google had cached ("cached_text", "cached_audio")."""
+    def split(total_key, details_key):
+        audio = sum(d.get("tokenCount", 0) for d in usage.get(details_key) or [] if d.get("modality") == "AUDIO")
+        return max(0, usage.get(total_key, 0) - audio), audio
+    text, audio = split("promptTokenCount", "promptTokensDetails")
+    cached_text, cached_audio = split("cachedContentTokenCount", "cacheTokensDetails")
+    return {"text": text, "audio": audio, "cached_text": cached_text, "cached_audio": cached_audio,
             "output": usage.get("candidatesTokenCount", 0) + usage.get("thoughtsTokenCount", 0)}
 
 
-def cost_of(price, text_tokens, audio_tokens, output_tokens):
-    """US dollars for one call with ai_prices.json's entry for the model, or None if not known."""
+def price_for(prices, model, day):
+    """ai_prices.json's entry for the model on that day ("2027-01-01"), or None if not known:
+    a retired model has the price of the one that answers for it, and the price changes
+    that have come into force by then are in it."""
+    price = (prices.get("models") or {}).get((prices.get("routed") or {}).get(model, model))
     if not price:
         return None
-    if price.get("above_tokens") and text_tokens + audio_tokens > price["above_tokens"]:
+    changes = price.get("changes") or {}
+    price = {key: value for key, value in price.items() if key != "changes"}
+    for start in sorted(changes):
+        if start <= day:
+            price.update(changes[start])
+    return price
+
+
+def cost_of(price, tokens):
+    """US dollars for one call (tokens: as from token_counts) at price_for's price, or None if not known."""
+    if not price:
+        return None
+    if price.get("above_tokens") and tokens["text"] + tokens["audio"] > price["above_tokens"]:
         price = dict(price, **price["above"])
-    return round((text_tokens * price["input"] + audio_tokens * price.get("audio", price["input"])
-                  + output_tokens * price["output"]) / 1e6, 6)
+    saved = 1 - price.get("cached", 1)               # the share of the input price a cached token saves
+    text = tokens["text"] - saved * tokens.get("cached_text", 0)
+    audio = tokens["audio"] - saved * tokens.get("cached_audio", 0)
+    return round((text * price["input"] + audio * price.get("audio", price["input"])
+                  + tokens["output"] * price["output"]) / 1e6, 6)
 
 
 def summary(run):

@@ -6,6 +6,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+import urllib.error
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import ai_cut  # noqa: E402
@@ -127,6 +128,54 @@ class ErrorsTest(unittest.TestCase):
         self.assertIn("top it up", str(gemini.GeminiError("credit")))
 
 
+class TimeoutTest(unittest.TestCase):
+    def client(self, error):
+        def opener(request, timeout):
+            raise error
+        client = gemini.Gemini("unused", opener=opener)
+        client.key = lambda: "k"
+        return client
+
+    def test_no_answer_in_time_is_not_blamed_on_the_hubs_connection(self):
+        for error, kind in ((TimeoutError("The read operation timed out"), "timeout"),
+                            (urllib.error.URLError("No route to host"), "network")):
+            with self.assertRaises(gemini.GeminiError) as caught:
+                self.client(error).generate("gemini-4-neon", [], {})
+            self.assertEqual(caught.exception.kind, kind)
+
+
+class PricesTest(unittest.TestCase):
+    """The price table as shipped (ai_prices.json), and the sums made with it."""
+    def setUp(self):
+        with open(os.path.join(os.path.dirname(ai_cut.__file__), "ai_prices.json")) as f:
+            self.prices = json.load(f)
+
+    def test_every_entry_can_be_priced_and_every_route_leads_to_one(self):
+        for model in list(self.prices["models"]) + list(self.prices["routed"]):
+            price = ai_cut.price_for(self.prices, model, "2026-12-25")
+            self.assertGreater(ai_cut.cost_of(price, {"text": 10, "audio": 10, "output": 10}), 0, model)
+        self.assertIsNone(ai_cut.price_for(self.prices, "gemini-9", "2026-12-25"))
+
+    def test_a_price_change_counts_from_its_day(self):
+        before, after = [ai_cut.price_for(self.prices, "gemini-3.8-flash", day) for day in ("2026-12-31", "2027-01-01")]
+        self.assertEqual((before["output"], after["output"]), (3.75, 7.5))
+        self.assertNotIn("changes", before)
+
+    def test_a_retired_model_costs_what_its_replacement_does(self):
+        self.assertEqual(ai_cut.price_for(self.prices, "gemini-4-argon", "2026-12-25"),
+                         ai_cut.price_for(self.prices, "gemini-4-carbon", "2026-12-25"))
+
+    def test_cached_input_is_cheaper(self):
+        # The usage of a real run (20261209-080042, its listening).
+        tokens = ai_cut.token_counts({
+            "promptTokenCount": 21550, "candidatesTokenCount": 5793, "cachedContentTokenCount": 19493, "thoughtsTokenCount": 7782,
+            "promptTokensDetails": [{"modality": "TEXT", "tokenCount": 4532}, {"modality": "AUDIO", "tokenCount": 17018}],
+            "cacheTokensDetails": [{"modality": "TEXT", "tokenCount": 4101}, {"modality": "AUDIO", "tokenCount": 15392}]})
+        self.assertEqual(tokens, {"text": 4532, "audio": 17018, "cached_text": 4101, "cached_audio": 15392, "output": 13575})
+        # (2057 fresh + 19493 cached at 5 %) x 3 + 13575 output x 15, per million
+        self.assertAlmostEqual(ai_cut.cost_of(ai_cut.price_for(self.prices, "gemini-4-neon", "2026-12-25"), tokens), 0.21272, places=5)
+
+
 class FakeGemini:
     def __init__(self, answers):
         self.answers = list(answers)
@@ -206,6 +255,8 @@ class RunTest(unittest.TestCase):
         preview = self.ai.preview("20261127-192905", "track-1", 1)
         self.assertEqual(preview["configs"]["listen"]["responseMimeType"], "application/json")
         self.assertIn("There is video from 0:00.0 to 2:00.0", preview["prompts"]["edit"])
+        self.assertLess(0, preview["estimate"]["edit_cost_usd"])
+        self.assertLess(preview["estimate"]["edit_cost_usd"], preview["estimate"]["cost_usd"])
 
     def test_the_listening_is_reused_when_nothing_it_depends_on_changed(self):
         self.ai.start("20261127-192905", "track-1", 1)

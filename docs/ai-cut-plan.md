@@ -108,8 +108,11 @@ cello), for every camera. Standard names help the cut; an unusual one only makes
   settings, both prompts as sent, Gemini's raw answers, tokens per call, the cost, the
   listening, the cuts and the hub's changes, the time taken, or the error.
 - **Cost:** Gemini reports the tokens; the hub prices them with `ai_prices.json` (per model:
-  input, audio input, output with thinking; dated, from Google's price page, edited by hand
-  when Google changes them). Shown per run, with an estimate before running. A model
+  input, audio input, output with thinking, the share paid for input Google had cached; dated,
+  from Google's price page, edited by hand when Google changes them; an announced change is
+  entered with its date and counts from that day, and a retired model has the price of the one
+  that answers for it). Shown per run, with an estimate before running (its constants come from
+  the real runs: `ai_cut.py`). A model
   missing from the table shows its tokens and "price not known".
 - **Errors** in plain words: no key; key refused; **credit used up** (the AI Studio balance,
   with where to top it up); rate limit (try again in a minute); model unavailable; an answer
