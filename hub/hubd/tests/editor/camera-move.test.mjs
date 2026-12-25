@@ -22,7 +22,9 @@ test("a push in runs over the whole visible shot, held outside it (as the render
 test("a pull out is a push in backwards; a short shot moves less, not faster", () => {
   close(moveRectAt({ kind: "out", amount: 1 }, 2, 12, 0, 3), moveRectAt({ kind: "in", amount: 1 }, 2, 12, 0, 11));
   const [a, b] = movePath({ kind: "in", amount: 1 }, 2);
-  assert.ok(Math.abs(b - a - 0.03) < 1e-9);
+  assert.ok(Math.abs(b - a - 0.06) < 1e-9);
+  const [e, f] = movePath({ kind: "in", amount: 0.5 }, 2);       // as before 2026-12-25
+  assert.ok(Math.abs(f - e - 0.03) < 1e-9);
   const [c, d] = movePath({ kind: "in", amount: 1 }, 20);
   assert.ok(Math.abs(d - c - 0.12) < 1e-9);
 });

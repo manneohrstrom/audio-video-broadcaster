@@ -54,6 +54,8 @@ class GeometryTest(unittest.TestCase):
 
     def test_a_short_shot_moves_less_not_faster(self):
         zoom0, zoom1, _, _ = camera_move.path({"kind": "in", "amount": 1}, 2.0)
+        self.assertAlmostEqual(zoom1 - zoom0, 0.06)
+        zoom0, zoom1, _, _ = camera_move.path({"kind": "in", "amount": 0.5}, 2.0)     # as before 2026-12-25
         self.assertAlmostEqual(zoom1 - zoom0, 0.03)
         zoom0, zoom1, _, _ = camera_move.path({"kind": "in", "amount": 1}, 20.0)
         self.assertAlmostEqual(zoom1 - zoom0, 0.12)

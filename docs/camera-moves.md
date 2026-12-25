@@ -23,8 +23,10 @@ per camera.
   a dissolve before its cut to half a dissolve after the next one, so it is already moving as
   the shot dissolves in. It is timed over the whole shot also when the video's or the story's
   start or end cuts the shot short (the render's `trimmed()` keeps `move_span_ns`).
-- **How much:** amount 1 is a 12 % zoom, and at most 1.5 % per second of the shot, so a short
-  shot moves less instead of faster. The default (and the smart cut's) amount is 0.5: 6 %.
+- **How much:** amount 1 is a 12 % zoom, and a shot shorter than 4 s gets less of its move
+  instead of a faster one (1.5 % per second at the default amount, 3 % at amount 1; until
+  2026-12-25 1.5 % for all). The default is 0.5: 6 %. The smart cut chooses: subtle 4 %, clear 8 %,
+  strong 12 % (user, 2026-12-25: the zooms "could be more").
   The Pis record 1080p, so a move is an upscale; above about 12 % it starts to look soft.
 - **Story:** the story's 9:16 slice is cut from the moved picture, so a story moves too.
 

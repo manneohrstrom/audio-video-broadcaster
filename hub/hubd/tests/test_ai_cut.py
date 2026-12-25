@@ -91,12 +91,12 @@ class PlaceCutsTest(unittest.TestCase):
         cuts, left_out = self.place([{"time_s": 2.0, "camera": "cam1", "why": "a"},
                                      {"time_s": 6.0, "camera": "nope", "why": "b"},
                                      {"time_s": 12.0, "camera": "cam2", "why": "c"},
-                                     {"time_s": 13.0, "camera": "cam1", "why": "d"},       # 1 s later
+                                     {"time_s": 12.6, "land": "hit", "camera": "cam1", "why": "d"},       # 0.5 s later
                                      {"time_s": 22.0, "camera": "cam2", "why": "e"},       # same camera again
                                      {"time_s": 500.0, "camera": "cam1", "why": "f"}])
         self.assertEqual([c["camera"] for c in cuts], ["cam1", "cam2"])
         self.assertEqual(sorted(entry["left_out"] for entry in left_out),
-                         ["after the song's end", "less than 2 s after the cut before", "no such camera",
+                         ["after the song's end", "less than 1 s after the cut before", "no such camera",
                           "the same camera as the shot before"])
 
     def test_camera_moves_go_on_the_cuts(self):
@@ -112,7 +112,27 @@ class PlaceCutsTest(unittest.TestCase):
         item = ai_cut_prompts.edit_schema(["cam1"])["properties"]["cuts"]["items"]
         self.assertEqual(item["properties"]["move"]["enum"], ["none", "in", "out", "left", "right"])
         self.assertIn("move", item["required"])
-        self.assertIn('"in" on a player\'s close-up', ai_cut_prompts.EDIT_FIXED)
+        self.assertEqual(item["properties"]["land"]["enum"], ["bar", "hit"])
+        for word in ("land", '"in" pushes in', "1 s after", "strength"):
+            self.assertIn(word, ai_cut_prompts.EDIT_FIXED)
+
+    def test_a_burst_of_half_bars_is_kept(self):
+        cuts, left_out = self.place([{"time_s": 12.0, "camera": "cam1", "why": "a"},
+                                     {"time_s": 13.0, "land": "hit", "camera": "cam2", "why": "b"},
+                                     {"time_s": 14.0, "camera": "cam1", "why": "c"}])
+        self.assertEqual(([c["at_ns"] / S for c in cuts], left_out), ([0, 11, 12], []))
+
+    def test_a_move_is_as_strong_as_the_model_says(self):
+        cuts, _ = self.place([{"time_s": 2.0, "camera": "cam1", "why": "a", "move": "in", "strength": "strong"},
+                              {"time_s": 12.0, "camera": "cam2", "why": "b", "move": "left", "strength": "subtle"},
+                              {"time_s": 22.0, "camera": "cam1", "why": "c", "move": "none", "strength": "strong"}])
+        self.assertEqual([c.get("move") for c in cuts], [{"kind": "in", "amount": 1.0}, {"kind": "left", "amount": 0.35}, None])
+
+    def test_a_cut_on_a_hit_goes_to_the_beat_not_the_bar(self):
+        cuts, _ = self.place([{"time_s": 2.0, "camera": "cam1", "why": "a"},
+                              {"time_s": 13.1, "land": "hit", "camera": "cam2", "why": "stab"},     # song 11.1; bars at 10, 12
+                              {"time_s": 23.1, "land": "bar", "camera": "cam1", "why": "phrase"}])
+        self.assertEqual([c["at_ns"] / S for c in cuts], [0, 11, 22])
 
     def test_a_cut_before_the_video_opens_it(self):
         cuts, left_out = self.place([{"time_s": 0.0, "camera": "cam2", "why": "count-in"},     # song -2 s
@@ -149,6 +169,18 @@ class PromptsTest(unittest.TestCase):
         whole = [START, START + 120 * S]
         table = ai_cut_prompts.camera_table([camera("cam1", shot="wide", shows=["whole band"])], whole, START)
         self.assertIn("| cam1 | cam1 | whole band | wide | fixed on the wall | the whole video |  |", table)
+
+    def test_the_fixed_part_says_what_the_editor_has_set(self):
+        self.assertEqual(ai_cut_prompts.video_kept(None, [START, START + 120 * S], START - 5 * S), "")
+        kept = ai_cut_prompts.video_kept([10 * S, 100 * S], [START, START + 120 * S], START - 5 * S)
+        self.assertIn("keeps only 0:15.0 to 1:45.0", kept)
+        self.assertIn("0.3 s", ai_cut_prompts.dissolve_text(0.3))
+        self.assertIn("hard cut", ai_cut_prompts.dissolve_text(0))
+
+    def test_every_placeholder_the_prompts_use_is_known(self):
+        texts = (ai_cut_prompts.DEFAULT_LISTEN_DIRECTION, ai_cut_prompts.DEFAULT_EDIT_DIRECTION,
+                 ai_cut_prompts.LISTEN_FIXED, ai_cut_prompts.EDIT_FIXED)
+        self.assertLessEqual(set(ai_cut_prompts.PLACEHOLDER.findall(" ".join(texts))), set(ai_cut_prompts.PLACEHOLDERS))
 
     def test_the_table_says_when_a_camera_has_a_picture(self):
         def times(**camera_like):                          # the bounce starts 5 s before the video
@@ -250,6 +282,7 @@ class FakeEditor:
 
     def project(self, take, song, version):
         return {"song": {"name": "First Light"}, "take_name": None, "range_ns": [START, START + 120 * S],
+                "edit": {"trim_ns": [10 * S, 110 * S], "dissolve_s": 0.3},
                 "bounce": {"start_ns": START, "duration_s": 120.0, "sync": {"drift_ppm": 0.0}},
                 "cameras": [camera("cam1", shot="wide", shows=["whole band"]), camera("cam2", shot="close", shows=["drums"])]}
 
@@ -299,6 +332,8 @@ class RunTest(unittest.TestCase):
         preview = self.ai.preview("20261127-192905", "track-1", 1)
         self.assertEqual(preview["configs"]["listen"]["responseMimeType"], "application/json")
         self.assertIn("There is video from 0:00.0 to 2:00.0", preview["prompts"]["edit"])
+        self.assertIn("keeps only 0:10.0 to 1:50.0", preview["prompts"]["edit"])
+        self.assertNotIn("{{", preview["prompts"]["listen"] + preview["prompts"]["edit"])
         self.assertLess(0, preview["estimate"]["edit_cost_usd"])
         self.assertLess(preview["estimate"]["edit_cost_usd"], preview["estimate"]["cost_usd"])
 
@@ -328,8 +363,8 @@ class RunTest(unittest.TestCase):
         self.ai.clock = lambda: 1_795_870_100.0
         second = self.ai.start("20261127-192905", "track-1", 1, extra="An even spread over the cameras, for {{song_name}}.")
         run = self.ai.run_document("20261127-192905", "track-1", second["id"])
-        self.assertIn("For this cut in particular:\nAn even spread over the cameras, for First Light.", run["prompts"]["edit"])
-        self.assertLess(run["prompts"]["edit"].index("in particular"), run["prompts"]["edit"].index("---"))
+        self.assertIn("THE NOTE FOR THIS CUT:\nAn even spread over the cameras, for First Light.", run["prompts"]["edit"])
+        self.assertLess(run["prompts"]["edit"].index("THE NOTE FOR THIS CUT:"), run["prompts"]["edit"].index("---"))
         self.assertNotIn("even spread", run["prompts"]["listen"])
         self.assertTrue(run["listening"]["reused_from"])               # the listening still fits
         self.assertEqual(self.ai.runs("20261127-192905", "track-1")[0]["extra"], "An even spread over the cameras, for {{song_name}}.")

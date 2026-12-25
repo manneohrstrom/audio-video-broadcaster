@@ -25,7 +25,7 @@ model, its cost and the prompts themselves.
    instrument does throughout with a prominence, including when the bass or drums do
    something out of their usual role, and moments worth a camera.
 2. **Edit** (same conversation): from the listening and the camera table, the cuts:
-   `{time_s, camera, why, move}` in time order, and a short summary. `move` is the shot's
+   `{time_s, land, camera, why, move, strength}` in time order, and a short summary. `move` is the shot's
    camera move (`none`, `in`, `out`, `left`, `right`; 2026-11-28, `docs/camera-moves.md`).
 
 Both answers are JSON, enforced by Gemini's structured output (`responseJsonSchema`).
@@ -34,8 +34,18 @@ unchanged, so tuning the edit prompt re-runs only step 2.
 
 ## Prompts
 
-Each prompt has a part the user writes (creative direction; in the settings) and a fixed
-part the hub owns (what data comes with it and the answer's format). Placeholders in
+Three layers (user decision 2026-12-25: "a great editor that can listen and cut", and per cut "the
+actual note to the editor just like you were working with a real life editor"):
+
+- **The editor** (the directions, in the settings; the user's to change): how to listen, and what good
+  cutting is in any style. No style of its own: it must cut for energy, for fluidity or for a chill mood alike.
+- **The note for one cut** (typed when pressing Smart cut): the style. It wins over the directions.
+  Only the edit prompt gets it, so one listening serves cuts in any style.
+- **The fixed part** (the hub's): what data comes with it, what the hub does with the cuts (bars and
+  beats, the 1 s minimum, the dissolve, how big a move is, the video's own start and end) and the
+  answer's format. Facts, not taste.
+
+Placeholders in
 `{{name}}` form are filled by the hub in both:
 
 | Placeholder | What |
@@ -43,6 +53,8 @@ part the hub owns (what data comes with it and the answer's format). Placeholder
 | `{{song_name}}`, `{{take_name}}` | the song's and the take's names |
 | `{{song_length}}` | the bounce's length, m:ss |
 | `{{video_start}}`, `{{video_end}}` | where in the recording the video starts and ends (the bounce often starts earlier) |
+| `{{video_kept}}` | the part of the video that is kept, when its start or end is set in the editor (else nothing) |
+| `{{dissolve}}` | the song's dissolve, in words |
 | `{{bars}}` | where each bar starts (beats.json), `bar=m:ss.s` |
 | `{{cameras}}` | the camera table: id, name, what it shows, shot size, mount, when it has a picture, note |
 
@@ -52,14 +64,12 @@ text, after a `---` line: the song's data and the answer's fields in words. The 
 format is not in the text: it goes alongside as a JSON schema (structured output), with the
 camera ids as the only allowed cameras.
 
-A run can also have its own direction, typed when pressing Smart cut ("cut it like a film
-editor would", "an even spread over the cameras"): it goes into the edit prompt after the
-settings' edit direction, under "For this cut in particular:", before the fixed part. The
-settings' directions are the standing prompt; this one is for the run.
+The note ("cut it like a film editor would", "relaxed, long shots, hardly any moves") goes into the
+edit prompt after the direction, under "THE NOTE FOR THIS CUT:", before the fixed part.
 
 The settings show the full prompts as they will be sent (a preview), the fixed parts and the
-schemas, each with a copy button, and reset to the default. The defaults are the prompts from
-the manual test. For trying it by hand (user, 2026-11-28): the bounce exactly as sent (mono
+schemas, each with a copy button, and reset to the default (until 2026-12-25 the prompts from
+the manual test). For trying it by hand (user, 2026-11-28): the bounce exactly as sent (mono
 MP3) can be downloaded, and every run's details show both prompts, the settings and schema sent
 with each, the raw answers, tokens, cost and what the hub changed, with the whole run as JSON.
 
@@ -93,11 +103,12 @@ cello), for every camera. Standard names help the cut; an unusual one only makes
 
 - Times are bounce seconds; the hub turns them into the song's time with the sync (and its
   drift), the same way the beats are placed.
-- Each cut moves to the nearest bar start within 1.2 s, else the nearest beat within 0.5 s.
+- Each cut moves to the nearest bar start within 1.2 s, else the nearest beat within 0.5 s. One the
+  model says lands on a "hit" (an accent off the start of the bar) goes only to the beat.
 - A shot never sits on a camera without a picture ("Cameras with gaps", below). Dropped frames
   in a shot are tolerated, as everywhere, and said in the note.
 - A cut before the video starts opens it (the last such one). Cuts after the song's end, to
-  unknown cameras, or less than 2 s after the previous one are left out (Gemini 3 Flash went
+  unknown cameras, or less than 1 s after the previous one are left out (Gemini 3 Flash went
   on cutting past the end of a 12-minute song in the first test: the edit prompt now says
   where the video starts and ends).
 - Every change the hub makes is kept on the cut (`note`), next to the model's `reason`.

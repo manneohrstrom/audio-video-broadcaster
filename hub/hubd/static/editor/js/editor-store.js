@@ -273,7 +273,7 @@ export class EditorStore {
       sections: (answer.sections || []).map(section => ({
         start: songSecondsOf(section.start), end: songSecondsOf(section.end),
         label: [section.kind, section.leader].filter(part => part && part !== "none").join(" · ").replace(/_/g, " "),
-        notes: section.notes || "" })),
+        notes: [section.character, section.notes].filter(Boolean).join(". ") })),
       moments: (answer.moments || []).map(moment => ({
         at: songSecondsOf(moment.time), label: [moment.instrument, moment.what].filter(Boolean).join(": ") })),
     };

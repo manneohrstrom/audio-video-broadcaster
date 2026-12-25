@@ -9,11 +9,13 @@
 //   right  the same to the right
 // The move runs, in a straight line, over everything of the shot on screen: from half a
 // dissolve before its cut to half a dissolve after the next one. Amount 1 is a 12 % zoom, and
-// at most GAIN_PER_SECOND of zoom per second, so a short shot moves less instead of faster.
+// a move takes at least FULL_MOVE_SECONDS to get there, so a short shot moves less instead of
+// faster (1.5 % per second at the default amount, 3 % at amount 1).
 
 export const MOVE_KINDS = ["in", "out", "left", "right"];
 export const MAX_GAIN = 0.12;
-export const GAIN_PER_SECOND = 0.015;
+export const FULL_MOVE_SECONDS = 4;
+export const SLOWEST_LIMIT = 0.015;       // a small move may still go this fast (zoom per second)
 export const DEFAULT_AMOUNT = 0.5;
 
 /** What each move is called on screen. */
@@ -21,7 +23,8 @@ export const MOVE_NAMES = { in: "push in", out: "pull out", left: "drift left", 
 
 /** [zoom at the start, zoom at the end, centre x at the start, centre x at the end] (share of the width). */
 export function movePath(move, visibleSeconds) {
-  const gain = Math.min(MAX_GAIN * move.amount, GAIN_PER_SECOND * Math.max(0, visibleSeconds));
+  const full = MAX_GAIN * move.amount;
+  const gain = Math.min(full, Math.max(SLOWEST_LIMIT, full / FULL_MOVE_SECONDS) * Math.max(0, visibleSeconds));
   if (move.kind === "in") return [1, 1 + gain, 0.5, 0.5];
   if (move.kind === "out") return [1 + gain, 1, 0.5, 0.5];
   const zoom = 1 + gain;

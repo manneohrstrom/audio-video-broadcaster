@@ -11,7 +11,7 @@ import { loadAiRun, loadAiRuns, previewAiCut, startAiCut } from "../api.js";
 import { money } from "../money.js";
 
 const POLL_MS = 2000;
-const EXTRA_KEY = "editor.smartCutDirection";            // the last direction typed for one run, in this browser
+const EXTRA_KEY = "editor.smartCutNote";                 // the last note typed for one cut, in this browser
 
 function rememberedDirection() {
   try { return localStorage.getItem(EXTRA_KEY) || ""; } catch { return ""; }
@@ -133,8 +133,8 @@ function RunConfirm({ preview, onRun, onCancel, onSettings }) {
       <p><strong>Cut this song with ${preview.model || "Gemini"}?</strong></p>
       <p>About ${money(editOnly ? estimate.edit_cost_usd : estimate.cost_usd)}${editOnly ? " with the listening reused" : ""}.
          It takes about ${editOnly ? "two" : "four"} minutes. The new cut replaces this one; Undo brings it back.</p>
-      <label class="ai-extra"><span>Direction for this cut <small>(optional; added to the edit prompt after the one in the settings)</small></span>
-        <textarea rows="4" maxlength="4000" value=${extra} placeholder="e.g. cut it like a film editor would · an even spread over all the cameras · more of the drummer in the second half"
+      <label class="ai-extra"><span>Your note to the editor <small>(the style of this cut; without one it follows the music)</small></span>
+        <textarea rows="4" maxlength="4000" value=${extra} placeholder="e.g. energetic and cinematic, fast at the peaks · relaxed, long shots, hardly any moves · more of the drummer in the second half"
                   onInput=${event => setExtra(event.target.value)}
                   onKeyDown=${event => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) go(); }}></textarea></label>
       ${preview.reuses_listening && html`
@@ -166,7 +166,7 @@ function RunList({ runs, current, onUse, onDetails, onClose }) {
                 ${run.status === "done" && html`<button class="button quiet" onClick=${() => onUse(run)}>${run.id === current ? "use again" : "use"}</button>`}
               </span>
             </div>
-            ${run.extra && html`<small class="ai-run-extra">Direction: ${run.extra}</small>`}
+            ${run.extra && html`<small class="ai-run-extra">Note: ${run.extra}</small>`}
             <small>${run.status === "done" ? (run.summary || "") : (run.error && run.error.message) || ""}${run.reused_listening ? " (listening reused)" : ""}</small>
           </li>`)}
       </ol>

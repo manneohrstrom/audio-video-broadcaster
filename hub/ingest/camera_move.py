@@ -14,7 +14,9 @@ shot a drift or a slow push only breaks up the still picture.
 The move runs over everything of the shot that is on screen: from half a dissolve before its
 cut to half a dissolve after the next one, linearly, so it is already moving as the shot
 dissolves in. The Pi cameras record 1080p, so a move is an upscale: amount 1 is a 12 % zoom,
-and at most GAIN_PER_SECOND of zoom per second, so a short shot moves less instead of faster.
+and every move takes at least FULL_MOVE_S to get there, so a short shot moves less instead of
+faster: 1.5 % per second at the default amount, 3 % at amount 1 (user, 2026-12-25: the zooms
+"could be more"; until then 1.5 % whatever the amount).
 
 The editor's preview does the same (hub/hubd/static/editor/js/camera-move.js; the two are
 tested against the same numbers). The render does it in each shot's decoder with ffmpeg's
@@ -24,8 +26,9 @@ pixels, and on a move this slow that shows as stepping (spike 2026-11-28, docs/p
 
 KINDS = ("in", "out", "left", "right")
 MAX_GAIN = 0.12                 # amount 1: the picture 12 % larger at the end (or start) of the move
-GAIN_PER_SECOND = 0.015         # at most 1.5 % more zoom per second of the shot
 DEFAULT_AMOUNT = 0.5
+FULL_MOVE_S = 4.0               # a shot on screen for less than this gets that much less of its move
+SLOWEST_LIMIT = 0.015           # a small move may still go this fast (zoom per second), so it isn't slowed further
 
 
 def clean_move(move):
@@ -42,7 +45,8 @@ def path(move, visible_seconds):
     """The move as straight lines over the shot: (zoom at the start, zoom at the end, centre x at
     the start, centre x at the end), the centre as a share of the width (0.5: the middle).
     visible_seconds: how long the shot is on screen, its dissolves included."""
-    gain = min(MAX_GAIN * move["amount"], GAIN_PER_SECOND * max(0.0, visible_seconds))
+    full = MAX_GAIN * move["amount"]
+    gain = min(full, max(SLOWEST_LIMIT, full / FULL_MOVE_S) * max(0.0, visible_seconds))
     if move["kind"] == "in":
         return 1.0, 1.0 + gain, 0.5, 0.5
     if move["kind"] == "out":

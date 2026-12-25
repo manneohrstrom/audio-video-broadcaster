@@ -6,13 +6,13 @@ the edit format's cuts ({"at_ns" from the song range's start, "camera", "by": "a
 
   - the time goes on the hub clock with the sync and its drift, like the beats (beats.json);
   - it moves to the nearest bar start within BAR_REACH_S, else the nearest beat within
-    BEAT_REACH_S;
+    BEAT_REACH_S; one the model says lands on a hit goes only to the beat;
   - a camera that has no picture for all of the shot (it stopped, or hadn't started) keeps the
     part it has if that's worth a shot, up to a bar or beat; another camera takes the rest, or
     the whole shot: one showing the same players, else a wide one (stand_in()). Dropped frames
     in the shot are tolerated (rough sections, as everywhere) but said in the note;
   - the model's camera move for the shot ("in", "out", "left", "right"; "none" or anything
-    else: no move) goes on the cut at the default amount (hub/ingest/camera_move.py), also
+    else: no move) goes on the cut, as strong as the model says (hub/ingest/camera_move.py), also
     when the hub put another camera in for the whole shot;
   - a cut before the video starts (the bounce often starts earlier) opens the video: of those,
     the last one; cuts after the song's end, or less than MIN_SHOT_S after the one before,
@@ -21,12 +21,14 @@ the edit format's cuts ({"at_ns" from the song range's start, "camera", "by": "a
 import bisect
 
 import footage
+from ai_cut_prompts import STRENGTHS
 from editor_projects import DEFAULT_MOVE_AMOUNT, MOVE_KINDS
 
 NS_PER_SECOND = 1_000_000_000
 BAR_REACH_S = 1.2
 BEAT_REACH_S = 0.5
-MIN_SHOT_S = 2.0
+MIN_SHOT_S = 1.0             # room for a cut every half bar (2.0 until 2026-12-25: a cut per bar at most)
+MIN_STAND_IN_S = 2.0         # what is left for another camera when one stops during its shot
 WORTH_KEEPING_S = 3.0        # a camera that stops during its shot keeps the start of it if it's this long
 DISSOLVE_ROOM_S = 0.25       # its picture lasts a little past the cut away from it: the dissolve still shows it
 
@@ -72,7 +74,7 @@ def stand_in(shot_camera, start, end, cameras, used, neighbours):
 def kept_part(camera, a, b, range_start_ns, bars, beats):
     """The part of the shot a..b (song ns) its camera can show, when it hasn't a picture for all
     of it: (start, end) with the new cuts on a bar or beat, or None if it isn't worth a shot."""
-    room, shortest = int(DISSOLVE_ROOM_S * NS_PER_SECOND), int(MIN_SHOT_S * NS_PER_SECOND)
+    room, shortest = int(DISSOLVE_ROOM_S * NS_PER_SECOND), int(MIN_STAND_IN_S * NS_PER_SECOND)
 
     def on_the_music(earliest, latest, toward_end):
         """The bar, else the beat, nearest the camera's edge within reach of it; else the edge itself."""
@@ -148,7 +150,8 @@ def place_cuts(decisions, cameras, range_ns, to_song, beats):
             continue
         asked = to_song(float(decision.get("time_s") or 0))
         notes = []
-        at = nearest(bars, asked, BAR_REACH_S * NS_PER_SECOND)
+        # "hit": an accent off the start of the bar, so not pulled onto the bar.
+        at = None if decision.get("land") == "hit" else nearest(bars, asked, BAR_REACH_S * NS_PER_SECOND)
         if at is None:
             at = nearest(beat_times, asked, BEAT_REACH_S * NS_PER_SECOND)
         if at is not None and abs(at - asked) >= NS_PER_SECOND // 20:
@@ -166,7 +169,8 @@ def place_cuts(decisions, cameras, range_ns, to_song, beats):
                                  "left_out": "before the video starts, and not the last such cut"})
             at = 0
         timed.append({"at_ns": at, "camera": decision["camera"], "reason": reason, "notes": notes,
-                      "move": decision.get("move") if decision.get("move") in MOVE_KINDS else None})
+                      "move": decision.get("move") if decision.get("move") in MOVE_KINDS else None,
+                      "amount": STRENGTHS.get(decision.get("strength"), DEFAULT_MOVE_AMOUNT)})
     spaced = []
     for cut in timed:
         if spaced and cut["at_ns"] - spaced[-1]["at_ns"] < MIN_SHOT_S * NS_PER_SECOND:
@@ -189,7 +193,7 @@ def place_cuts(decisions, cameras, range_ns, to_song, beats):
     for cut in filled:
         placed = {"at_ns": cut["at_ns"], "camera": cut["camera"], "by": "ai", "reason": cut["reason"]}
         if cut["move"]:
-            placed["move"] = {"kind": cut["move"], "amount": DEFAULT_MOVE_AMOUNT}
+            placed["move"] = {"kind": cut["move"], "amount": cut["amount"]}
         if cut["notes"]:
             placed["note"] = "; ".join(cut["notes"])[:300]
         if cuts and cuts[-1]["camera"] == placed["camera"]:

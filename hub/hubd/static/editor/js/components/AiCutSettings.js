@@ -135,10 +135,10 @@ function PromptsTab({ page, draft, change, store }) {
     }
   }
   return html`
-    <p class="ai-note">Two steps in one conversation: first it listens (with the bounce), then it cuts. Each prompt is your
-      direction, then the hub's fixed part added after it (the song's data and the answer's fields in words). The exact answer
-      format goes alongside the prompt as a JSON schema that Gemini must follow. The {{…}} buttons put the song's data in
-      where the cursor is (hover one to see what).</p>
+    <p class="ai-note">These two prompts are the editor: how it listens, and what good cutting is, in no particular style. The
+      style of one cut goes in your note when you press Smart cut, and the note wins. The hub adds a fixed part after each
+      (the song's data, what it does with the cuts, the answer's fields) and sends the exact answer format alongside, as a
+      JSON schema that Gemini must follow. The {{…}} buttons put the song's data in where the cursor is (hover one to see what).</p>
     <${PromptBox} label="1. Listen" value=${draft.listen_direction} fixed=${page.fixed.listen} schema=${page.schemas.listen} placeholders=${placeholders}
                   onChange=${text => change({ listen_direction: text })} onReset=${() => change({ listen_direction: page.defaults.listen_direction })} />
     <${PromptBox} label="2. Edit" value=${draft.edit_direction} fixed=${page.fixed.edit} schema=${page.schemas.edit} placeholders=${placeholders}

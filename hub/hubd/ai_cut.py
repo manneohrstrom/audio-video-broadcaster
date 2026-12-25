@@ -120,7 +120,7 @@ class AiCut:
 
     def inputs(self, take_id, song_id, version, extra=""):
         """Everything a run of this song needs, from the editor's project of it. extra: the
-        run's own direction (ai_cut_prompts.prompts)."""
+        note for this cut (ai_cut_prompts.prompts)."""
         project = self.editor.project(take_id, song_id, version)
         bounce_path, beats = self.editor.bounce_files(take_id, song_id, version)
         settings = self.settings()
@@ -133,6 +133,9 @@ class AiCut:
             "video_start": ai_cut_prompts.clock((project["range_ns"][0] - project["bounce"]["start_ns"]) / 1e9),
             "video_end": ai_cut_prompts.clock((project["range_ns"][1] - project["bounce"]["start_ns"]) / 1e9),
             "bars": ai_cut_prompts.bar_list((beats or {}).get("downbeats_s") or []),
+            "video_kept": ai_cut_prompts.video_kept(project["edit"].get("trim_ns"), project["range_ns"],
+                                                    project["bounce"]["start_ns"]),
+            "dissolve": ai_cut_prompts.dissolve_text(project["edit"].get("dissolve_s", 0.3)),
             "cameras": ai_cut_prompts.camera_table(project["cameras"], project["range_ns"], project["bounce"]["start_ns"]),
         }
         return {"project": project, "bounce_path": bounce_path, "beats": beats, "settings": settings,
