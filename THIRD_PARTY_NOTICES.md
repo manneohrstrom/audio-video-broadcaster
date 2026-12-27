@@ -26,10 +26,11 @@ All are under the SIL Open Font License 1.1, separately from the GPL. Files are 
 | Font | Form | License |
 |---|---|---|
 | Archivo Black | Fontsource Latin subset | [OFL](hub/hubd/static/shared/vendor/fonts/OFL-archivo-black.txt) |
+| Bowlby One | Google Fonts' file, unmodified (reserved name) | [OFL](hub/hubd/static/shared/vendor/fonts/OFL-bowlby-one.txt) |
 | Bungee | Fontsource Latin subset | [OFL](hub/hubd/static/shared/vendor/fonts/OFL-bungee.txt) |
+| Caprasimo | Fontsource Latin subset | [OFL](hub/hubd/static/shared/vendor/fonts/OFL-caprasimo.txt) |
 | DSEG7 and DSEG14 Classic | The author's files, unmodified (reserved name) | [OFL](hub/hubd/static/shared/vendor/fonts/OFL-dseg.txt) |
 | Elastic | A modified version of Barlow Regular | [OFL](hub/hubd/static/shared/vendor/fonts/OFL-barlow-elastic.txt) |
-| Figtree | Unmodified | [OFL](hub/hubd/static/shared/vendor/fonts/OFL-figtree.txt) |
 | Jost | Fontsource Latin subset | [OFL](hub/hubd/static/shared/vendor/fonts/OFL-jost.txt) |
 | Nixie One | Google Fonts' file, unmodified (reserved name "Nixie") | [OFL](hub/hubd/static/shared/vendor/fonts/OFL-nixie-one.txt) |
 | Orbitron | Google Fonts' file, unmodified (reserved name) | [OFL](hub/hubd/static/shared/vendor/fonts/OFL-orbitron.txt) |
@@ -37,7 +38,6 @@ All are under the SIL Open Font License 1.1, separately from the GPL. Files are 
 | Outfit | Unmodified | [OFL](hub/hubd/static/shared/vendor/fonts/OFL-outfit.txt) |
 | Righteous | Google Fonts' file, unmodified (reserved name) | [OFL](hub/hubd/static/shared/vendor/fonts/OFL-righteous.txt) |
 | Shrikhand | Fontsource Latin subset | [OFL](hub/hubd/static/shared/vendor/fonts/OFL-shrikhand.txt) |
-| VT323 | Fontsource Latin subset | [OFL](hub/hubd/static/shared/vendor/fonts/OFL-vt323.txt) |
 
 Don't subset, convert or edit a font with a reserved name and keep that name: the OFL forbids it.
 

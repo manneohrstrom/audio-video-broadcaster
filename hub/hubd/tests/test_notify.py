@@ -24,11 +24,8 @@ class NotifierTest(unittest.TestCase):
             f.write(text)
 
     def test_without_a_topic_nothing_is_sent(self):
-        self.assertFalse(self.notifier.configured())
         self.assertFalse(self.notifier.send("Session ready", "2 takes"))
         self.assertEqual(self.posts, [])
-        with self.assertRaises(notify.NotConfigured):
-            self.notifier.send_now("Test", "hello")
 
     def test_a_topic_name_goes_to_ntfy_sh_as_json(self):
         self.set_topic("studio-k3j9x2q8w\n")
@@ -56,8 +53,6 @@ class NotifierTest(unittest.TestCase):
         notifier = notify.Notifier(self.topic_path, post=broken, background=False, log=logged.append)
         self.assertTrue(notifier.send("Hi", "there"))
         self.assertIn("network is unreachable", logged[0])
-        with self.assertRaises(OSError):
-            notifier.send_now("Hi", "there")
 
 
 class TextTest(unittest.TestCase):

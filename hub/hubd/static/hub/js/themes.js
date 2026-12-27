@@ -17,10 +17,10 @@ export const THEMES = [
   { id: "eighties", name: "Memphis '84", note: "confetti, hard shadows, a Casio LCD", display: "segments", themeColor: "#fdf8ee" },
   { id: "neon", name: "Neon 2077", note: "cyan and magenta, scanlines, a grid", display: "segments", themeColor: "#07040f" },
   { id: "budapest", name: "Grand Budapest", note: "striped wallpaper, a brass plaque", display: "plain", themeColor: "#f0bcc4" },
-  { id: "paper", name: "Paper", note: "almost nothing: ink on paper", display: "plain", themeColor: "#f7f6f2" },
+  { id: "addis", name: "Addis '72", note: "ethio-jazz: a woven border, green and gold", display: "plain", themeColor: "#12281f" },
   { id: "bluenote", name: "Blue Note '59", note: "a jazz sleeve: halftone and bold type", display: "plain", themeColor: "#0e0e10" },
   { id: "dub", name: "Sound System", note: "speaker grille, red, gold and green", display: "segments", themeColor: "#0c0c0b" },
-  { id: "phosphor", name: "Phosphor", note: "a green screen terminal", display: "plain", themeColor: "#020a05" },
+  { id: "mirrorball", name: "Mirrorball '78", note: "disco and soul: plum velvet, spots of light", display: "segments", themeColor: "#2c1228" },
 ];
 
 const KEY = "hub-theme";

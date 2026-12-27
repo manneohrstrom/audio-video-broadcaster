@@ -120,6 +120,6 @@ Setting it up (once):
 2. Make up a long random topic name: there's no account, so anyone who knows the name can read the messages. For example `python3 -c "import secrets; print('studio-' + secrets.token_urlsafe(16))"`.
 3. Put that name in a file called `ntfy_topic` in the repo folder on the Mac (it's in `.gitignore`; the repo is public). For a different ntfy server, put the whole URL there instead (`https://ntfy.example.org/<topic>`).
 4. Subscribe to the topic in the app (on ntfy.sh, the default server). Others in the band can subscribe to the same topic.
-5. Deploy the hub. Press **test notification** in the archive: the phone should buzz. If something's wrong, the page says what.
+5. Deploy the hub.
 
 Without the file there are no notifications and nothing else changes. A notification that can't be sent (no internet) is written to the service's log and dropped; it never holds up ingest, renders or uploads.

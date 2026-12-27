@@ -9,8 +9,8 @@ the topic name is the secret. It lives in `ntfy_topic` in the repo folder on the
 git, like ai_studio_key) and Ansible copies it to the hub. The file holds the topic name, or
 a whole URL ("https://ntfy.example.org/topic") for a different ntfy server.
 
-One file, used by three services: hubd (the smart cut, the page's test button), hub-ingest
-(takes, renders, the drive) and hub-upload (YouTube). Ansible copies it next to each.
+One file, used by three services: hubd (the smart cut), hub-ingest (takes, renders,
+the drive) and hub-upload (YouTube). Ansible copies it next to each.
 
 Sending never gets in the way: no topic file means no notifications, and a failed send is
 written to the service's log and otherwise forgotten. Messages are sent in the background,
@@ -32,10 +32,6 @@ MESSAGE_MAX = 3000                          # ntfy takes 4 KB; leave room for th
 
 # ntfy priorities: 3 is a normal notification, 4 makes the phone buzz louder.
 NORMAL, HIGH = 3, 4
-
-
-class NotConfigured(Exception):
-    """No ntfy topic on the hub."""
 
 
 def read_target(topic_path):
@@ -67,14 +63,11 @@ def message_document(topic, title, message, priority=NORMAL, tags=None, click=No
 class Notifier:
     def __init__(self, topic_path=DEFAULT_TOPIC_PATH, post=None, background=True, log=None):
         """post(url, body_bytes): sends one request (tests pass a fake). background: send on a
-        thread of its own (the services) or right away (tests, the page's test button)."""
+        thread of its own (the services) or right away (tests)."""
         self.topic_path = topic_path
         self.post = post or _post
         self.background = background
         self.log = log or (lambda text: sys.stderr.write(text + "\n"))
-
-    def configured(self):
-        return read_target(self.topic_path) is not None
 
     def send(self, title, message, priority=NORMAL, tags=None, click=HUB_PAGE):
         """Send one notification if a topic is set; never raises."""
@@ -82,29 +75,19 @@ class Notifier:
         if target is None:
             return False
         if self.background:
-            threading.Thread(target=self._send_logged, args=(target, title, message, priority, tags, click),
+            threading.Thread(target=self._send, args=(target, title, message, priority, tags, click),
                              daemon=True).start()
         else:
-            self._send_logged(target, title, message, priority, tags, click)
-        return True
-
-    def send_now(self, title, message, priority=NORMAL, tags=None, click=HUB_PAGE):
-        """Send at once and raise what went wrong (the page's test button shows it)."""
-        target = read_target(self.topic_path)
-        if target is None:
-            raise NotConfigured("no ntfy topic on the hub: put ntfy_topic in the repo folder on the Mac and deploy")
-        self._send(target, title, message, priority, tags, click)
-
-    def _send_logged(self, target, title, message, priority, tags, click):
-        try:
             self._send(target, title, message, priority, tags, click)
-        except Exception as error:  # noqa: BLE001 - a lost notification must not stop the service
-            self.log("notification %r not sent: %s" % (title, error))
+        return True
 
     def _send(self, target, title, message, priority, tags, click):
         server, topic = target
         body = json.dumps(message_document(topic, title, message, priority, tags, click)).encode("utf-8")
-        self.post(server + "/", body)
+        try:
+            self.post(server + "/", body)
+        except Exception as error:  # noqa: BLE001 - a lost notification must not stop the service
+            self.log("notification %r not sent: %s" % (title, error))
 
 
 def _post(url, body):
