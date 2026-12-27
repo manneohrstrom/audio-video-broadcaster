@@ -52,7 +52,7 @@ import forecast  # noqa: E402
 import notify  # noqa: E402
 import notices  # noqa: E402
 
-VERSION = "0.52.0"
+VERSION = "0.53.0"
 FPS = 30
 TIMESCALE = 90000            # mov track and movie timescale for rewrapped (real-timing) files
 TIME_TOLERANCE_MS = 1.0      # rewrap verify: each frame's time against the manifest (editor plan E1)
@@ -731,7 +731,7 @@ class Ingest:
 
     def rig_busy(self):
         st = self.rig_status()
-        busy = st is None or st.get("state") != "idle" or any(
+        busy = st is None or st.get("state") != "idle" or bool(st.get("live")) or any(   # live: the phones may be on air alone
             # "snapshot": a still for the hub's cameras view (focus help, the Pis' picture). It doesn't touch the files ingest pulls, so it mustn't pause ingest.
             (n.get("status") or {}).get("mode") not in (None, "idle", "snapshot") for n in st.get("nodes", {}).values())
         if busy:

@@ -51,7 +51,7 @@ The sensor-mode and lens figures come from reseller pages that reproduce Raspber
 
 See the diagram in the [main README](../README.md#how-it-works).
 
-The nodes only capture; the hub owns orchestration, time and storage; the Mac only consumes. Live video never passes through the hub, so a hub crash can't take down a live show. The control API is plain HTTP, so a physical button, a Stream Deck or a phone shortcut can drive it later.
+The nodes only capture; the hub owns orchestration, time and storage; the Mac only consumes. The Pi cameras' live video never passes through the hub, so a hub crash can't take them off air. *(2026-12-27, user: phones stream LIVE too. A browser page can only send, so theirs goes through a MediaMTX on the hub, repackaged and not re-encoded: without the hub the phones drop out, the Pis don't.)* The control API is plain HTTP, so a physical button, a Stream Deck or a phone shortcut can drive it later.
 
 ## Mode A: live to OBS
 

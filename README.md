@@ -43,15 +43,17 @@ There are two ways to use the cameras, one at a time:
 | | **Take** (the main one) | **LIVE** |
 |---|---|---|
 | For | Recording music videos | Live streams and shows |
-| Cameras | Pi cameras and Android phones | Pi cameras only |
+| Cameras | Pi cameras and Android phones | Pi cameras and Android phones |
 | Video is recorded | On each camera, then moved to the drive | By [OBS](https://obsproject.com/) on your computer, if you want it |
-| Picture quality | About 16 Mbps per camera | About 5 Mbps per camera |
-| Goes through the hub | Yes, for editing | No, OBS connects to each camera |
+| Picture quality | About 16 Mbps per camera | About 5 Mbps per Pi camera, up to 8 per phone |
+| Goes through the hub | Yes, for editing | Phones only, passed on as it is; OBS connects to each Pi camera |
 
 ```mermaid
 flowchart TB
     H["Hub"] -.->|LIVE on / off| C["Pi cameras"]
+    H -.->|LIVE on / off| P["Phones"]
     C -->|video over Wi-Fi| O["OBS on a computer"]
+    P -->|video over Wi-Fi| H2["Hub, passing it on"] --> O
 ```
 
 ## The workflow
@@ -207,7 +209,7 @@ Some things need a one-off step of their own:
 |---|---|
 | Phones as cameras | A Chrome setting on each phone: [runbook](docs/runbook.md#phone-as-a-camera-offline-takes) |
 | Full-quality video in the editor | The same Chrome setting on the editing computer: [runbook](docs/runbook.md#editor-full-video) |
-| LIVE in OBS | Add each camera as a media source: [runbook](docs/runbook.md#obs-live) |
+| LIVE in OBS | Import the scene file from *cameras in OBS* on the deck, or copy each camera's address: [runbook](docs/runbook.md#obs-live) |
 | Recording light | Join the bulb to Wi-Fi and set its address: [runbook](docs/runbook.md#recording-light-smart-bulb) |
 | YouTube | A one-time sign-in: [YouTube setup](docs/youtube-plan.md#setting-it-up-once-about-15-minutes) |
 | Smart cut | A Google AI Studio API key in a file `ai_studio_key` at the repo root (ignored by git); the hub deploy copies it to the hub. See [the smart cut](docs/ai-cut-plan.md). |

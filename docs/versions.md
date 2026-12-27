@@ -13,7 +13,7 @@ These are the versions verified working in Phase 1 (2026-11-14). Provisioning (A
 | raspi-firmware | 1:1.20260915-1 |
 | rpicam-apps-core / rpicam-apps-lite | 1.15.0-1 |
 | libcamera0.8 / libcamera-ipa | 0.8.0+rpt20261104-1 |
-| MediaMTX | v1.21.3, linux_arm64 release tarball (sha256 `27f03823…4fe2`), in `/opt/mediamtx/` on all nodes via Ansible; bundles libcamera v0.7.2-mediamtx. `moq: false` is required (see known issues) |
+| MediaMTX | v1.21.3, linux_arm64 release tarball (sha256 `27f03823…4fe2`), in `/opt/mediamtx/` on all nodes via Ansible, and on the hub since 2026-12-27 (the phones' LIVE); bundles libcamera v0.7.2-mediamtx. `moq: false` is required (see known issues) |
 | chrony | 4.6.1-3+deb13u2 |
 | iperf3 | 3.18-2+deb13u2 |
 | iw | 6.9-1+b1 |

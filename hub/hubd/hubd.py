@@ -29,6 +29,7 @@ import ai_cut  # noqa: E402
 import camera_tags  # noqa: E402
 import gemini  # noqa: E402
 import lamp  # noqa: E402
+import live_out  # noqa: E402
 import names  # noqa: E402
 import notify  # noqa: E402
 import phones  # noqa: E402
@@ -38,7 +39,7 @@ import scratch  # noqa: E402
 import editor_projects  # noqa: E402
 import health_history  # noqa: E402
 
-VERSION = "0.85.0"
+VERSION = "0.86.0"
 LOOK_TABLE_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")         # a colour table's file name
 YOUTUBE_CHANNEL_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")   # a channel login's file name
 SHOT_LINGER_S = 1.5         # the camera icon stays on this long after a still
@@ -76,6 +77,10 @@ DEFAULT_CONFIG = {
     # Fixed capture->page delay per phone model (ms), subtracted from first-frame times.
     # Spike 2026-11-15 on a Pixel 3: ~40 ms. One tested phone stands for all.
     "phone_capture_delay_ms": {"default": 40},
+    # LIVE from the phones (live_out.py): the hub's own MediaMTX, which takes their WebRTC
+    # offers on this machine only, and the hub's name in the addresses OBS gets.
+    "whip_base": "http://127.0.0.1:8889",
+    "hub_host": "studio-hub.local",
     "client_head_start_s": 2.0,
     "sync_timeout_s": 20.0,
     # A camera counts as offline only after this many missed polls in a row (2 s apart).
@@ -414,6 +419,9 @@ class Hub:
         os.makedirs(cfg["state_dir"], exist_ok=True)
         self.log_path = os.path.join(cfg["state_dir"], "takes.json")
         self.phones = phones.Phones(cfg, clock=clock)
+        # The ready phones stream to OBS too while this is on. None until the cameras have
+        # answered once: after a hubd restart during LIVE it's taken over from them.
+        self.phones_live = None
         self.names = names.Names(os.path.join(cfg["state_dir"], "names.json"))   # user's names: cameras, takes
         # What each camera shows (docs/ai-cut-plan.md): current ones, and per take.
         self.tags = camera_tags.CameraTags(os.path.join(cfg["state_dir"], "camera_tags.json"))
@@ -486,6 +494,8 @@ class Hub:
                 return
             for n, st in results:
                 self._record(n, st)
+            if self.phones_live is None:
+                self.phones_live = any((st or {}).get("mode") == "live" for st in self.status.values())
             self._adopt()
 
     def _record(self, n, st):
@@ -542,14 +552,18 @@ class Hub:
     def rig_busy(self):
         """A take or live session is running (uploads wait, like ingest)."""
         with self.lock:
-            return self.state != "idle" or any((st or {}).get("mode") in ("live", "live-starting")
-                                               for st in self.status.values())
+            return self.state != "idle" or self.is_live()
+
+    def is_live(self):
+        """LIVE is on: a Pi camera streams, or the phones are asked to."""
+        return bool(self.phones_live) or any((st or {}).get("mode") in ("live", "live-starting")
+                                             for st in self.status.values())
 
     def lamp_inputs(self):
         """What the recording light needs: (rig, hub-ingest state). Cheap; called often."""
         with self.lock:
             rig = {"state": self.state, "take_id": (self.take or {}).get("take_id"),
-                   "nodes": dict(self.status)}
+                   "nodes": dict(self.status), "live": self.is_live()}
         return rig, lamp.read_ingest_state(os.path.join(self.cfg["ingest_dir"], "state.json"))
 
     def poll_forever(self, stop):
@@ -565,7 +579,7 @@ class Hub:
 
     def snapshot(self):
         with self.lock:
-            return {"hub_version": VERSION, "state": self.state, "take": self.take, "hub": self.health,
+            return {"hub_version": VERSION, "state": self.state, "live": self.is_live(), "take": self.take, "hub": self.health,
                     "message": self.message, "sync_server": self.cfg["sync_server"],
                     "nodes": {n: {"online": self.status[n] is not None, "status": self.status[n],
                                   "last_seen": self.seen[n], "shooting": self.is_shooting(n),
@@ -584,10 +598,21 @@ class Hub:
     def phone_poll(self, body):
         with self.lock:
             rig = {"state": self.state, "take_id": (self.take or {}).get("take_id")}
+            live = self.phones_live
         answer = self.phones.poll(body, rig)
         answer["name"] = self.names.camera(answer["id"])     # given on the hub page, or None
         answer["shutter_us"] = self.cfg["phone_shutter_us"]  # a tripod phone's exposure during a take
+        answer["live"] = live                                # stream to OBS; None: not known yet, carry on
         return answer
+
+    def live_cameras(self):
+        """Every camera's address for OBS (live_out.py): the OBS panel and the scene file."""
+        with self.lock:
+            nodes = {n: {"online": st is not None, "on_air": (st or {}).get("mode") == "live"}
+                     for n, st in self.status.items()}
+        connected = {n: {"online": p["online"], "on_air": p["online"] and p["status"].get("state") == "live"}
+                     for n, p in self.phones.snapshot(None).items()}
+        return live_out.cameras(nodes, connected, self.names.all()["cameras"], self.cfg["hub_host"])
 
     # -- take log
     def read_log(self):
@@ -938,6 +963,7 @@ class Hub:
         clients = [n for n in names if n != server]
         with self.lock:
             self.state = "starting"
+            self.phones_live = False                # the phones record this take instead
             self.take = {"take_id": take_id, "nodes": names, "server": server,
                          "started_at": self.clock(), "missing": missing,
                          "limit_s": bud["total_s"],
@@ -1427,8 +1453,11 @@ class Hub:
             with self.lock:
                 if self.state != "idle":
                     raise Refused(["rig is %s" % self.state])
+            everyone = not names                    # the LIVE key: every Pi, and the phones
             names = names or list(self.cfg["nodes"])
             path = "/live/start" if on else "/live/stop"
+            if everyone and not on:
+                self.phones_live = False
             with self.holding_cameras():
                 ok, err = self._parallel(names, lambda n: self.nodes.post(n, path, timeout=25))
             if on:
@@ -1436,6 +1465,8 @@ class Hub:
                 # (picture, focus), which it otherwise forgets on every restart.
                 _, err2 = self._parallel(sorted(ok), self.push_live)
                 err.update({n: "settings: %s" % e for n, e in err2.items()})
+                if everyone:                        # with no Pi up, the phones can still go live
+                    self.phones_live = bool(ok or self.phones.ready())
             self.poll_once()
             return {"ok": sorted(ok), "errors": err}
         finally:
@@ -1490,6 +1521,7 @@ class Handler(BaseHTTPRequestHandler):
     P_PHONE_SNAP_PUT = re.compile(r"^/api/phone/snap/([^/]+)$")
     P_CAM_SETTINGS = re.compile(r"^/api/camera/(cam\d+)/settings$")
     P_PHONE_DO = re.compile(r"^/api/phone/([^/]+)/(identify|reload)$")
+    P_PHONE_LIVE = re.compile(r"^/api/phone/live/([^/]+)$")
     P_PHONE_ME = re.compile(r"^/api/phone/me/([^/]+)$")
     P_AUDIO = re.compile(r"^/api/audio/(\d{8}-\d{6})$")
     P_TAKE_DELETE = re.compile(r"^/api/takes/(\d{8}-\d{6})/delete$")
@@ -1661,6 +1693,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._media_proxy()
         if self.MEDIA_OVERLAY.match(self.path.split("?")[0]):
             return self._media_overlay()
+        if self.path == "/api/obs":
+            return self._send(200, {"cameras": h.live_cameras()})
+        if self.path == "/api/obs/scenes.json":
+            return self._send(200, live_out.scene_collection(h.live_cameras()),
+                              headers={"Content-Disposition": 'attachment; filename="studio-cameras-obs.json"'})
         if self.path.split("?")[0] == "/api/youtube":
             return self._send(200, h.youtube_status())
         if self.path.split("?")[0] == "/api/overlays":
@@ -1830,6 +1867,16 @@ class Handler(BaseHTTPRequestHandler):
                 if n > 4 << 20:
                     raise ValueError("picture too large")
                 return self._send(200, h.phones.put_snap(m.group(1), self.rfile.read(n)))
+            m = self.P_PHONE_LIVE.match(self.path)
+            if m:                                  # a phone's WebRTC offer; the answer connects it
+                n = int(self.headers.get("Content-Length") or 0)
+                if n > 256 << 10:
+                    raise ValueError("offer too large")
+                try:
+                    answer = live_out.publish(h.cfg["whip_base"], m.group(1), self.rfile.read(n))
+                except live_out.LiveError as error:
+                    return self._send(502, {"error": str(error)})
+                return self._send(200, answer, "application/sdp")
             b = self._body()
             if self.path.startswith("/api/ai-cut/"):
                 return self._ai_cut("POST", b)

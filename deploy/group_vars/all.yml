@@ -2,6 +2,9 @@
 timezone: Europe/London
 journal_max_use: 50M
 hub_subnet: 192.168.68.0/22
+# The live server, on the cameras and (for the phones) on the hub.
+mediamtx_version: v1.21.3
+mediamtx_sha256: 27f038237cb5f77a724f6afc58eca2798f2bc4edf9989895631a80eeb41a4fe2
 
 pinned_packages_all:
   raspi-firmware: "1:1.20260915-1"

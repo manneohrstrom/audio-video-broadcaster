@@ -465,7 +465,7 @@ def hub_is_busy(http_client, hub_api):
         state = None
     if state is None:
         return True
-    return state.get("state") != "idle" or any(
+    return state.get("state") != "idle" or bool(state.get("live")) or any(
         (node.get("status") or {}).get("mode") not in (None, "idle", "snapshot") for node in (state.get("nodes") or {}).values())
 
 

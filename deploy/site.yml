@@ -23,12 +23,12 @@
       ansible.builtin.assert:
         that: >-
           rig.status != 200 or (
-            rig.json.state == 'idle' and
+            rig.json.state == 'idle' and not (rig.json.live | default(false)) and
             (rig.json.nodes | dict2items | map(attribute='value.status')
                | select('mapping') | map(attribute='mode')
                | reject('in', ['idle', 'snapshot']) | list | length == 0))
         fail_msg: >-
-          Rig is busy, not deploying: hub {{ rig.json.state | default('?') }}{% for n, v in (rig.json.nodes | default({})).items()
+          Rig is busy, not deploying: hub {{ rig.json.state | default('?') }}{{ ', LIVE is on' if rig.json.live | default(false) else '' }}{% for n, v in (rig.json.nodes | default({})).items()
           if v.status is mapping and v.status.mode not in ['idle', 'snapshot'] %}, {{ n }} {{ v.status.mode }}{% endfor %}.
           Stop the take or LIVE first (or -e force_deploy=true).
         quiet: true
@@ -42,7 +42,7 @@
 - name: Hub
   hosts: hub
   become: true
-  roles: [chrony_server, hubd, ingest_key_hub, hub_ingest]
+  roles: [chrony_server, mediamtx, hubd, ingest_key_hub, hub_ingest]
 
 - name: Camera nodes
   hosts: nodes

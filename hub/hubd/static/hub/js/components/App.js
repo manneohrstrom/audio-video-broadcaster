@@ -19,6 +19,7 @@ import { Deck } from "./Deck.js";
 import { Monitor } from "./Monitor.js";
 import { Archive } from "./Archive.js";
 import { Cameras } from "./Cameras.js";
+import { ObsDialog } from "./ObsDialog.js";
 import { QrDialog } from "./QrDialog.js";
 import { AudioDialog } from "./AudioDialog.js";
 import { DeleteTakeDialog } from "./DeleteTakeDialog.js";
@@ -71,9 +72,8 @@ function usePolling(load, ms, onError) {
 /** What the segment display says: IDLE, LIVE, REC 00:12:03, STARTING, … */
 function rigLabel(status) {
   if (!status) return "HELLO";
-  const live = Object.values(status.nodes || {}).some(node => node.status && node.status.mode === "live");
   if (status.state === "recording" && status.take) return "REC " + hms(Date.now() / 1000 - status.take.recording_at);
-  if (status.state === "idle" && live) return "LIVE";
+  if (status.state === "idle" && status.live) return "LIVE";
   return String(status.state || "?").toUpperCase();
 }
 
@@ -81,7 +81,7 @@ export function App() {
   const [view, setView] = useState(viewFromHash());
   const [message, setMessage] = useState(null);           // { text, error }
   const [busy, setBusy] = useState(false);
-  const [dialog, setDialog] = useState(null);             // { kind: "qr" | "audio" | "player" | "delete-take", ... }
+  const [dialog, setDialog] = useState(null);             // { kind: "qr" | "obs" | "audio" | "player" | "delete-take", ... }
   const [unreachable, setUnreachable] = useState(false);
   const [quote] = useState(pickQuote);                    // a new one on every reload
   const [themeChoice, setThemeChoice] = useState(savedChoice);   // the grille on the plate (themes.js): "daily" or a theme
@@ -169,6 +169,7 @@ export function App() {
           <small class="plate-quote">${quote.text}${quote.by && html` <span class="plate-by">— ${quote.by}</span>`}</small></span>
       </footer>
       ${dialog && dialog.kind === "qr" && html`<${QrDialog} onClose=${() => setDialog(null)} />`}
+      ${dialog && dialog.kind === "obs" && html`<${ObsDialog} onClose=${() => setDialog(null)} />`}
       ${dialog && dialog.kind === "audio" && html`<${AudioDialog} take=${dialog.take} names=${status && status.names} onClose=${() => { setDialog(null); refreshIngest(); }} onChange=${refreshIngest} />`}
       ${dialog && dialog.kind === "delete-take" && ingest && (ingest.takes || {})[dialog.take] && html`
         <${DeleteTakeDialog} id=${dialog.take} take=${ingest.takes[dialog.take]} names=${status && status.names} onClose=${() => setDialog(null)}

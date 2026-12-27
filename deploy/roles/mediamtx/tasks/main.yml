@@ -26,21 +26,23 @@
 
 - name: MediaMTX config
   ansible.builtin.template:
-    src: "{{ playbook_dir }}/../node/mediamtx/mediamtx.yml.j2"
+    src: "{{ mediamtx_config }}"
     dest: /etc/mediamtx/mediamtx.yml
     mode: "0644"
   notify: Restart mediamtx if running
 
 - name: MediaMTX systemd unit
   ansible.builtin.copy:
-    src: "{{ playbook_dir }}/../node/systemd/mediamtx.service"
+    src: "{{ mediamtx_unit }}"
     dest: /etc/systemd/system/mediamtx.service
     mode: "0644"
   notify: Restart mediamtx if running
 
-- name: MediaMTX not started at boot (camnode owns live mode)
+# On the cameras it isn't started at boot: camnode owns live mode. On the hub it always runs.
+- name: MediaMTX started at boot or not
   ansible.builtin.systemd_service:
     name: mediamtx
-    enabled: false
+    enabled: "{{ mediamtx_always_on }}"
+    state: "{{ 'started' if mediamtx_always_on else omit }}"
     daemon_reload: true
   ignore_errors: "{{ ansible_check_mode }}"  # unit not installed yet in a dry run

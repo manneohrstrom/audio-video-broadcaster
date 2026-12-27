@@ -457,3 +457,16 @@ code { font-size: 13px; color: var(--color-text-muted); }
 /* A camera's role on its tile (CameraRole.js): the role in a few words, cut short to fit. */
 .role-button { max-width: 14em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-flex; }
 .role-button .icon { flex: none; }
+
+/* OBS setup (ObsDialog.js): a camera and its address per line */
+.obs-cameras { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.obs-cameras li { display: grid; grid-template-columns: auto minmax(0, 15em) minmax(0, 1fr) auto; align-items: center; gap: 10px;
+                  padding: 7px 10px; border-radius: var(--radius); background: var(--color-well); box-shadow: var(--well-depth); }
+.obs-camera { display: grid; }
+.obs-camera small { color: var(--color-text-muted); }
+.obs-cameras code { font-size: 12px; overflow-wrap: anywhere; user-select: all; }
+.obs-cameras .key { min-width: 5.5em; justify-content: center; }
+@media (max-width: 700px) {
+  .obs-cameras li { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .obs-cameras code { grid-column: 2 / -1; grid-row: 2; }
+}

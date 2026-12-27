@@ -210,7 +210,7 @@ function PhoneStill({ id, phone, shotRequest, names, roles, say, refreshStatus }
     <article class="camera-tile">
       <${Picture} still=${still} />
       <footer class="tile-bar">
-        <i class="led green" aria-hidden="true"></i>
+        <i class=${"led " + ((phone.status || {}).state === "live" ? "blue" : "green")} aria-hidden="true"></i>
         <b><${EditableName} kind="cameras" id=${id} given=${givenCameraName(names, id)} fallback=${phone.label || id}
                             say=${say} onSaved=${refreshStatus} /></b>
         <span class="tile-note">${phone.mode === "tripod" ? "tripod phone" : "phone"}${still ? ` · automatic picture · ${still.info.age_s} s old` : ""}</span>

@@ -6,6 +6,8 @@ state on every poll, never by REC/STOP waiting on them:
 
 - rig starting or recording take X, phone ready  -> "rec X"
 - phone recording anything else (rig idle, other take) -> "stop"
+- LIVE on (hubd's "live" in the answer), phone ready -> it streams to OBS (live_out.py);
+  "rec" ends that first, as REC does for the Pis
 
 So a phone that opens late, reloads, or loses Wi-Fi for a while catches up by
 itself, and phones never block or slow REC/STOP.
@@ -284,18 +286,18 @@ class Phones:
         """(action, take_id) the phone should be told, or None if it's where it should be."""
         rig_take = rig.get("take_id") if rig.get("state") in ("starting", "recording") else None
         mine = st.get("take") if st.get("state") == "recording" else None
-        if rig_take and st.get("state") == "ready":
+        if rig_take and st.get("state") in ("ready", "live"):
             return ("rec", rig_take)
         if mine and mine != rig_take:
             return ("stop", mine)
         return None
 
     def ready(self):
-        """Phones that are online and would record on the next REC."""
+        """Phones that are online and would record on the next REC (LIVE stops for it)."""
         now = self.clock()
         with self.lock:
             return sorted(n for n, p in self.phones.items()
-                          if self._online(p, now) and (p["status"] or {}).get("state") == "ready")
+                          if self._online(p, now) and (p["status"] or {}).get("state") in ("ready", "live"))
 
     def phones_in(self, take_id):
         with self.lock:
@@ -320,7 +322,7 @@ class Phones:
         """Warnings only: a phone never blocks REC."""
         p = []
         name = self.given_name(name) or name
-        if st.get("state") not in ("ready", "recording"):
+        if st.get("state") not in ("ready", "recording", "live"):
             p.append("%s camera not started" % name)
         if st.get("charging") is False:
             p.append("%s not charging (battery %s%%)" % (name, st.get("battery")))

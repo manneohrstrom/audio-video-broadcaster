@@ -14,7 +14,7 @@ Any Pixel phone can join a session as an extra offline camera from a page on the
 - One phone tested stands for all: no per-phone tests. One capture-delay correction per model, default −40 ms for every model, kept in the hub config.
 - Dropped frames are tolerated: marked, not fixed (see P4).
 - Quality and look matching to the Pi cameras: later, not in this plan.
-- Offline takes only. Live mode stays as it is (Pi cameras; phones via DroidCam if wanted).
+- Offline takes only. Live mode stays as it is (Pi cameras; phones via DroidCam if wanted). *(2026-12-27, user: phones stream LIVE from the same page, `hub/hubd/live_out.py`.)*
 
 ## P1. Phones in hubd (the spike server goes away)
 

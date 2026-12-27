@@ -1,0 +1,18 @@
+# The phones' live video on its way to OBS (hub/mediamtx/mediamtx.yml). Always running: it
+# does nothing until a phone goes live.
+[Unit]
+Description=MediaMTX: the phones' live video for OBS
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=studio
+ExecStart=/opt/mediamtx/mediamtx /etc/mediamtx/mediamtx.yml
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=10
+# The hub has 1 GB: live video must never push out a render or hubd.
+MemoryMax=200M
+
+[Install]
+WantedBy=multi-user.target

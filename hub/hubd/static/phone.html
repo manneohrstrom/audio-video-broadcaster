@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#1e1c1a">
 <title>Phone camera</title>
+<link rel="icon" type="image/png" sizes="192x192" href="/phone-icon-192.png">
 <script>
   // The tripod page (/phone/tripod, user 2026-11-21): this page, dark and quiet, for a phone
   // left in a bracket on the power. Its name, identify and reload are on the hub page.
@@ -47,6 +48,7 @@
   #state.up::before { background: var(--color-warning); box-shadow: 0 0 8px var(--color-warning); }
   #state.rec { color: #ffd9d2; }
   #state.rec::before { background: var(--color-playhead); box-shadow: 0 0 10px var(--color-playhead); animation: blink 1.2s ease-in-out infinite; }
+  #state.live::before { background: #5b9dff; box-shadow: 0 0 8px #5b9dff; }
   @keyframes blink { 50% { opacity: 0.35; } }
 
   .who { display: flex; gap: 8px; align-items: center; }
@@ -200,7 +202,7 @@
     </div>
     <p id="msg"></p>
     <div class="kv" id="stats"></div>
-    <p class="dim help">REC and STOP come from the hub. Keep this page in front, the screen on and the phone plugged in.</p>
+    <p class="dim help">REC, STOP and LIVE come from the hub. Keep this page in front, the screen on and the phone plugged in.</p>
     <details><summary>camera details</summary>
       <pre id="caps"></pre>
     </details>
@@ -236,7 +238,9 @@ const S = {
   lost: [],               // this take's pieces given up on: unreadable here and not on the hub
   bytesSinceLoad: 0,      // video recorded since the page loaded (RELOAD_AFTER_BYTES)
   battery: null, lastErr: "", hidden: 0, wake: null, opfs: null, maxGapMs: 0, lastArr: null,
-  exposureLocked: false,  // a tripod phone's exposure, locked for the take (lockExposureAtRec)
+  exposureLocked: false,  // a tripod phone's exposure, locked for the take or LIVE (holdExposure)
+  exposureLocking: null,  // the lock being measured: one at a time
+  liveRun: 0, live: null, // LIVE: which run is current, and what's going out ({width, height, fps, kbps, ...})
   shutterUs: 30000,       // the rig's shutter, from the hub
   model: null, storageFreeGb: null, rig: null, hubOk: false, recStart: 0,
   lastDone: null,         // {take, length_s, at}: the hub has every piece of this phone's last take
@@ -273,9 +277,9 @@ let onState = null;               // the tripod page follows the state (aim mode
 function setState(s) {
   S.state = s;
   if (onState) onState(s);
-  const label = {off: "off", ready: "ready", recording: "rec", finishing: "finishing", uploading: "uploading"}[s] || s;   // the pill has its own LED
+  const label = {off: "off", ready: "ready", recording: "rec", live: "live", finishing: "finishing", uploading: "uploading"}[s] || s;   // the pill has its own LED
   $("state").textContent = label;
-  $("state").className = {recording: "rec", uploading: "up", finishing: "up", ready: "ready"}[s] || "";
+  $("state").className = {recording: "rec", live: "live", uploading: "up", finishing: "up", ready: "ready"}[s] || "";
 }
 async function hublog(o) {
   if (!S.id) return;
@@ -384,6 +388,7 @@ async function startCamera() {
 // during a take or while chunks are still uploading. The hub shows the phone as gone once
 // it stops checking in.
 async function disconnect() {
+  if (S.state === "live") stopLive();
   if (S.state !== "ready") { msg("Not now: wait until the take has stopped and finished uploading.", true); return; }
   if (S.queue.length) { msg(`Not yet: ${S.queue.length} pieces of the last take are still uploading.`, true); return; }
   hublog({ev: "disconnect"});
@@ -476,6 +481,15 @@ async function lockExposureAtRec() {
   hublog({ev: "exposure_lock", ms: Math.round(performance.now() - startedAt), exposure_time: exposureTime, iso: bestIso,
           target_y: +target.toFixed(1), steps, settings: S.track.getSettings()});
 }
+/** The exposure lock, for a tripod phone. Going from LIVE to a take keeps the one it has. */
+function holdExposure() {
+  if (!TRIPOD || S.exposureLocked) return Promise.resolve();
+  if (!S.exposureLocking) {
+    S.exposureLocking = lockExposureAtRec().catch(e => hublog({ev: "exposure_lock_err", err: String(e)}))
+      .finally(() => { S.exposureLocking = null; });
+  }
+  return S.exposureLocking;
+}
 async function releaseExposure() {
   if (!S.exposureLocked) return;
   S.exposureLocked = false;
@@ -507,10 +521,8 @@ async function startRec(takeId, part) {
                     uploaded: 0, bytesUp: 0, clock: [], hidden: 0, maxGapMs: 0, lastArr: null, queue: [], lastErr: "", lost: []});
   S.pendingMeta.clear();
   setState("recording");
-  if (TRIPOD) {                                            // a tripod phone holds its exposure through the take
-    try { await lockExposureAtRec(); } catch (e) { hublog({ev: "exposure_lock_err", err: String(e)}); }
-    if (S.state !== "recording") return;                   // the take stopped meanwhile
-  }
+  await holdExposure();                                    // a tripod phone holds its exposure through the take
+  if (S.state !== "recording") return;                     // the take stopped meanwhile
   await pingBurst(8);
   const ts = S.track.getSettings();
   S.encCfg = await pickEncoder(ts.width, ts.height);     // before reading frames: configuring later stalls capture
@@ -717,13 +729,97 @@ async function sendLeftovers() {
   }
 }
 
+// ---------- LIVE (user, 2026-12-27): while the hub is live, stream to OBS. WebRTC to the
+// hub's MediaMTX, which hands the same video on to OBS (hub/hubd/live_out.py). H.264 only:
+// that's what goes on without re-encoding. The size is held at the camera's: when the Wi-Fi
+// or the phone can't keep up it drops frames rather than sharpness, and the bitrate falls.
+// If the connection breaks it's made again, for as long as the hub is live.
+const LIVE_MAX_BPS = 8e6;
+const LIVE_RETRY_MS = 2000, LIVE_LOST_MS = 5000;   // no video out for this long: connect again
+async function startLive() {
+  if (S.state !== "ready") return;
+  const run = ++S.liveRun, isCurrent = () => S.liveRun === run && S.state === "live";
+  setState("live");
+  hublog({ev: "live", on: true});
+  await holdExposure();                              // the same picture as in a take
+  if (!isCurrent()) { if (S.state === "ready") releaseExposure(); return; }
+  while (isCurrent()) {
+    try { await streamLive(isCurrent); }
+    catch (e) { S.lastErr = "live: " + e.message; hublog({ev: "live_err", err: String(e)}); }
+    S.live = null;
+    if (isCurrent()) await wait(LIVE_RETRY_MS);
+  }
+}
+/** keepExposure: a take follows at once. */
+function stopLive(keepExposure = false) {
+  if (S.state !== "live") return;
+  S.liveRun++;                                       // streamLive sees it and closes its connection
+  if (S.peer) { S.peer.close(); S.peer = null; }
+  S.live = null;
+  if (S.lastErr.startsWith("live:")) S.lastErr = "";
+  setState("ready");
+  if (!keepExposure && !S.exposureLocking) releaseExposure();
+  hublog({ev: "live", on: false});
+}
+/** One connection, from the offer until it breaks (throws) or LIVE ends (returns). */
+async function streamLive(isCurrent) {
+  const peer = S.peer = new RTCPeerConnection();
+  try {
+    const link = peer.addTransceiver(S.track, {direction: "sendonly", streams: [S.stream],
+                                               sendEncodings: [{maxBitrate: LIVE_MAX_BPS, maxFramerate: 30}]});
+    const h264 = RTCRtpSender.getCapabilities("video").codecs.filter(c => c.mimeType.toLowerCase() === "video/h264");
+    if (!h264.length) throw new Error("this Chrome can't send H.264");
+    link.setCodecPreferences(h264);
+    const settings = link.sender.getParameters();
+    settings.degradationPreference = "maintain-resolution";
+    await link.sender.setParameters(settings);
+    await peer.setLocalDescription(await peer.createOffer());
+    await addressesFound(peer);
+    const r = await fetch("/api/phone/live/" + DEVICE, {method: "POST", headers: {"Content-Type": "application/sdp"}, body: peer.localDescription.sdp});
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "hub " + r.status);
+    if (!isCurrent()) return;
+    await peer.setRemoteDescription({type: "answer", sdp: await r.text()});
+    await watchLive(peer, link.sender, isCurrent);
+  } finally {
+    peer.close();
+    if (S.peer === peer) S.peer = null;
+  }
+}
+/** The offer carries this phone's addresses, so wait for them (on the LAN: a moment). */
+function addressesFound(peer) {
+  if (peer.iceGatheringState === "complete") return Promise.resolve();
+  const found = new Promise(done => peer.addEventListener("icegatheringstatechange", () => { if (peer.iceGatheringState === "complete") done(); }));
+  return Promise.race([found, wait(2000)]);
+}
+/** Once a second: what's going out, for the hub page. Throws when nothing has for a while. */
+async function watchLive(peer, sender, isCurrent) {
+  let before = null, lastSentAt = performance.now();
+  while (isCurrent()) {
+    await wait(1000);
+    if (!isCurrent()) return;
+    if (peer.connectionState === "failed" || peer.connectionState === "closed") throw new Error("connection lost");
+    let out = null;
+    for (const s of (await sender.getStats()).values()) if (s.type === "outbound-rtp") out = s;
+    const now = performance.now();
+    if (out && before && out.framesSent > before.out.framesSent && peer.connectionState === "connected") {
+      const seconds = (now - before.at) / 1000;
+      S.live = {width: out.frameWidth, height: out.frameHeight, fps: Math.round((out.framesSent - before.out.framesSent) / seconds),
+                kbps: Math.round((out.bytesSent - before.out.bytesSent) * 8 / 1000 / seconds),
+                limited: out.qualityLimitationReason || "none"};      // none | cpu | bandwidth
+      if (S.lastErr.startsWith("live:")) S.lastErr = "";
+      lastSentAt = now;
+    } else if (now - lastSentAt > LIVE_LOST_MS) throw new Error("no video getting out");
+    if (out) before = {out, at: now};
+  }
+}
+
 // ---------- the hub tells this page what to do
 async function pollHub() {
   if (S.state === "off" && !TRIPOD) return;      // the tripod page checks in from the start: the hub can see and name it
   const st = {device: DEVICE, mode: TRIPOD ? "tripod" : "handheld", page: PAGE, state: S.state, take: S.take, part: S.part, frames: S.encoded, dropped: S.missing,
               queue: S.queue.length, uploaded: S.uploaded, battery: S.battery && Math.round(S.battery.level * 100),
               charging: S.battery ? S.battery.charging : null, rtt_ms: bestRtt() && Math.round(bestRtt()),
-              visible: document.visibilityState, done_cmd: S.doneCmd, err: S.lastErr, exposure_locked: S.exposureLocked, model: S.model,
+              visible: document.visibilityState, done_cmd: S.doneCmd, err: S.lastErr, exposure_locked: S.exposureLocked, model: S.model, live: S.live,
               storage_free_gb: S.storageFreeGb && +S.storageFreeGb.toFixed(1),
               settings: S.track && (({iso, exposureTime, colorTemperature, focusDistance}) => ({iso, exposureTime, colorTemperature, focusDistance}))(S.track.getSettings())};
   try {
@@ -740,12 +836,13 @@ async function pollHub() {
     if (j.identify) identify();
     if (j.reload && (S.state === "ready" || S.state === "off") && !S.queue.length) { location.reload(); return; }
     if (j.shutter_us) S.shutterUs = j.shutter_us;
-    if (j.snap && S.state === "ready") sendSnap().catch(e => hublog({ev: "snap_err", err: String(e)}));
+    if (j.snap && (S.state === "ready" || S.state === "live")) sendSnap().catch(e => hublog({ev: "snap_err", err: String(e)}));
     if (j.cmd && j.cmd.id !== S.doneCmd) {
       S.doneCmd = j.cmd.id;
-      if (j.cmd.action === "rec") startRec(j.cmd.take_id, j.cmd.part);
+      if (j.cmd.action === "rec") { stopLive(true); startRec(j.cmd.take_id, j.cmd.part); }
       if (j.cmd.action === "stop") stopRec();
-    }
+    } else if (j.live === true && S.state === "ready") startLive();
+    else if (j.live === false && S.state === "live") stopLive();
   } catch (e) { S.hubOk = false; }
 }
 setInterval(pollHub, 1000);
@@ -759,15 +856,16 @@ setInterval(() => { if (S.state === "ready" && S.clock.length < 3) pingBurst(3);
 setInterval(() => {
   if (S.state === "off") return;               // before the camera starts, and after disconnecting
   const rows = [
-    ["hub", S.hubOk ? (S.rig && S.rig.state === "recording" ? "recording " + S.rig.take_id : "connected · " + (S.rig ? S.rig.state : "")) : "<b style='color:#f66'>not reachable</b>"],
+    ["hub", S.hubOk ? (S.state === "live" ? "live" : S.rig && S.rig.state === "recording" ? "recording " + S.rig.take_id : "connected · " + (S.rig ? S.rig.state : "")) : "<b style='color:#f66'>not reachable</b>"],
     ["name", esc(shownName()) + ` <span class="dim">(files: ${DEVICE}.mov)</span>`],
     ["take", S.take ? S.take + (S.part && S.part !== S.id ? " · " + S.part : "") : "–"],
     ["frames", S.encoded + (S.missing ? `  (${S.missing} dropped)` : "")],
     ["upload", `${S.uploaded} pieces · ${(S.bytesUp / 1e6).toFixed(0)} MB${S.queue.length ? " · " + S.queue.length + " waiting" : ""}`],
-    ["picture", !TRIPOD ? "automatic" : S.exposureLocked ? "colour automatic · exposure locked for the take" : "automatic · exposure locks at REC"],
+    ["picture", !TRIPOD ? "automatic" : S.exposureLocked ? "colour automatic · exposure locked" : "automatic · exposure locks at REC and LIVE"],
     ["battery", S.battery ? Math.round(S.battery.level * 100) + "%" + (S.battery.charging ? " charging" : " <b style='color:var(--warn)'>not charging</b>") : "–"],
     ["clock", bestRtt() ? "round trip " + bestRtt().toFixed(0) + " ms" : "–"],
   ];
+  if (S.state === "live") rows.splice(1, 0, ["live", S.live ? `${S.live.width}×${S.live.height} · ${S.live.fps} fps · ${(S.live.kbps / 1000).toFixed(1)} Mbit/s` : "connecting…"]);
   if (S.lastErr) rows.push(["error", S.lastErr]);
   $("stats").innerHTML = rows.map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join("");
 }, 500);
@@ -823,9 +921,9 @@ if (TRIPOD) {
     return S.lastDone ? `✓ take ${hhmm(S.lastDone.take)} is on the hub · free to switch off` : "✓ all on the hub · free to switch off";
   };
 
-  // Recording / sending: the words only change with the state
+  // Recording / live / sending: the words only change with the state
   const drawDeck = () => {
-    const word = S.state === "recording" ? "recording" : sendingLine() || "sending";
+    const word = S.state === "recording" ? "recording" : S.state === "live" ? "live" : sendingLine() || "sending";
     if (q(".deck").textContent !== word) q(".deck").textContent = word;
   };
 
@@ -893,7 +991,7 @@ if (TRIPOD) {
   onState = s => {
     if (s !== "ready") closeAim();
     $("aim").hidden = s !== "ready";
-    T.classList.toggle("rec", s === "recording");
+    T.classList.toggle("rec", s === "recording" || s === "live");
     T.classList.toggle("send", s === "finishing" || s === "uploading");
   };
   let ticks = 0;

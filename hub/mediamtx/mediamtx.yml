@@ -1,0 +1,41 @@
+# Managed by Ansible. The hub's live server: takes the phones' video in and hands it to OBS
+# (hub/hubd/live_out.py). It only repackages the H.264, nothing is decoded or encoded here.
+#
+# In:  WebRTC. Offers only from this machine: a phone's page sends its offer to hubd, which
+#      passes it on; the video then comes straight to UDP 8189.
+# Out: srt://studio-hub.local:8890?streamid=read:phone-xxxx
+logLevel: info
+
+webrtc: true
+webrtcAddress: 127.0.0.1:8889
+# LAN only: no STUN/TURN.
+webrtcLocalUDPAddress: :8189
+webrtcICEServers2: []
+# A phone's encoder can take a moment to give its first frame (the default 2 s was too short).
+webrtcTrackGatherTimeout: 10s
+srt: true
+srtAddress: :8890
+
+rtsp: false
+rtmp: false
+hls: false
+# On by default in v1.21; hangs the shutdown under systemd (see node/mediamtx/mediamtx.yml.j2).
+moq: false
+api: false
+
+# Anyone on the studio network may watch (like the Pi cameras); only hubd brings phones in.
+authInternalUsers:
+  - user: any
+    ips: ["127.0.0.1", "::1"]
+    permissions:
+      - action: publish
+      - action: read
+  - user: any
+    permissions:
+      - action: read
+
+paths:
+  # A phone's device id. A page that reconnects takes over from its old connection.
+  "~^phone-[a-z0-9]{4,8}$":
+    source: publisher
+    overridePublisher: true

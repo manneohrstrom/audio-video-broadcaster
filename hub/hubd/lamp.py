@@ -135,7 +135,7 @@ class RigLight:
             return "recording", state
         if state == "starting":
             return "arming", state
-        if any((st or {}).get("mode") in ("live", "live-starting") for st in nodes.values()):
+        if rig.get("live") or any((st or {}).get("mode") in ("live", "live-starting") for st in nodes.values()):
             return "live", "live"
         if ingesting:
             return "ingest", "ingesting"

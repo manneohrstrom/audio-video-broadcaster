@@ -17,7 +17,10 @@ For a new camera spot, or after moving one. Steps 1-4 show on the camera's card 
 
 ## OBS (LIVE)
 
-- Add each camera as a Media Source with its `srt://camN.local:8890?streamid=read:cam` URL (copy it from the camera's card). RTSP over TCP is the fallback.
+- **cameras in OBS** on the deck has every camera's address to copy, and **OBS scene file**: the lot as a scene collection (OBS: Scene Collection → Import, add the file, tick it, Import, then pick "Studio cameras" in the menu). One scene per camera; other collections aren't touched. After a camera or phone is added or renamed, download and import it again.
+- By hand: a Media Source, untick "Local File", input format `mpegts`, the address as the input. RTSP over TCP is the fallback (Pis only).
+- **Phones** (2026-12-27): LIVE starts every ready phone too, tripod and handheld. Each streams to the hub, which hands it to OBS as `srt://studio-hub.local:8890?streamid=read:phone-xxxx`; the address follows the phone's id, so it never changes. Use 5 GHz Wi-Fi. The monitor shows what each sends and whether Wi-Fi or the phone holds it back; a broken connection is made again by itself. A tripod phone locks its exposure for LIVE as for a take. Like the Pis, a phone doesn't record while LIVE; REC ends LIVE.
+- No picture from any phone, Pis fine: on the hub, `systemctl status mediamtx` and `journalctl -u mediamtx -n 30`.
 - **Untick "Close file when inactive"** in every camera's Media Source. Otherwise OBS closes and reopens the stream on every scene switch: one camera at a time and slow switching.
 - Use the Multiview to watch all cameras. Each extra viewer of a camera (the card's preview link, a second OBS) costs that camera a full stream on its Wi-Fi.
 

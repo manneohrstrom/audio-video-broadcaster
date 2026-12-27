@@ -47,7 +47,7 @@ function deviceLeds(status) {
   });
   const phones = Object.entries(status.phones || {}).map(([id, phone]) => {
     const state = (phone.status || {}).state;
-    const colour = !phone.online ? "off" : state === "recording" ? "red" : (phone.problems || []).length ? "amber" : "green";
+    const colour = !phone.online ? "off" : state === "recording" ? "red" : state === "live" ? "blue" : (phone.problems || []).length ? "amber" : "green";
     return { id, label: cameraName(status.names, id, phone.label), colour, says: phone.online ? state || "ready" : "gone" };
   });
   return [...nodes, ...phones];
@@ -56,7 +56,7 @@ function deviceLeds(status) {
 export function Deck({ status, busy, act, openDialog, go }) {
   if (!status) return html`<p class="empty">Warming up the valves…</p>`;
   const state = status.state;
-  const live = Object.values(status.nodes || {}).some(node => node.status && node.status.mode === "live");
+  const live = status.live;
   const recording = state === "recording";
   const budgetWarn = status.budget && status.budget.warn;
   const drive = status.budget && status.budget.drive;
@@ -102,6 +102,7 @@ export function Deck({ status, busy, act, openDialog, go }) {
 
       <div class="small-keys">
         <button class="key" onClick=${() => openDialog({ kind: "qr" })}><${Icon} name="phone" size=${18} />use a phone as a camera</button>
+        <button class="key" onClick=${() => openDialog({ kind: "obs" })}><${Icon} name="antenna" size=${18} />cameras in OBS</button>
       </div>
     </section>`;
 }

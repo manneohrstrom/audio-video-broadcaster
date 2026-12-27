@@ -87,6 +87,12 @@ function CameraPanel({ name, node, settings, history, names, say, refresh }) {
   <//>`;
 }
 
+/** What a phone sends to OBS, and what holds it back (its Wi-Fi or its processor). */
+function liveText({ width, height, fps, kbps, limited }) {
+  const held = { bandwidth: " · held back by Wi-Fi", cpu: " · held back by the phone" }[limited] || "";
+  return `${width}×${height} · ${fps} fps · ${(kbps / 1000).toFixed(1)} Mbit/s${held}`;
+}
+
 function PhonePanel({ id, phone, names, say, refresh }) {
   const name = cameraName(names, id, phone.label);
   const heading = html`<${DeviceName} id=${id} label=${phone.label} names=${names} say=${say} refresh=${refresh} />`;
@@ -97,23 +103,24 @@ function PhonePanel({ id, phone, names, say, refresh }) {
   const st = phone.status || {};
   const recording = st.state === "recording";
   const settings = st.settings || {};
-  const mode = recording ? "● rec" : { ready: "ready", off: "camera off", finishing: "finishing", uploading: "uploading" }[st.state] || st.state || "–";
+  const mode = recording ? "● rec" : { live: "live", ready: "ready", off: "camera off", finishing: "finishing", uploading: "uploading" }[st.state] || st.state || "–";
   const canReload = (st.state === "ready" || st.state === "off") && !st.queue;
   // The picture (docs/colour-plan.md): automatic colour and focus on every phone; a tripod
   // phone locks its exposure for each take (exposure_locked while it records).
   const tripod = phone.mode === "tripod";
   const picture = !tripod ? "automatic" : st.exposure_locked
-    ? `colour automatic · exposure locked · ISO ${settings.iso ?? "–"}` : "automatic · exposure locks at REC";
+    ? `colour automatic · exposure locked · ISO ${settings.iso ?? "–"}` : "automatic · exposure locks at REC and LIVE";
   async function act(call, done) {
     try { await call(id); say(done); } catch (error) { say(error.message, true); }
   }
-  return html`<${Panel} tone=${recording ? "recording" : (phone.problems || []).length ? "warn" : "ok"} name=${name} heading=${heading}
+  return html`<${Panel} tone=${recording ? "recording" : st.state === "live" ? "live" : (phone.problems || []).length ? "warn" : "ok"} name=${name} heading=${heading}
                        mode=${mode + (phone.mode === "tripod" ? " · tripod phone" : " · phone")}>
     <${Rows} rows=${[
       ["files", `${st.part || id}.mov`],
       st.take && ["take", `${st.take} · ${st.frames ?? 0} fr`],
       st.take && ["dropped", st.dropped ? `${st.dropped} frames` : "0", st.dropped ? "bad" : "good"],
       st.take && ["upload", `${st.uploaded ?? 0} pieces · ${st.queue ? st.queue + " waiting" : "up to date"}`, st.queue ? "warn" : ""],
+      st.state === "live" && ["live", st.live ? liveText(st.live) : "connecting…", !st.live || st.live.limited !== "none" ? "warn" : "good"],
       ["picture", picture],
       ["battery", `${st.battery ?? "–"}%${st.charging ? " · charging" : st.charging === false ? " · not charging" : ""}`, st.charging === false ? "bad" : ""],
       ["clock", st.rtt_ms != null ? `round trip ${st.rtt_ms} ms` : "–"],

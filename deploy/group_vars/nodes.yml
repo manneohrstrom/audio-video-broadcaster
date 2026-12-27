@@ -1,5 +1,6 @@
-mediamtx_version: v1.21.3
-mediamtx_sha256: 27f038237cb5f77a724f6afc58eca2798f2bc4edf9989895631a80eeb41a4fe2
+mediamtx_config: "{{ playbook_dir }}/../node/mediamtx/mediamtx.yml.j2"
+mediamtx_unit: "{{ playbook_dir }}/../node/systemd/mediamtx.service"
+mediamtx_always_on: false        # camnode starts and stops it: one process can own the camera
 # Live bitrate per camera: 4-5 Mbps at four cameras, 3-4 at six (CLAUDE.md).
 mediamtx_bitrate: 5000000
 camnode_port: 8080
