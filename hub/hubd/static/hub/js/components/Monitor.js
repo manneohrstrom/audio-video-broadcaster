@@ -88,7 +88,7 @@ function CameraPanel({ name, node, settings, history, names, say, refresh }) {
   <//>`;
 }
 
-/** What a phone sends to OBS, and what holds it back (its Wi-Fi or its processor). */
+/** What a phone sends in LIVE, and what holds it back (its Wi-Fi or its processor). */
 function liveText({ width, height, fps, kbps, limited }) {
   const held = { bandwidth: " · held back by Wi-Fi", cpu: " · held back by the phone" }[limited] || "";
   return `${width}×${height} · ${fps} fps · ${(kbps / 1000).toFixed(1)} Mbit/s${held}`;

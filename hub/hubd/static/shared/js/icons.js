@@ -47,6 +47,7 @@ const PATHS = {
   phone: () => html`<rect x="7" y="2.5" width="10" height="19" rx="2.5" /><path d="M10.5 18.5h3" /><circle cx="12" cy="6" r="0.7" fill="currentColor" />`,
   ingest: () => html`<path d="M12 3v11m-4-4 4 4 4-4" /><path d="M4 15v3.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15" />`,
   download: () => html`<path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5" /><path d="M5 19.5h14" />`,
+  projector: () => html`<rect x="3" y="8" width="18" height="9" rx="2" /><circle cx="15.5" cy="12.5" r="2.5" /><path d="M6 11.5h4M6 20l1-3m11 3-1-3M12 5V3m4 2.5L17.5 4M8 5.5 6.5 4" />`,
   upload: () => html`<path d="M12 15V4m-4.5 4.5L12 4l4.5 4.5" /><path d="M5 19.5h14" />`,
   trash: () => html`<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13" /><path d="M10 11v5.5M14 11v5.5" />`,
   eject: () => html`<path d="M5 14 12 6l7 8z" /><path d="M5 18.5h14" />`,

@@ -1,0 +1,41 @@
+/* The show view (js/show/): camera buttons, how they change, the look. Colours from the theme. */
+.show-view { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 20px; align-items: start; }
+.show-cameras, .show-controls { display: grid; gap: 12px; min-width: 0; }
+.show-view kbd { font: 600 12px/1 var(--font-numbers); padding: 4px 7px; border-radius: var(--radius-small); background: rgba(0, 0, 0, 0.55); color: #f4eee0; }
+.show-view input { accent-color: var(--color-accent); }
+.link { border: 0; background: none; padding: 0; font: inherit; color: var(--color-text); text-decoration: underline; cursor: pointer; }
+@media (hover: none) { .show-view kbd { display: none; } }
+
+.show-buttons { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 44%), 1fr)); gap: 14px 12px; }
+.show-camera button { position: relative; display: block; width: 100%; aspect-ratio: 16 / 9; padding: 0; border: 0; border-radius: var(--radius-panel); overflow: hidden; cursor: pointer; background: var(--color-raised); box-shadow: var(--panel-depth); -webkit-tap-highlight-color: transparent; }
+.show-camera img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.show-camera b { position: absolute; inset: auto 0 0; padding: 26px 12px 9px; text-align: left; font-size: 18px; font-weight: 600; background: linear-gradient(transparent, rgba(0, 0, 0, 0.8)); color: #f4eee0; }
+.show-camera b small { margin-left: 8px; font-weight: 400; font-size: 13px; }
+.show-camera kbd { position: absolute; left: 9px; top: 9px; }
+.show-camera .when { position: absolute; right: 9px; top: 9px; padding: 4px 9px; border-radius: var(--radius-small); background: #f2c230; color: #1c1500; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.show-camera.on button { box-shadow: 0 0 0 4px var(--color-playhead); }
+.show-camera.coming button { box-shadow: 0 0 0 4px #f2c230; }
+.show-camera.dark img { opacity: 0.3; }
+.show-camera label { display: inline-flex; align-items: center; gap: 6px; padding: 8px 4px 2px; color: var(--color-text-muted); font-size: 13px; cursor: pointer; }
+
+.show-keys { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.show-keys .key { justify-content: center; min-height: 54px; }
+.show-keys .auto.lit { background: var(--color-good); color: #0d1a0b; }
+.show-keys .black.lit { background: #000; color: #f4eee0; box-shadow: 0 0 0 3px var(--color-playhead); }
+.show-view .segmented { display: grid; grid-template-columns: 1fr 1fr; }
+.show-slider { display: grid; grid-template-columns: 104px minmax(0, 1fr) 40px; align-items: center; gap: 10px; font-size: 14px; }
+.show-slider output { text-align: right; font-variant-numeric: tabular-nums; color: var(--color-text-muted); }
+
+.look-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.look-head .fold { border: 0; background: none; padding: 4px 0; font: inherit; font-weight: 600; color: inherit; text-align: left; cursor: pointer; }
+.look-head small { margin-left: 6px; font-weight: 400; color: var(--color-text-muted); }
+.look-effects { display: flex; flex-wrap: wrap; gap: 6px; }
+.look-effects button { padding: 7px 13px; border: 0; border-radius: var(--radius-key); font: inherit; font-size: 14px; background: var(--color-raised); color: var(--color-text); cursor: pointer; }
+.look-effects button[aria-pressed="true"] { background: var(--color-cream); color: var(--color-well); }
+.look-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.look-filters button { display: grid; gap: 4px; padding: 0; border: 0; background: none; font: inherit; font-size: 12px; color: var(--color-text-muted); cursor: pointer; }
+.look-filters canvas { width: 100%; aspect-ratio: 16 / 9; border-radius: var(--radius-small); background: var(--color-well); display: block; }
+.look-filters button[aria-pressed="true"] { color: var(--color-text); }
+.look-filters button[aria-pressed="true"] canvas { box-shadow: 0 0 0 3px var(--color-accent); }
+
+@media (max-width: 860px) { .show-view { grid-template-columns: minmax(0, 1fr); } }

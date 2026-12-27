@@ -1,7 +1,7 @@
-# The phones' live video on its way to OBS (hub/mediamtx/mediamtx.yml). Always running: it
-# does nothing until a phone goes live.
+# LIVE's video through the hub (hub/mediamtx/mediamtx.yml). Always running: it does nothing
+# until a phone goes live or a screen shows a camera.
 [Unit]
-Description=MediaMTX: the phones' live video for OBS
+Description=MediaMTX: the live video for the show's screens
 After=network-online.target
 Wants=network-online.target
 

@@ -47,4 +47,4 @@ The installer downloads MediaMTX (MIT) and Raspberry Pi OS packages (ffmpeg, Ope
 
 ## Trademarks
 
-Raspberry Pi, Android, Chrome, Pixel, YouTube, Instagram, Logic, OBS, Casio, Blue Note and other names are their owners' trademarks, used only to say what something works with or resembles. This project is not affiliated with or endorsed by any of them. The classic filters are approximations, not Instagram's own.
+Raspberry Pi, Android, Chrome, Pixel, YouTube, Instagram, Logic, Casio, Blue Note and other names are their owners' trademarks, used only to say what something works with or resembles. This project is not affiliated with or endorsed by any of them. The classic filters are approximations, not Instagram's own.

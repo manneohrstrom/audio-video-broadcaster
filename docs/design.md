@@ -6,9 +6,9 @@ Nov 7, 2026 · @Manne
 
 ## Summary
 
-Build it as 2 camera nodes to start, scaling to 6 (Pi Zero 2 W + Camera Module 3 Wide) run by a Pi 5 as a studio hub. (This proposal originally said Pi 4; the hub turned out to be a Pi 5 Model B.) Each node has two pipelines that never run at the same time: MediaMTX for live feeds into OBS, and `rpicam-vid` with Raspberry Pi's software camera sync for offline takes.
+Build it as 2 camera nodes to start, scaling to 6 (Pi Zero 2 W + Camera Module 3 Wide) run by a Pi 5 as a studio hub. (This proposal originally said Pi 4; the hub turned out to be a Pi 5 Model B.) Each node has two pipelines that never run at the same time: MediaMTX for live feeds, and `rpicam-vid` with Raspberry Pi's software camera sync for offline takes.
 
-- **Live:** each camera serves 1080p30 H.264 on the LAN; OBS adds each one once, by a fixed URL (`cam1.local`, `cam2.local` …).
+- **Live:** each camera serves 1080p30 H.264 on the LAN; the hub chooses which one the screens in the room show.
 - **Offline:** one REC / STOP button on the hub's web page (optionally a physical button too). All cameras stay frame-locked for the whole take ([Raspberry Pi docs](https://github.com/raspberrypi/documentation/pull/4049/files)). *Phase 1 finding:* they don't always start on the same frame. In the 4-camera run one node began one frame early, so each node's start time has to be recorded rather than assumed (see Synchronisation).
 - **Ingest:** after the session, overnight if need be, the hub pulls every file onto its external drive, rewraps it to `.mov` with a shared start timecode (no re-encode), verifies it, deletes it from the camera, and leaves the take on a drive you plug into the Mac. The shared timecode lines the angles up in the editor with no manual work.
 - **Resolution ceiling is 1080p.** The Pi's hardware H.264 encoder tops out at 1920×1080, so "highest sensible" means 1080p at a high bitrate ([Raspberry Pi](https://www.raspberrypi.com/news/raspberry-pi-camera-module-more-on-video-capture/)).
@@ -18,7 +18,7 @@ Build it as 2 camera nodes to start, scaling to 6 (Pi Zero 2 W + Camera Module 3
 
 Requirements, from the brief:
 
-1. **Live mode:** every camera into OBS on the Mac over Wi-Fi at the highest sensible resolution; sources easy to find and wire up once.
+1. **Live mode:** every camera over Wi-Fi at the highest sensible resolution, for screens in the room (the brief said OBS; replaced 2026-12-27).
 2. **Offline mode:** one start/stop control; all cameras start together and stay in sync; best quality to local storage.
 3. **After a take:** files onto the Mac in as few steps as possible, then deleted from the cameras.
 4. **A Pi as the central point** is acceptable. The brief said Pi 4; the hub is a Pi 5.
@@ -26,7 +26,7 @@ Requirements, from the brief:
 Assumptions (correct any of these in review):
 
 - 2 camera nodes to start, scaling to 4 and possibly 6; sessions up to about 2 hours.
-- 30 fps throughout, matching the phones and OBS, with the shutter locked at 1/50 s; any whole multiple of 1/100 s avoids flicker from UK mains lighting.
+- 30 fps throughout, matching the phones, with the shutter locked at 1/50 s; any whole multiple of 1/100 s avoids flicker from UK mains lighting.
 - Studio audio is captured separately on your interface/DAW. The Pi cameras have no microphone.
 - Pi 5 hub on wired Ethernet; takes land on a portable exFAT drive that moves between the hub and the Mac; the Mac is wired or on 5 GHz during live sessions.
 - Everything stays on the home LAN: no cloud, no remote access, no YouTube from the hub in v1.
@@ -51,17 +51,17 @@ The sensor-mode and lens figures come from reseller pages that reproduce Raspber
 
 See the diagram in the [main README](../README.md#how-it-works).
 
-The nodes only capture; the hub owns orchestration, time and storage; the Mac only consumes. The Pi cameras' live video never passes through the hub, so a hub crash can't take them off air. *(2026-12-27, user: phones stream LIVE too. A browser page can only send, so theirs goes through a MediaMTX on the hub, repackaged and not re-encoded: without the hub the phones drop out, the Pis don't.)* The control API is plain HTTP, so a physical button, a Stream Deck or a phone shortcut can drive it later.
+The nodes only capture; the hub owns orchestration, time and storage; the Mac only consumes. Live video is passed on by a MediaMTX on the hub, repackaged and never re-encoded *(2026-12-27, user decision; before that the Pis streamed straight to OBS)*. The control API is plain HTTP, so a physical button, a Stream Deck or a phone shortcut can drive it later.
 
-## Mode A: live to OBS
+## Mode A: live, on screens in the room
 
-Each node runs [MediaMTX](https://github.com/bluenviron/mediamtx) with its built-in Raspberry Pi camera source, and OBS pulls each camera as a Media Source. This exact pairing (Zero 2 W + Camera Module 3 + MediaMTX) is reported working in the community ([Core Electronics forum](https://forum.core-electronics.com.au/t/pi-zero-w-2-camera-3-cctv/22982)).
+Each node runs [MediaMTX](https://github.com/bluenviron/mediamtx) with its built-in Raspberry Pi camera source. The first design used OBS on the Mac as the switcher; since 2026-12-27 (user decision) the hub does it:
 
-- **Finding sources:** fixed hostnames `cam1.local` … `cam6.local` (mDNS) plus DHCP reservations. You add each camera to OBS once and the scene collection keeps working across sessions. The hub page lists every URL with a copy button.
-- **Transport:** SRT by default, because its packet recovery within a fixed latency budget suits Wi-Fi; RTSP over TCP as fallback. MediaMTX serves both.
-- **Bitrate:** 1080p30 at 4–5 Mbps per camera. Six cameras at that rate is 24–30 Mbps of 2.4 GHz airtime, at or past what one channel carries in practice (my estimate), so with six the live bitrate may drop to 3–4 Mbps each. Phase 1 measures it. OBS re-encodes the programme anyway, so higher camera bitrates buy little.
-- **Latency and audio:** expect roughly 0.3–1 s of video delay (estimate). The cameras share similar delay, so one Sync Offset on the studio audio source in OBS lines it up.
-- **ISOs while live:** recorded on the OBS machine, which already captures each camera feed. The Pis don't record in live mode, which keeps their cards free for offline takes. *(2026-12-27, user decision: with "save live sessions to disk" on, what's on air is also a take: each Pi records its own stream beside MediaMTX, each phone its own full-quality capture. LIVE has priority; whatever goes wrong with the recording, LIVE goes on.)*
+- **The hub decides** which camera is on, when the next one comes and the look (`hub/hubd/show.py`). Decisions come from the hub page's show view (buttons), usually on a phone, or from the auto-cut. No page has to stay open.
+- **The screens** (`/screen`, any browser, any number) receive one camera at a time and apply the look themselves. Each change is announced with its moment, so a screen connects to the next camera beforehand and they all change together. A camera picked by hand comes about 1.2 s later.
+- **The way there:** a Pi streams RTSP over TCP to the hub's MediaMTX, only while a screen shows it and once however many screens there are; phones send WebRTC. The screens get WebRTC (`hub/hubd/relay.py`).
+- **Bitrate:** 1080p30 at 4–5 Mbps per camera.
+- **Recording:** with "save live sessions to disk" on, what's on air is also a take: each Pi records its own stream beside MediaMTX, each phone its own full-quality capture. LIVE has priority; whatever goes wrong with the recording, LIVE goes on.
 
 ## Mode B: offline synchronised recording
 
@@ -172,7 +172,7 @@ Option A is the recommendation; the others are either fallbacks if Phase 1 disap
 | B. MediaMTX for both modes, toggling recording via its API | Rejected | One pipeline is simpler, but starts snap to the next keyframe and nothing keeps the cameras frame-locked. |
 | C. NTP plus a scheduled start, no camera sync | Fallback | Aligns the first frame, then the angles drift apart over long takes. |
 | D. Custom Picamera2 agent driving the camera directly | Plan B | More telemetry and control, but more code to own. Only if the CLI route falls short in Phase 1. |
-| E. Pi hub switches and streams to YouTube itself | Out of scope for v1 | Decoding 4–5 1080p feeds, compositing and re-encoding is beyond the hub. The Pi 5 has no hardware H.264 encoder at all. OBS on the Mac is the right switcher. |
+| E. Pi hub switches and streams to YouTube itself | Out of scope for v1 | Decoding 4–5 1080p feeds, compositing and re-encoding is beyond the hub. The Pi 5 has no hardware H.264 encoder at all. *(2026-12-27: the hub does choose the camera for screens in the room, by passing on one untouched stream; it still decodes nothing.)* |
 | F. Wi-Fi vs wired cameras | Start on Wi-Fi, design for wired | Wi-Fi keeps placement free; wired is a drop-in upgrade with no software change. |
 
 ## Risks and mitigations
@@ -196,7 +196,7 @@ Four phases, each ending in something usable. Phase 1 is a go/no-go on the two r
 
 1. **Phase 1, spike (about half a day, two cameras).** Run `rpicam-vid` software sync on two nodes over Wi-Fi, film a phone stopwatch, and measure the offset at the start and after 60 minutes. Then stream from all nodes at once and measure throughput with `iperf3`.
    - Gate: under one frame of offset after an hour, and 30 Mbps of combined live traffic without drops (two nodes at 15 Mbps each, standing in for six at 5 Mbps).
-2. **Phase 2, control.** Node agent (Python, systemd), hub API and web UI (REC/STOP, LIVE, status), chrony, mDNS, Ansible provisioning for nodes and hub. You get synced takes on SD and live feeds in OBS.
+2. **Phase 2, control.** Node agent (Python, systemd), hub API and web UI (REC/STOP, LIVE, status), chrony, mDNS, Ansible provisioning for nodes and hub. You get synced takes on SD and live feeds.
 3. **Phase 3, ingest.** Pull, rewrap with timecode, verify, lazy delete, exFAT swap-drive handling (mount on demand, Eject), optional network share and Mac auto-pull. You get the full loop from the REC button to files ready to edit.
 4. **Phase 4 and after.** Calibration (replaced by setting the picture by eye, 2026-11-28) and focus help, the recording light, phones as cameras, bounce upload and automatic sync, the editor and render, and YouTube upload. What was built is described in the [main README](../README.md); what was dropped is in [release-1.0.md](release-1.0.md).
 

@@ -1186,3 +1186,20 @@ User: the phones' look in take 20261127-192905 is the one they want; the Pis loo
 - **Not checked:** sessions much longer than 20 minutes, a really full phone or card.
 - **Simpler keys (user, hubd 0.89.0):** "record LIVE too" is now "save live sessions to disk", on by default. Unticked before going live, it skips that one session and is on again after it. You start with LIVE or REC and stop with STOP, which ends LIVE and its recording together; the LIVE key only starts, and says "on air · saving". REC is off during LIVE. When the hub runs out of room, only the saving stops.
 - **Monitor (user):** a phone's panel no longer shows a file name; it says whether recordings are still on the phone.
+
+## 2026-12-27: the show, screens in the room without OBS (hubd 0.90.0)
+- **User:** used OBS only to choose which camera a projector shows to an audience; asked for a page on the hub instead, with a simple auto-cut and filters, then for any number of screens following the same cut: decisions from a page of buttons (a phone will do, no video needed), players that receive one stream each. A short delay after pressing is fine; it's mostly on auto.
+- **Built:** `show.py` (what is on, what comes next and when, the look; no page needs to stay open), `relay.py` (the hub's MediaMTX fetches a Pi's stream when a screen asks; hubd gives it the address through its API, on localhost only, because MediaMTX can't look up `.local` names), `/show/` (buttons, a still per camera every 4 s, look) and `/screen`. A first version the same day, where the laptop held every camera's stream and a second window went to the projector, was replaced.
+- **Measured on the rig** (three Pis; cam2 off, no phones, the studio dark): a camera's first picture through the hub takes 0.4-1.0 s, no slower than straight from the Pi, so a change by hand is announced 1.2 s ahead. Two screens on the Mac changed within 31 ms of each other, 1.21-1.34 s after pressing. MediaMTX used about 1 % of the hub's CPU.
+- **On the Mac** with test streams: four screens at once, every cut made on each (usually within 25 ms, at worst 0.7 s late on a busy Mac); one screen takes 30-40 % of a core; a dead camera was replaced after 7.8 s.
+- **Found on the way:** every Pi restarts its stream for about 3 s when LIVE starts (it gets its picture settings then). The show took that for the end of LIVE; it now waits for a camera that is starting. With a Pi switched off, LIVE takes about 10 s to answer (the look-up of its name).
+- **Not checked yet:** a real projector, separate computers, phones as cameras in the show, a full-length show.
+- **Tests:** hubd 292, JS 56.
+
+## 2026-12-27: OBS removed (hubd 0.91.0)
+- **User:** the show works; remove everything for OBS, and put the screen on the hub page: cutting is nearly always done from a phone and the screens run by themselves, so never both on one device.
+- **Hub page:** the show is a view in the menu bar (user: "a first-class citizen"), in the page's themes (`static/hub/js/show/`); `/show/` forwards to it. "screen" is a button on the deck. "cameras in OBS" and its dialog are gone.
+- **Code:** `live_out.py` (addresses, scene files) is gone; what the phones need of it is in `relay.py`. No `/api/obs`. SRT is off on the hub and the Pis: only OBS used it. The hub's MediaMTX now takes connections through hubd only.
+- History (phase results, the 1.0 release notes, this log) still mentions OBS.
+- **Checked:** hubd 289 tests, camnode's own, JS 56. On the rig with three Pis: LIVE, a still on every button, a press changes the screen. cam2 was off: its MediaMTX still has SRT on until the next deploy (harmless).
+- **Phones as cameras in the show:** tried by the user, works.

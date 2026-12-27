@@ -242,7 +242,7 @@ const S = {
   battery: null, lastErr: "", hidden: 0, wake: null, opfs: null, maxGapMs: 0, lastArr: null,
   exposureLocked: false,  // a tripod phone's exposure, locked for the take or LIVE (holdExposure)
   exposureLocking: null,  // the lock being measured: one at a time
-  onAir: false,           // streaming to OBS; state says what else goes on ("live" = nothing else)
+  onAir: false,           // streaming (LIVE); state says what else goes on ("live" = nothing else)
   liveRun: 0, live: null, // LIVE: which run is current, and what's going out ({width, height, fps, kbps, ...})
   liveSlow: 0,            // seconds in a row the phone was too slow to stream and record
   gaveUp: null,           // the take whose recording this phone ended for the stream's sake: not started again
@@ -820,8 +820,8 @@ async function sendLeftovers() {
   if (!S.leftoverTakes.size) S.sending = null;
 }
 
-// ---------- LIVE (user, 2026-12-27): while the hub is live, stream to OBS. WebRTC to the
-// hub's MediaMTX, which hands the same video on to OBS (hub/hubd/live_out.py). H.264 only:
+// ---------- LIVE (user, 2026-12-27): while the hub is live, stream. WebRTC to the
+// hub's MediaMTX, which hands the same video on to the show's screens (hub/hubd/relay.py). H.264 only:
 // that's what goes on without re-encoding. The size is held at the camera's: when the Wi-Fi
 // or the phone can't keep up it drops frames rather than sharpness, and the bitrate falls.
 // If the connection breaks it's made again, for as long as the hub is live.

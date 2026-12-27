@@ -1,6 +1,7 @@
-// The hub page: one instrument with four views.
+// The hub page: one instrument with five views.
 //
 //   deck     the big keys: REC, STOP, LIVE; the rig's state; one LED per camera
+//   show     what the screens in the room show: a button per camera, the auto-cut, the look
 //   monitor  every device's health, with the last 30 minutes as small charts
 //   cameras  see through every camera (a grid of stills, every 5 s); "adjust" opens a
 //            camera's focus panel: the loupe and its fixed focus (/snap, #focus: old addresses)
@@ -9,7 +10,7 @@
 // The rig's state comes from hubd every second (/api/status), the takes every 3 s
 // (/api/ingest), the health history every 10 s. The view is kept in the URL (#monitor).
 // On a wide screen (user, 2026-11-17) deck and archive sit side by side as one "studio"
-// view; monitor and cameras stay on their own.
+// view; the others stay on their own.
 import { useEffect, useState, useCallback } from "preact/hooks";
 import { html } from "shared/html.js";
 import { Icon } from "shared/icons.js";
@@ -19,7 +20,7 @@ import { Deck } from "./Deck.js";
 import { Monitor } from "./Monitor.js";
 import { Archive } from "./Archive.js";
 import { Cameras } from "./Cameras.js";
-import { ObsDialog } from "./ObsDialog.js";
+import { ShowView } from "../show/ShowView.js";
 import { QrDialog } from "./QrDialog.js";
 import { AudioDialog } from "./AudioDialog.js";
 import { DeleteTakeDialog } from "./DeleteTakeDialog.js";
@@ -31,6 +32,7 @@ import { ThemePicker } from "./ThemePicker.js";
 
 const VIEWS = [
   { id: "deck", label: "deck", icon: "deck" },
+  { id: "show", label: "show", icon: "scissors" },
   { id: "monitor", label: "monitor", icon: "scope" },
   { id: "cameras", label: "cameras", icon: "camera" },
   { id: "archive", label: "archive", icon: "cassette" },
@@ -81,7 +83,7 @@ export function App() {
   const [view, setView] = useState(viewFromHash());
   const [message, setMessage] = useState(null);           // { text, error }
   const [busy, setBusy] = useState(false);
-  const [dialog, setDialog] = useState(null);             // { kind: "qr" | "obs" | "audio" | "player" | "delete-take", ... }
+  const [dialog, setDialog] = useState(null);             // { kind: "qr" | "audio" | "player" | "delete-take", ... }
   const [unreachable, setUnreachable] = useState(false);
   const [quote] = useState(pickQuote);                    // a new one on every reload
   const [themeChoice, setThemeChoice] = useState(savedChoice);   // the grille on the plate (themes.js): "daily" or a theme
@@ -160,6 +162,7 @@ export function App() {
       <main class="view">
         ${sideBySide && html`<div class="studio"><${Deck} ...${context} /><${Archive} ...${context} /></div>`}
         ${!sideBySide && view === "deck" && html`<${Deck} ...${context} />`}
+        ${view === "show" && html`<${ShowView} ...${context} />`}
         ${view === "monitor" && html`<${Monitor} key=${theme.id} ...${context} />`}
         ${view === "cameras" && html`<${Cameras} ...${context} />`}
         ${!sideBySide && view === "archive" && html`<${Archive} ...${context} />`}
@@ -169,7 +172,6 @@ export function App() {
           <small class="plate-quote">${quote.text}${quote.by && html` <span class="plate-by">— ${quote.by}</span>`}</small></span>
       </footer>
       ${dialog && dialog.kind === "qr" && html`<${QrDialog} onClose=${() => setDialog(null)} />`}
-      ${dialog && dialog.kind === "obs" && html`<${ObsDialog} onClose=${() => setDialog(null)} />`}
       ${dialog && dialog.kind === "audio" && html`<${AudioDialog} take=${dialog.take} names=${status && status.names} onClose=${() => { setDialog(null); refreshIngest(); }} onChange=${refreshIngest} />`}
       ${dialog && dialog.kind === "delete-take" && ingest && (ingest.takes || {})[dialog.take] && html`
         <${DeleteTakeDialog} id=${dialog.take} take=${ingest.takes[dialog.take]} names=${status && status.names} onClose=${() => setDialog(null)}
@@ -178,12 +180,13 @@ export function App() {
     </div>`;
 }
 
-/** Each view key has an LED: red while recording (deck), amber when a device needs a look
+/** Each view key has an LED: red while recording (deck), green in LIVE (show), amber when a device needs a look
  *  (monitor) or takes wait for ingest (archive), green while the hub works on the archive
  *  in the background (its take cards show what), off otherwise. */
 function viewLed(id, status, ingest) {
   if (!status) return "";
   if (id === "deck") return status.state === "recording" ? "red" : "";
+  if (id === "show") return status.live ? "green" : "";
   if (id === "monitor") {
     const devices = [...Object.values(status.nodes || {}), ...Object.values(status.phones || {})];
     return devices.some(device => device.online && ((device.problems || []).length || device.slow)) ? "amber" : "";

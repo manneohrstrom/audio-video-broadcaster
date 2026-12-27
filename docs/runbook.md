@@ -15,19 +15,19 @@ For a new camera spot, or after moving one. Steps 1-4 show on the camera's card 
 8. **Role:** the **role** button on its tile: what it shows (instruments or the whole band) and the shot (wide, medium, close). The smart cut reads it; the take keeps the roles it had at REC.
 9. A short test take: no dropped frames on the card, and the take ingests.
 
-## OBS (LIVE)
+## Show (LIVE on screens in the room)
 
-- **cameras in OBS** on the deck has every camera's address to copy, and **OBS scene file**: the lot as a scene collection (OBS: Scene Collection → Import, add the file, tick it, Import, then pick "Studio cameras" in the menu). One scene per camera; other collections aren't touched. After a camera or phone is added or renamed, download and import it again.
-- **Low delay or steady** (2026-12-27): *low delay* uses OBS Browser sources (WebRTC) and is much further ahead, for a screen in the room; *steady* uses Media sources (SRT), about a second behind by eye, for a stream on poor Wi-Fi: delay the audio to match. Each has its own scene file, so OBS can keep both. A Browser source address doesn't work in a Media Source, or the other way round.
-- By hand, low delay: a Browser source, 1920×1080, the address as the URL.
-- By hand, steady: a Media Source, untick "Local File", input format `mpegts`, the address as the input. RTSP over TCP is the fallback (Pis only).
-- **Phones** (2026-12-27): LIVE starts every ready phone too, tripod and handheld. Each streams to the hub, which hands it to OBS as `srt://studio-hub.local:8890?streamid=read:phone-xxxx`; the address follows the phone's id, so it never changes. Use 5 GHz Wi-Fi. The monitor shows what each sends and whether Wi-Fi or the phone holds it back; a broken connection is made again by itself. A tripod phone locks its exposure for LIVE as for a take. Like the Pis, a phone doesn't record while LIVE; REC ends LIVE.
+- **Screens:** on each computer with a screen or projector, press **screen** on the deck (or open `studio-hub.local/screen`) and click to fill the screen. They all show the same thing. A screen opened before LIVE waits, black, and keeps its computer awake. Keep the window in view: a browser pauses a page that is covered by another window.
+- **Cutting,** usually from a phone: press LIVE on the deck, then open the **show** view: a button for each camera, with a small picture renewed about every 4 s. It says how many screens are open.
+- **Auto-cut** (on by default) changes camera between the shortest and longest shot, using the cameras ticked "in the auto-cut". Pressing a camera turns it off, and the screens change about 1.2 s later. On a keyboard: 1-9, **A** auto-cut, **B** black.
+- **The look:** the editor's filters and effects, each with a strength. (Not Beat pulse and Denoise: they need the song or the final render.)
+- **The hub runs the show:** the show view can be closed. A camera that stops sending is replaced after 5-10 s. STOP ends LIVE and the screens go black.
+- **Phones as cameras:** LIVE starts every ready phone too, tripod and handheld. Use 5 GHz Wi-Fi. The monitor shows what each sends and whether Wi-Fi or the phone holds it back; a broken connection is made again by itself. A tripod phone locks its exposure for LIVE as for a take.
 - **Save live sessions to disk** (2026-12-27): on by default, under the big keys on the deck. Untick it before going live to skip one session; it's on again after that. LIVE is then also a take: the Pis keep what they send (at 7.5 Mbit/s instead of 5), the phones record in full quality beside their stream, and the hub mic listens along. STOP ends LIVE and the take, and the take then comes in like any other. The LIVE key says whether it's saving. LIVE comes first: a camera that runs out of space, or a phone that can't do both, stops recording and stays on air (the page says which), and when the hub's card is full the take ends and LIVE goes on. A phone sends nothing but its stream while on air (uploading beside it ruined the picture), so its recording stays on the phone until LIVE is off: about 7 GB an hour; when the phone can't store any more it stops recording and stays live. (Chrome doesn't tell the page how much room is really left: it always says about 10.7 GB, so check the phone's own storage before a long session.) After LIVE, the upload arrow with a bar (deck, monitor, archive and the phone's own screen) shows each phone sending: leave them on, with the camera page open, until it's gone.
   - "phone gone": open its camera page again and it sends the rest, also after a crash or a restart.
   - "the rest is no longer on the phone": it's lost. A nearly full phone can do that: Chrome cleared three takes from a Pixel 9a at 98 % full. The page now asks Chrome to protect them, and the hub page warns when Chrome refuses, but keep some space free on the phones.
-- No picture from any phone, Pis fine: on the hub, `systemctl status mediamtx` and `journalctl -u mediamtx -n 30`.
-- **Untick "Close file when inactive"** in every camera's Media Source. Otherwise OBS closes and reopens the stream on every scene switch: one camera at a time and slow switching.
-- Use the Multiview to watch all cameras. Each extra viewer of a camera (the card's preview link, a second OBS) costs that camera a full stream on its Wi-Fi.
+- No picture on any screen, or from any phone: on the hub, `systemctl status mediamtx` and `journalctl -u mediamtx -n 30`.
+- Each extra viewer of a Pi camera (the monitor's preview link) costs that camera a full stream on its Wi-Fi. More screens don't: the hub fetches each camera once.
 
 ## STUDIO drive
 

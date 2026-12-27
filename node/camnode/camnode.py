@@ -390,7 +390,7 @@ def mediamtx_active():
 
 
 def mediamtx_ready(api):
-    """True once MediaMTX's camera path is publishing (the stream OBS reads)."""
+    """True once MediaMTX's camera path is publishing (the stream the hub reads)."""
     try:
         with urllib.request.urlopen(api + "/v3/paths/get/cam", timeout=1) as r:
             return bool(json.load(r).get("ready"))
@@ -678,7 +678,7 @@ class Agent:
             # Not under the lock: systemctl can take seconds and /status must stay responsive.
             ok, err = self._live_ctl("start" if on else "stop")
             if ok and on:
-                # Return only once the stream is up, so OBS doesn't connect to nothing.
+                # Return only once the stream is up, so nobody connects to nothing.
                 end = time.monotonic() + self.cfg["live_ready_timeout_s"]
                 while not (ready := self._live_ready()) and time.monotonic() < end:
                     time.sleep(0.25)

@@ -79,7 +79,7 @@ If a pinned package can't be found or is older than what the image came with, ch
 2. Check each picture on the *cameras* view.
 3. Record a short take, press **ingest now** in the archive, and play it back.
 
-Then do the one-off steps for phones, the editor, OBS and YouTube listed in the [main README](../README.md#installation).
+Then do the one-off steps for phones, the editor and YouTube listed in the [main README](../README.md#installation).
 
 ## Updating
 

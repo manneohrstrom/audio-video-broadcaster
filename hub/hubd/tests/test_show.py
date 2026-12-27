@@ -1,0 +1,312 @@
+"""The show: what the screens show and when (show.py), and their way to the video (relay.py)."""
+import http.server
+import json
+import os
+import random
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+import hubd  # noqa: E402
+import relay  # noqa: E402
+import show  # noqa: E402
+from test_hubd import FakeRig  # noqa: E402
+
+
+class ShowTest(unittest.TestCase):
+    def setUp(self):
+        self.now = 1000.0
+        self.on_air = {"cam1": True, "cam2": True, "cam3": True, "phone-aaaa": False}
+        self.bytes = 0
+        self.flowing = self.connected = True
+        self.path = os.path.join(tempfile.mkdtemp(), "show.json")
+        self.show = self.new()
+
+    def new(self):
+        return show.Show(self.path, self.listed, self.received, clock=lambda: self.now, rng=random.Random(1))
+
+    def listed(self):
+        return [{"id": c, "name": {"cam1": "Piano"}.get(c), "on_air": on is True, "starting": on == "starting"}
+                for c, on in self.on_air.items()]
+
+    def received(self, camera):
+        self.bytes += 1000 if self.flowing else 0
+        return self.bytes if self.connected else None
+
+    def go(self, seconds):
+        """Every camera that was on, with when it came on."""
+        seen = [(self.now, self.show.program)]
+        for _ in range(round(seconds / show.TICK_S)):
+            self.now += show.TICK_S
+            self.show.tick()
+            if self.show.program != seen[-1][1]:
+                seen.append((self.now, self.show.program))
+        return seen
+
+    def test_the_first_camera_comes_on_by_itself(self):
+        self.go(1)
+        state = self.show.state()
+        self.assertEqual(state["program"], "cam1")
+        self.assertEqual([(c["id"], c["name"]) for c in state["cameras"]], [("cam1", "Piano"), ("cam2", "cam2"), ("cam3", "cam3")])
+
+    def test_auto_cut_says_the_next_camera_ahead_and_keeps_to_the_lengths(self):
+        self.show.change({"shortest": 5, "longest": 9})
+        self.go(1)
+        planned = self.show.state()["next"]
+        seen = self.go(300)
+        self.assertEqual(seen[1][1], planned["camera"])
+        self.assertAlmostEqual(seen[1][0], planned["at"], delta=show.TICK_S)
+        lengths = [after[0] - before[0] for before, after in zip(seen[1:], seen[2:])]
+        self.assertTrue(all(5 <= length <= 9 + 2 * show.TICK_S for length in lengths), lengths)
+        self.assertEqual({camera for _, camera in seen}, {"cam1", "cam2", "cam3"})
+
+    def test_by_hand(self):
+        self.go(1)
+        state = self.show.change({"camera": "cam3"})
+        self.assertEqual((state["program"], state["auto"], state["next"]["camera"]), ("cam1", False, "cam3"))
+        self.assertAlmostEqual(state["next"]["at"] - self.now, show.LEAD_S)
+        self.assertEqual([c for _, c in self.go(100)], ["cam1", "cam3"])       # and it stays
+        with self.assertRaises(ValueError):
+            self.show.change({"camera": "phone-aaaa"})                         # not on air
+
+    def test_black_doesnt_cancel_a_camera_picked_by_hand(self):
+        self.go(1)
+        self.show.change({"camera": "cam2"})
+        self.show.change({"black": True})
+        self.go(2)
+        self.assertEqual(self.show.program, "cam2")
+
+    def test_auto_cut_waits_while_black(self):
+        self.go(1)
+        self.assertIsNone(self.show.change({"black": True})["next"])
+        self.assertEqual(len(self.go(60)), 1)
+        self.assertIsNotNone(self.show.change({"black": False})["next"])
+
+    def test_left_out_cameras_are_only_shown_by_hand(self):
+        self.show.change({"left_out": ["cam2"], "shortest": 2, "longest": 3})
+        self.assertNotIn("cam2", {c for _, c in self.go(120)})
+        self.show.change({"camera": "cam2"})
+        self.go(2)
+        self.assertEqual(self.show.program, "cam2")
+
+    def test_leaving_out_the_next_camera_picks_another_for_the_same_moment(self):
+        self.go(1)
+        planned = self.show.state()["next"]
+        changed = self.show.change({"left_out": [planned["camera"]]})["next"]
+        self.assertNotEqual(changed["camera"], planned["camera"])
+        self.assertEqual(changed["at"], planned["at"])
+
+    def test_a_camera_that_goes_off_air_is_replaced(self):
+        self.go(1)
+        self.show.change({"camera": "cam1"})
+        self.on_air["cam1"] = False
+        seen = self.go(8)
+        self.assertEqual(len(seen), 2)
+        self.assertLess(seen[1][0] - seen[0][0], show.LOST_FOR_S + show.LEAD_S + 2)
+        self.assertIn("Piano lost its picture", self.show.state()["message"])
+
+    def test_a_camera_that_stops_sending_is_replaced(self):
+        self.go(1)
+        self.show.change({"auto": False})
+        self.go(20)
+        self.assertEqual(self.show.program, "cam1")
+        self.flowing = False
+        self.now += 1
+        self.show.tick()
+        for _ in range(40):
+            self.now += show.TICK_S
+            self.show.tick()
+            if self.show.program != "cam1":
+                break
+        self.assertNotEqual(self.show.program, "cam1")
+
+    def test_a_camera_that_cant_be_fetched_is_replaced_and_later_used_again(self):
+        self.go(1)
+        self.show.change({"auto": False})
+        self.connected = False
+        self.go(1)
+        self.show.failed("cam1")
+        self.go(show.LOST_FOR_S + show.LEAD_S + 0.5)
+        self.assertNotEqual(self.show.program, "cam1")
+        self.connected = True
+        self.go(show.FAILED_FOR_S)
+        self.assertIn("cam1", self.show.taking_part())
+
+    def test_the_only_camera_stays_on_whatever_happens(self):
+        self.on_air = {"cam1": True}
+        self.go(1)
+        self.show.failed("cam1")
+        self.go(4)
+        self.assertEqual(self.show.program, "cam1")
+        self.on_air["cam2"] = True                                             # a second one: the auto-cut starts
+        self.go(8)
+        self.assertIsNotNone(self.show.state()["next"])
+
+    def test_the_pis_restart_their_streams_when_live_starts(self):
+        self.go(1)
+        self.on_air = {"cam1": "starting", "cam2": "starting", "cam3": "starting"}
+        self.show.failed("cam1")
+        self.go(3)
+        self.on_air = {"cam1": "starting", "cam2": True, "cam3": True}         # cam1 is the last one back
+        self.go(2)
+        self.on_air["cam1"] = True
+        self.go(1)
+        state = self.show.state()
+        self.assertEqual((state["program"], state["message"], len(state["cameras"])), ("cam1", "", 3))
+
+    def test_a_stream_that_never_comes_back_is_replaced(self):
+        self.go(1)
+        self.show.change({"auto": False})
+        self.on_air["cam1"] = "starting"
+        self.go(show.RESTART_FOR_S + 3)
+        self.assertNotEqual(self.show.program, "cam1")
+
+    def test_live_ends(self):
+        self.go(1)
+        self.show.change({"black": True})
+        self.on_air = {camera: False for camera in self.on_air}
+        self.go(6)
+        state = self.show.state()
+        self.assertEqual((state["program"], state["next"], state["cameras"], state["black"], state["live"]), (None, None, [], False, False))
+
+    def test_settings_survive_a_restart(self):
+        look = {"filter": "golden", "strength": 0.5, "effects": {"grain": 0.3}}
+        self.show.change({"look": look, "dissolve": True, "auto": False})
+        state = self.new().state()
+        self.assertEqual((state["look"], state["dissolve"], state["auto"]), (look, True, False))
+
+    def test_bad_choices(self):
+        for bad in ({"auto": 1}, {"shortest": 0}, {"longest": True}, {"nonsense": 1}, {"left_out": [1]},
+                    {"look": {"filter": "x"}}, {"look": {"filter": "x", "strength": 2, "effects": {}}}):
+            with self.assertRaises(ValueError):
+                self.show.change(bad)
+
+    def test_a_page_hears_at_once_and_screens_are_counted(self):
+        self.go(1)
+        version = self.show.state()["version"]
+        heard = []
+        waiting = threading.Thread(target=lambda: heard.append(self.show.wait(version, "screen-a", timeout=5)))
+        waiting.start()
+        self.show.change({"black": True})
+        waiting.join(2)
+        self.assertTrue(heard and heard[0]["black"])
+        self.go(1)
+        self.assertEqual(self.show.state()["screens"], 1)
+        self.go(show.SCREEN_SEEN_S + 1)
+        self.assertEqual(self.show.state()["screens"], 0)
+
+
+class RelayTest(unittest.TestCase):
+    """Against a stand-in for the hub's MediaMTX: its API and its WebRTC address."""
+
+    def setUp(self):
+        self.asked = asked = []
+        self.paths = paths = {}
+
+        class MediaMTX(http.server.BaseHTTPRequestHandler):
+            def answer(self, status, body=b"{}"):
+                self.send_response(status)
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                name = self.path.rsplit("/", 1)[1]
+                known = paths.get(name)
+                self.answer(200 if known else 404, json.dumps(known or {}).encode())
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                asked.append(self.path)
+                if self.path.startswith("/v3/"):
+                    paths[self.path.rsplit("/", 1)[1]] = dict(json.loads(body), ready=True, bytesReceived=7)
+                    return self.answer(200)
+                self.answer(404 if b"off air" in body else 201, b"the answer")
+
+            def log_message(self, *args):
+                pass
+
+        media = self.serve(http.server.ThreadingHTTPServer(("127.0.0.1", 0), MediaMTX))
+        self.cfg = hubd.load_config(None)
+        self.cfg.update(state_dir=tempfile.mkdtemp(), webrtc_base=media, mediamtx_api=media)
+        self.address = "10.0.0.1"
+        self.relay = relay.Relay(self.cfg, resolve=self.resolve)
+
+    def resolve(self, url):
+        if not self.address:
+            raise OSError("no such host")
+        return url.replace("cam1.local", self.address)
+
+    def serve(self, server):
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return "http://127.0.0.1:%d" % server.server_port
+
+    def test_a_pi_gets_its_path_once_and_again_when_its_address_changes(self):
+        for _ in range(2):
+            self.assertEqual(self.relay.watch("cam1", b"an offer"), b"the answer")
+        self.assertEqual(self.asked, ["/v3/config/paths/add/cam1", "/cam1/whep", "/cam1/whep"])
+        self.assertEqual(self.paths["cam1"]["source"], "rtsp://10.0.0.1:8554/cam")
+        self.address = "10.0.0.2"
+        self.relay.watch("cam1", b"an offer")
+        self.assertIn("/v3/config/paths/replace/cam1", self.asked)
+        self.address = None                            # a failed look-up doesn't interrupt anyone
+        self.assertEqual(self.relay.watch("cam1", b"an offer"), b"the answer")
+
+    def test_a_pi_nobody_can_find(self):
+        self.address = None
+        with self.assertRaises(relay.LiveError):
+            self.relay.watch("cam1", b"an offer")
+
+    def test_a_phone_needs_no_path(self):
+        self.relay.watch("phone-aaaa", b"an offer")
+        self.assertEqual(self.asked, ["/phone-aaaa/whep"])
+
+    def test_bytes(self):
+        self.assertIsNone(self.relay.received("cam1"))
+        self.relay.watch("cam1", b"an offer")
+        self.assertEqual(self.relay.received("cam1"), 7)
+
+    def test_over_http(self):
+        hub = hubd.Hub(self.cfg, nodes=FakeRig(self.cfg["nodes"]), sleep=lambda s: None)
+        hub.relay.resolve = self.resolve
+        hub.live_stills.grab = lambda url: b"\xff\xd8 " + url.encode()
+        base = self.serve(hubd.ThreadingHTTPServer(("127.0.0.1", 0), type("H", (hubd.Handler,), {"hub": hub})))
+
+        def ask(path, body=None):
+            try:
+                with urllib.request.urlopen(urllib.request.Request(base + path, data=body), timeout=5) as response:
+                    return response.status, response.read()
+            except urllib.error.HTTPError as error:
+                return error.code, error.read()
+        self.assertEqual(ask("/api/live/watch/cam1", b"an offer"), (200, b"the answer"))
+        self.assertEqual(ask("/api/live/watch/cam1", b"off air")[0], 502)
+        self.assertIn("cam1", hub.show.failed_at)
+        self.assertEqual(ask("/api/live/watch/cam99", b"an offer")[0], 400)
+        self.assertEqual(json.loads(ask("/api/show", b'{"black": true}')[1])["black"], True)
+        self.assertEqual(json.loads(ask("/api/show?after=&screen=a")[1])["black"], True)
+        self.assertEqual(ask("/api/show", b'{"camera": "cam9"}')[0], 400)
+        self.assertIn(b"cam1.local", ask("/api/show/still/cam1.jpg")[1])
+        self.assertEqual(ask("/api/show/still/phone-zzzz.jpg")[0], 404)
+        self.assertIn(b"Click to fill", ask("/screen")[1])
+        self.assertIn(b"/hub/js/main.js", ask("/show/")[1])          # forwarded to the hub page
+
+
+class StillsTest(unittest.TestCase):
+    def test_not_taken_more_often_than_every_few_seconds(self):
+        now, taken = [0.0], []
+        stills = relay.Stills({"nodes": ["cam1"], "pi_stream_url": "rtsp://%s"}, None, clock=lambda: now[0],
+                              grab=lambda url: taken.append(url) or (b"one" if len(taken) == 1 else None))
+        self.assertEqual([stills.get("cam1"), stills.get("cam1")], [b"one", b"one"])
+        self.assertEqual(len(taken), 1)
+        now[0] = 5.0
+        self.assertEqual(stills.get("cam1"), b"one")   # the camera gave nothing: the last one stays
+        self.assertEqual(len(taken), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

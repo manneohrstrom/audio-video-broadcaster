@@ -6,7 +6,7 @@ state on every poll, never by REC/STOP waiting on them:
 
 - rig starting or recording take X, phone ready  -> "rec X"
 - phone recording anything else (rig idle, other take) -> "stop"
-- LIVE on (hubd's "live" in the answer) -> it streams to OBS (live_out.py), whatever else it
+- LIVE on (hubd's "live" in the answer) -> it streams (relay.py), whatever else it
   does; "rec" with "live" still on: it records beside the stream (live_record.py), and a
   phone that had to give that up for the stream's sake ("gave_up") isn't asked again
 
@@ -58,7 +58,7 @@ class PhoneError(ValueError):
 
 
 def on_air(status):
-    """The phone is streaming to OBS, recording at the same time or not."""
+    """The phone is streaming, recording at the same time or not."""
     return status.get("state") == "live" or status.get("on_air") is True
 
 

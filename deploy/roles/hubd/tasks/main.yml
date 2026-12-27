@@ -32,13 +32,14 @@
     mode: "0644"
   loop: [audio.py, scratch.py, editor_projects.py, hand_sync.py, health_history.py, names.py, camera_tags.py, request_guard.py,
          ai_cut.py, ai_cut_place.py, ai_cut_prompts.py, footage.py, gemini.py, ai_prices.json, notify.py,
-         live_out.py, live_record.py]
+         live_record.py, relay.py, show.py]
   notify: Restart hubd
 
-- name: hubd's old rule-based cut is gone (2026-11-28, the AI cut replaced it)
+- name: Files of removed features are gone (the rule-based cut, 2026-11-28; the OBS setup, 2026-12-27)
   ansible.builtin.file:
-    path: /opt/hubd/auto_cut.py
+    path: "/opt/hubd/{{ item }}"
     state: absent
+  loop: [auto_cut.py, live_out.py, static/hub/js/components/ObsDialog.js]
   notify: Restart hubd
 
 - name: hubd recording light module

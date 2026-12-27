@@ -285,9 +285,9 @@ class LiveRecordTest(unittest.TestCase):
         self.hub.live(True)
         self.assertIsNone(self.phone(gave_up=self.hub.take["take_id"])["cmd"])
 
-    def test_a_recording_phone_counts_as_on_air_for_obs(self):
+    def test_a_recording_phone_counts_as_on_air(self):
         self.phone("recording", on_air=True)
-        phone = next(c for c in self.hub.live_cameras() if c["id"] == "phone-a1b2")
+        phone = next(c for c in self.hub.show_cameras() if c["id"] == "phone-a1b2")
         self.assertTrue(phone["on_air"])
 
 

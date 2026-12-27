@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Records a camera's LIVE stream to its SD card (user, 2026-12-27: "live plus record").
 
-LIVE comes first: MediaMTX owns the camera and streams to OBS as always, and this is only
+LIVE comes first: MediaMTX owns the camera and streams as always, and this is only
 one more viewer, on the same machine, in its own low-priority process. A full card, a slow
 card or a crash here ends the recording and never touches the stream. Standard library only.
 

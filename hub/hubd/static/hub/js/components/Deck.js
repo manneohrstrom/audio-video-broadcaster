@@ -132,8 +132,8 @@ export function Deck({ status, busy, act, openDialog, go }) {
       </div>
 
       <div class="small-keys">
+        <a class="key" href="/screen" target="_blank"><${Icon} name="projector" size=${18} />screen</a>
         <button class="key" onClick=${() => openDialog({ kind: "qr" })}><${Icon} name="phone" size=${18} />use a phone as a camera</button>
-        <button class="key" onClick=${() => openDialog({ kind: "obs" })}><${Icon} name="antenna" size=${18} />cameras in OBS</button>
       </div>
     </section>`;
 }

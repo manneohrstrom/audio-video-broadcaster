@@ -1,41 +1,37 @@
-# Managed by Ansible. The hub's live server: takes the phones' video in and hands it to OBS
-# (hub/hubd/live_out.py). It only repackages the H.264, nothing is decoded or encoded here.
+# Managed by Ansible. The hub's live server (hub/hubd/relay.py): takes the phones' video in and
+# passes every camera's on to the show's screens. It only repackages the H.264, nothing is
+# decoded or encoded here.
 #
-# In:  WebRTC. Publishing only from this machine (authInternalUsers): a phone's page sends its
-#      offer to hubd, which passes it on; the video then comes straight to UDP 8189.
-# Out: srt://studio-hub.local:8890?streamid=read:phone-xxxx
-#      http://studio-hub.local:8889/phone-xxxx/ (WebRTC, for an OBS Browser source: less delay)
+# WebRTC both ways, and only from this machine (authInternalUsers): a phone or a screen sends
+# its offer to hubd, which passes it on; the video then goes straight over UDP 8189.
 logLevel: info
 
 webrtc: true
 webrtcAddress: :8889
-# The player page's own requests only, not other websites'.
 webrtcAllowOrigins: []
 # LAN only: no STUN/TURN.
 webrtcLocalUDPAddress: :8189
 webrtcICEServers2: []
 # A phone's encoder can take a moment to give its first frame (the default 2 s was too short).
 webrtcTrackGatherTimeout: 10s
-srt: true
-srtAddress: :8890
+srt: false
 
 rtsp: false
 rtmp: false
 hls: false
 # On by default in v1.21; hangs the shutdown under systemd (see node/mediamtx/mediamtx.yml.j2).
 moq: false
-api: false
+# For hubd, on this machine only: relay.py adds a path for each Pi, with the address it has now.
+api: true
+apiAddress: 127.0.0.1:9997
 
-# Anyone on the studio network may watch (like the Pi cameras); only hubd brings phones in.
 authInternalUsers:
   - user: any
     ips: ["127.0.0.1", "::1"]
     permissions:
       - action: publish
       - action: read
-  - user: any
-    permissions:
-      - action: read
+      - action: api
 
 paths:
   # A phone's device id. A page that reconnects takes over from its old connection.

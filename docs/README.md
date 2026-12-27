@@ -7,7 +7,7 @@ New here? Start with the [main README](../README.md). The project was finished a
 | File | Read it when you want to know… |
 |---|---|
 | [`release-1.0.md`](release-1.0.md) | What 1.0 is, its known issues, and what was left out |
-| [`runbook.md`](runbook.md) | How to run the rig: mounting a camera, OBS, the drive, phones, the editor's browser setting, the recording light |
+| [`runbook.md`](runbook.md) | How to run the rig: mounting a camera, shows on screens, the drive, phones, the editor's browser setting, the recording light |
 | [`design.md`](design.md) | Why the system is built this way: hardware limits, sync, ingest, storage, risks. It began as the proposal of 2026-11-07, so some details (shutter, ingest method, number of cameras) have since moved on. |
 | [`../CLAUDE.md`](../CLAUDE.md) | The decisions that are settled, with dates. It is also the instruction file for the AI assistant used on the project. |
 | [`versions.md`](versions.md) | The pinned package versions and bundled libraries |

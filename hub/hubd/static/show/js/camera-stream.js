@@ -1,0 +1,82 @@
+// One camera's live video over WebRTC, kept going: it reconnects by itself when the picture
+// stops (Wi-Fi, a camera that restarts), for as long as it isn't closed.
+//
+// The offer goes through hubd (/api/live/watch, relay.py); the video comes from the hub's
+// live server. Whether there is a picture is counted in frames received.
+
+const PICTURE_LOST_MS = 2500;        // no new frame for this long: no picture
+const FIRST_PICTURE_MS = 5000;       // a new connection gets this long to give one
+const RETRY_MS = 700;
+
+export class CameraStream {
+  /** @param {string} id @param {() => void} onStream a new MediaStream is there */
+  constructor(id, onStream) {
+    this.id = id;
+    this.onStream = onStream;
+    /** @type {MediaStream | null} */
+    this.stream = null;
+    this.connection = null;
+    this.closed = false;
+    this.frames = 0;
+    this.lastFrameAt = 0;
+    this.startedAt = 0;
+    this.retryAt = 0;
+    this.connect();
+  }
+
+  hasPicture(now = performance.now()) { return this.lastFrameAt > 0 && now - this.lastFrameAt < PICTURE_LOST_MS; }
+
+  async connect() {
+    this.hangUp();
+    this.startedAt = performance.now();
+    this.retryAt = 0;
+    const connection = this.connection = new RTCPeerConnection();
+    const current = () => this.connection === connection && !this.closed;
+    connection.ontrack = event => {
+      if (!current()) return;
+      this.stream = event.streams[0] || new MediaStream([event.track]);
+      this.onStream();
+    };
+    try {
+      connection.addTransceiver("video", { direction: "recvonly" });
+      await connection.setLocalDescription(await connection.createOffer());
+      const response = await fetch(`/api/live/watch/${this.id}`, {
+        method: "POST", headers: { "Content-Type": "application/sdp" }, body: connection.localDescription.sdp });
+      if (!response.ok) throw new Error(`the hub answered ${response.status}`);
+      const answer = await response.text();
+      if (current()) await connection.setRemoteDescription({ type: "answer", sdp: answer });
+    } catch {
+      if (current()) this.retryAt = performance.now() + RETRY_MS;
+    }
+  }
+
+  /** Called every second or so: count frames, reconnect when they stay away. */
+  async check() {
+    const connection = this.connection;
+    if (this.closed || !connection) return;
+    const now = performance.now();
+    if (this.retryAt) {
+      if (now >= this.retryAt) this.connect();
+      return;
+    }
+    let frames = 0;
+    (await connection.getStats()).forEach(report => {
+      if (report.type === "inbound-rtp" && report.kind === "video") frames = report.framesReceived || 0;
+    });
+    if (this.connection !== connection) return;
+    if (frames > this.frames) this.lastFrameAt = now;
+    this.frames = frames;
+    if (connection.connectionState === "failed" || (now - this.startedAt > FIRST_PICTURE_MS && !this.hasPicture(now))) this.connect();
+  }
+
+  hangUp() {
+    if (this.connection) this.connection.close();
+    this.connection = null;
+    this.frames = 0;
+  }
+
+  close() {
+    this.closed = true;
+    this.hangUp();
+  }
+}
