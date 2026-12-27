@@ -72,7 +72,7 @@ function usePolling(load, ms, onError) {
 /** What the segment display says: IDLE, LIVE, REC 00:12:03, STARTING, … */
 function rigLabel(status) {
   if (!status) return "HELLO";
-  if (status.state === "recording" && status.take) return "REC " + hms(Date.now() / 1000 - status.take.recording_at);
+  if (status.state === "recording" && status.take) return (status.take.on_air ? "LIVE " : "REC ") + hms(Date.now() / 1000 - status.take.recording_at);
   if (status.state === "idle" && status.live) return "LIVE";
   return String(status.state || "?").toUpperCase();
 }

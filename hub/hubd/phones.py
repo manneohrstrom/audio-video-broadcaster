@@ -6,8 +6,9 @@ state on every poll, never by REC/STOP waiting on them:
 
 - rig starting or recording take X, phone ready  -> "rec X"
 - phone recording anything else (rig idle, other take) -> "stop"
-- LIVE on (hubd's "live" in the answer), phone ready -> it streams to OBS (live_out.py);
-  "rec" ends that first, as REC does for the Pis
+- LIVE on (hubd's "live" in the answer) -> it streams to OBS (live_out.py), whatever else it
+  does; "rec" with "live" still on: it records beside the stream (live_record.py), and a
+  phone that had to give that up for the stream's sake ("gave_up") isn't asked again
 
 So a phone that opens late, reloads, or loses Wi-Fi for a while catches up by
 itself, and phones never block or slow REC/STOP.
@@ -54,6 +55,11 @@ SNAP_WINDOW_S = 10.0           # a snapshot request stays open this long
 
 class PhoneError(ValueError):
     pass
+
+
+def on_air(status):
+    """The phone is streaming to OBS, recording at the same time or not."""
+    return status.get("state") == "live" or status.get("on_air") is True
 
 
 def find_gaps(pts_ms, nominal=NOMINAL_MS):
@@ -286,18 +292,25 @@ class Phones:
         """(action, take_id) the phone should be told, or None if it's where it should be."""
         rig_take = rig.get("take_id") if rig.get("state") in ("starting", "recording") else None
         mine = st.get("take") if st.get("state") == "recording" else None
-        if rig_take and st.get("state") in ("ready", "live"):
+        if rig_take and st.get("state") in ("ready", "live") and st.get("gave_up") != rig_take:
             return ("rec", rig_take)
         if mine and mine != rig_take:
             return ("stop", mine)
         return None
 
     def ready(self):
-        """Phones that are online and would record on the next REC (LIVE stops for it)."""
+        """Phones that are online and would record on the next REC."""
         now = self.clock()
         with self.lock:
             return sorted(n for n, p in self.phones.items()
                           if self._online(p, now) and (p["status"] or {}).get("state") in ("ready", "live"))
+
+    def recording(self, take_id):
+        """Phones that are online and recording this take now."""
+        now = self.clock()
+        with self.lock:
+            return sorted(n for n, p in self.phones.items() if self._online(p, now)
+                          and (p["status"] or {}).get("state") == "recording" and p["status"].get("take") == take_id)
 
     def phones_in(self, take_id):
         with self.lock:
@@ -328,6 +341,8 @@ class Phones:
             p.append("%s not charging (battery %s%%)" % (name, st.get("battery")))
         if st.get("visible") not in (None, "visible"):
             p.append("%s page is not in front: it may stop recording" % name)
+        if st.get("storage_kept") is False:
+            p.append("%s: Chrome may clear recordings kept on it (free up space on the phone)" % name)
         rtt = st.get("rtt_ms")
         if rtt is not None and rtt > 60:
             p.append("%s Wi-Fi slow (clock round trip %d ms)" % (name, rtt))
@@ -388,6 +403,21 @@ class Phones:
         man = self.manifest(take_id, phone)
         have = sorted(int(f[:-5]) for f in os.listdir(cdir) if f.endswith(".json")) if os.path.isdir(cdir) else []
         return {"have": have, "complete": bool(man and man.get("complete"))}
+
+    def sending(self, take_id, part):
+        """How far a recording still partly on the phone has come: {"sent": percent, "stuck": the
+        phone is gone, "held": it is on air and sends later, "lost": the phone looked, and
+        doesn't have it any more}."""
+        man, here = self.manifest(take_id, part) or {}, len(self.have(take_id, part)["have"])
+        chunks = (man.get("chunks") or 0) + len(man.get("missing_chunks") or [])   # there at the phone's STOP + not yet
+        now = self.clock()
+        with self.lock:
+            p = self.phones.get(re.sub(r"-part\d{1,2}$", "", part))
+            online = bool(p) and self._online(p, now)
+            st = (p["status"] or {}) if online else {}
+            held = on_air(st)
+            lost = st.get("state") == "ready" and st.get("leftovers_checked") is True and not st.get("sending") and not held
+        return {"sent": min(99, 100 * here // chunks) if chunks else 0, "stuck": not online, "held": held, "lost": lost}
 
     def finish(self, take_id, phone, meta):
         """phone is the part folder (phone1, phone1-2 …). The answer is the staged manifest:

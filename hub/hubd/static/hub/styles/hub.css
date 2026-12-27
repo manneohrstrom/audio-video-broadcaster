@@ -111,6 +111,9 @@ code { font-size: 13px; color: var(--color-text-muted); }
 .big-key.live.lit .key-led { background: #e9f2ff; box-shadow: 0 0 12px #cfe1ff; }
 .is-recording .big-key.rec { box-shadow: 0 5px 0 var(--rec-edge), 0 0 40px rgba(232, 50, 43, 0.35); }
 
+.record-too { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; cursor: pointer; }
+.record-too input { width: 20px; height: 20px; margin: 0; accent-color: var(--color-signal); }
+.record-too small { flex-basis: 100%; padding-left: 30px; opacity: 0.75; }
 .device-leds { display: flex; flex-wrap: wrap; gap: 8px; }
 .device-led {
   display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; min-height: 40px; border: 0; cursor: pointer;
@@ -175,6 +178,22 @@ code { font-size: 13px; color: var(--color-text-muted); }
 .meter { display: inline-block; width: 48px; height: 4px; border-radius: 2px; background: var(--color-line); overflow: hidden; }
 .meter i { display: block; height: 100%; background: var(--color-lcd); }
 .meter.wide { display: block; width: 100%; height: 8px; border-radius: 4px; background: var(--color-well); }
+.sending { display: inline-flex; align-items: center; gap: 8px; vertical-align: middle; color: var(--color-lcd); font-size: 13px; font-variant-numeric: tabular-nums; }
+.sending .meter { width: 72px; height: 7px; border-radius: 4px; }
+.sending .meter i { background: currentColor; transition: width 600ms; }
+.sending:not(.held):not(.stuck) .icon, .sending:not(.held):not(.stuck) > svg { animation: lift 1.1s ease-in-out infinite; }
+.sending.held { color: var(--color-text-dim); }
+.sending.stuck { color: var(--color-warning); }
+.sending small { font-size: 12px; opacity: 0.85; }
+.device-led .sending .meter { width: 48px; }
+.sending-all { display: grid; gap: 6px; padding: 12px 16px; border-radius: var(--radius); background: var(--color-panel); }
+.sending-all .sending { display: flex; font-size: 15px; }
+.sending-all .sending .meter { flex: 1; height: 10px; border-radius: 5px; }
+.sending-all p { margin: 0; font-weight: 500; }
+.sending-list { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 6px 0 0; }
+.sending-list span { white-space: normal; }
+@keyframes lift { 0%, 100% { transform: translateY(1px); } 50% { transform: translateY(-2px); } }
+@media (prefers-reduced-motion: reduce) { .sending > svg, .sending .icon { animation: none !important; } }
 .spinner { width: 10px; height: 10px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; display: inline-block; animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .plays { display: flex; flex-wrap: wrap; gap: 6px; }

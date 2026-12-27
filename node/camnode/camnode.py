@@ -2,7 +2,9 @@
 """camnode: camera node agent (Phase 2).
 
 Owns the camera on one node: live mode (MediaMTX via systemd) or offline takes
-(rpicam-vid with software sync). Serves a small JSON API for the hub.
+(rpicam-vid with software sync). LIVE can be recorded too (live_recorder.py, a viewer of the
+stream in a process of its own): LIVE comes first, so nothing about that recording may stop
+or change the stream. Serves a small JSON API for the hub.
 Standard library only. Config: /etc/camnode/config.json (rendered by Ansible).
 """
 import hashlib
@@ -18,7 +20,7 @@ import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.10.0"
+VERSION = "0.11.0"
 NOMINAL_MS = 1000.0 / 30
 TAKE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 WC_RE = re.compile(rb'"FrameWallClock":\s*(\d+)')
@@ -40,6 +42,8 @@ DEFAULT_CONFIG = {
     "min_free_gb": 2.0,
     "live_ready_timeout_s": 20,
     "mediamtx_api": "http://127.0.0.1:9997",
+    "live_recorder": [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "live_recorder.py")],
+    "live_record_bitrate": 7500000,     # the stream's while it's recorded too (LIVE alone: mediamtx.yml)
     # Green ACT LED as a recording light. Empty string disables it. Needs the
     # udev rule from node/udev/ (trigger and brightness writable by group video).
     "led_path": "/sys/class/leds/ACT",
@@ -136,6 +140,13 @@ def mediamtx_patch(api, params):
                                  data=json.dumps(params).encode(), headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=5) as r:
         r.read()
+
+
+def mediamtx_bitrate(api):
+    with urllib.request.urlopen(api + "/v3/config/paths/get/cam", timeout=5) as r:
+        return json.load(r)["rpiCameraBitrate"]
+
+
 META_KEYS = ("AnalogueGain", "DigitalGain", "ColourGains", "ColourTemperature", "Lux", "ExposureTime")
 
 
@@ -252,13 +263,45 @@ def write_json_atomic(path, obj):
     os.replace(tmp, path)
 
 
+def cut_to_last_mark(take_dir):
+    """A recording of LIVE that broke off (killed, card full, power gone): cut video.h264 and
+    video.pts back to the last point where both are complete (video.marks, one a second), so
+    the hub finds a time for every frame."""
+    video, times = os.path.join(take_dir, "video.h264"), os.path.join(take_dir, "video.pts")
+    try:
+        size = os.path.getsize(video)
+        with open(times) as f:
+            lines = [line for line in f.read().split("\n")[1:-1] if line]     # whole lines only
+        with open(os.path.join(take_dir, "video.marks")) as f:
+            marks = [tuple(map(int, line.split())) for line in f.read().split("\n")[:-1]]
+    except (OSError, ValueError):
+        return
+    good = [m for m in marks if m[0] <= len(lines) and m[1] <= size]
+    frames, length = good[-1] if good else (0, 0)
+    os.truncate(video, length)
+    write_pts(times, [float(line) for line in lines[:frames]])
+
+
+def recorded_live_meta(take_dir, pts):
+    """What scan_metadata gives for a take, for a recording of LIVE (recorder.json)."""
+    try:
+        with open(os.path.join(take_dir, "recorder.json")) as f:
+            first = json.load(f).get("first_frame_wallclock_ns")
+    except (OSError, ValueError):
+        first = None
+    return {"frames": len(pts or []), "first_wc_ns": first,
+            "last_wc_ns": first + int(pts[-1] * 1e6) if first and pts else None, "sensor_ts_ns": []}
+
+
 def build_manifest(take_dir, take, exit_code, stop_reason):
-    """Assemble manifest.json content from the files rpicam-vid left behind."""
-    meta = scan_metadata(os.path.join(take_dir, "metadata.json")) or {
-        "frames": 0, "first_wc_ns": None, "last_wc_ns": None, "sensor_ts_ns": []}
+    """Assemble manifest.json content from the files rpicam-vid (or live_recorder.py) left behind."""
     pts_path = os.path.join(take_dir, "video.pts")
     pts = parse_pts(pts_path)
-    pts_source = "save-pts"
+    on_air = bool(take.get("on_air"))
+    meta = recorded_live_meta(take_dir, pts) if on_air else scan_metadata(
+        os.path.join(take_dir, "metadata.json")) or {
+        "frames": 0, "first_wc_ns": None, "last_wc_ns": None, "sensor_ts_ns": []}
+    pts_source = "live-stream" if on_air else "save-pts"
     if pts is None or (meta["frames"] and len(pts) < meta["frames"]):
         # rpicam-vid writes --save-pts only at exit; the exit crash can lose it.
         rebuilt = pts_from_sensor_ts(meta["sensor_ts_ns"])
@@ -269,7 +312,7 @@ def build_manifest(take_dir, take, exit_code, stop_reason):
             pts_source = "missing"
     pts = pts or []
     sizes = {}
-    for name in ("video.h264", "video.pts", "metadata.json", "rpicam.log"):
+    for name in ("video.h264", "video.pts", "metadata.json", "rpicam.log", "recorder.json"):
         p = os.path.join(take_dir, name)
         if os.path.exists(p):
             sizes[name] = os.path.getsize(p)
@@ -286,6 +329,8 @@ def build_manifest(take_dir, take, exit_code, stop_reason):
         "sync_difference_us": take.get("sync_difference_us"),
         "stopped_at": take.get("stopped_at"),
         "stop_reason": stop_reason,
+        "on_air": on_air,                           # recorded from LIVE
+        "ended_early": take.get("ended_early"),     # why, when the camera stopped by itself
         "first_frame_wallclock_ns": meta["first_wc_ns"],
         "last_frame_wallclock_ns": meta["last_wc_ns"],
         "frames": len(pts),
@@ -440,13 +485,15 @@ class Busy(Exception):
 
 class Agent:
     def __init__(self, cfg, probe=probe_system, live_active=mediamtx_active,
-                 live_ctl=mediamtx_ctl, live_ready=None, live_patch=None):
+                 live_ctl=mediamtx_ctl, live_ready=None, live_patch=None, live_bitrate=None):
         self.cfg = cfg
         self.led = StatusLed(cfg.get("led_path"))
         self.lock = threading.RLock()
         self.proc = None
         self.take = None          # dict while armed/recording/stopping
         self.state = "idle"       # idle | switching | armed | recording | stopping
+        self.live_take = None     # dict while LIVE is recorded too; state stays "idle" (mode "live")
+        self.live_proc = None     # its live_recorder.py
         self.last_error = None
         self.last_take = None     # manifest of the most recent take
         self.still_proc = None    # rpicam-still while a snapshot runs
@@ -455,6 +502,7 @@ class Agent:
         self._live_ctl = live_ctl
         self._live_ready = live_ready or (lambda: mediamtx_ready(cfg["mediamtx_api"]))
         self._live_patch = live_patch or (lambda params: mediamtx_patch(cfg["mediamtx_api"], params))
+        self._live_bitrate = live_bitrate or (lambda: mediamtx_bitrate(cfg["mediamtx_api"]))
         self._sys = {}
         self._sys_at = 0
         os.makedirs(cfg["takes_dir"], exist_ok=True)
@@ -482,6 +530,9 @@ class Agent:
             if os.path.isfile(info) and not os.path.exists(os.path.join(d, "manifest.json")):
                 with open(info) as f:
                     take = json.load(f)
+                if take.get("on_air"):
+                    cut_to_last_mark(d)
+                    take["ended_early"] = "the camera restarted"
                 man = build_manifest(d, take, None, "recovered-after-agent-restart")
                 write_json_atomic(os.path.join(d, "manifest.json"), man)
                 self.last_take = man
@@ -538,7 +589,7 @@ class Agent:
         recorded. Returns the deleted ids."""
         deleted = []
         with self.lock:
-            current = self.take["take_id"] if self.take else None
+            current = (self.take or self.live_take or {}).get("take_id")
             for n in sorted(os.listdir(self.cfg["takes_dir"])):
                 if n == current or not os.path.isfile(os.path.join(self.take_dir(n), "verified.json")):
                     continue
@@ -554,7 +605,7 @@ class Agent:
         if not TAKE_ID_RE.match(take_id or ""):
             raise ValueError("bad take_id")
         with self.lock:
-            if self.take and self.take["take_id"] == take_id:
+            if take_id in [t["take_id"] for t in (self.take, self.live_take) if t]:
                 raise Busy("take %s is being recorded" % take_id)
             d = self.take_dir(take_id)
             if not os.path.isdir(d):
@@ -606,6 +657,8 @@ class Agent:
                         "elapsed_s": round(max(elapsed, 0), 1),
                         "frames_est": int(max(elapsed, 0) * 30),
                         "frames": gc.frames, "dropped_so_far": gc.dropped, "gaps_so_far": gc.gaps}
+            elif self.live_take:
+                take = self.live_take_status()
             return {"camera": self.cfg["host"], "agent_version": VERSION,
                     "mode": self.mode(), "take": take, "last_error": self.last_error,
                     "last_take": _summary(self.last_take), "time_ns": time.time_ns(),
@@ -614,6 +667,8 @@ class Agent:
 
     # -- live
     def live(self, on):
+        if not on and self.live_take:
+            self.stop_live_recording()
         with self.lock:
             if self.state != "idle":
                 raise Busy("camera is %s" % self.state)
@@ -635,6 +690,125 @@ class Agent:
         if on and not ready:
             raise RuntimeError("live stream not ready after %ss" % self.cfg["live_ready_timeout_s"])
         return self.mode()
+
+    # -- recording LIVE (user, 2026-12-27: LIVE has priority, the recording is a bonus)
+    def record_live(self, take_id, settings=None):
+        """Record the running stream as take_id. The camera stays MediaMTX's: whatever goes
+        wrong here ends the recording only."""
+        if not TAKE_ID_RE.match(take_id or ""):
+            raise ValueError("bad take_id")
+        with self.lock:
+            if self.state != "idle" or not self._live_active():
+                raise Busy("live mode is off")
+            if self.live_take:
+                raise Busy("LIVE is being recorded already")
+            if self.free_gb() < self.cfg["min_free_gb"]:
+                raise Busy("only %.1f GB free" % self.free_gb())
+            d = self.take_dir(take_id)
+            if os.path.exists(d):
+                raise Busy("take %s already exists" % take_id)
+            os.makedirs(d)
+            bitrate = self.raise_live_bitrate()
+            take = {"camera": self.cfg["host"], "take_id": take_id, "role": "live", "on_air": True,
+                    "settings": dict(self.cfg["settings"], **(settings or {}), bitrate=bitrate[0]),
+                    "armed_at": time.time_ns()}
+            write_json_atomic(os.path.join(d, "take.json"), take)
+            take.update(dir=d, report={}, usual_bitrate=bitrate[1], done=threading.Event())
+            with open(os.path.join(d, "recorder.log"), "w") as log:
+                self.live_proc = subprocess.Popen(
+                    self.cfg["live_recorder"] + ["--out", d, "--reserve-gb", str(self.cfg["min_free_gb"])],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=log, text=True, errors="replace")
+            self.live_take, self.last_error = take, None
+            self.led.set("recording")
+            threading.Thread(target=self._watch_live, args=(self.live_proc, take), daemon=True).start()
+        return {"take_id": take_id, "state": "recording"}
+
+    def raise_live_bitrate(self):
+        """(bitrate now, what it was) of the stream: more for a recording than for LIVE alone.
+        Changes without a gap in the stream. Failing is fine: it's recorded as it is."""
+        usual = None
+        try:
+            usual = int(self._live_bitrate())
+            wanted = max(usual, self.cfg["live_record_bitrate"])
+            self._live_patch({"rpiCameraBitrate": wanted})
+            return wanted, usual
+        except Exception as e:  # noqa: BLE001 - LIVE goes on as it was
+            sys.stderr.write("live bitrate: %s\n" % e)
+            return usual, usual
+
+    def _watch_live(self, proc, take):
+        """Follows the recorder to its end, asked for or not, and finishes the take."""
+        for line in proc.stdout:
+            try:
+                take["report"] = json.loads(line)
+            except ValueError:
+                pass
+        rc = proc.wait()
+        proc.stdout.close()
+        try:
+            self._finish_live_take(take, rc)
+        except Exception as e:  # noqa: BLE001 - e.g. a full card; recover_incomplete tries again later
+            self.last_error = "recording of LIVE not finished: %s" % e
+        with self.lock:
+            self.live_take = self.live_proc = None
+            self.led.set(self.state)
+        try:
+            if take["usual_bitrate"] and self._live_active():
+                self._live_patch({"rpiCameraBitrate": take["usual_bitrate"]})
+        except Exception as e:  # noqa: BLE001
+            sys.stderr.write("live bitrate: %s\n" % e)
+        take["done"].set()
+
+    def _finish_live_take(self, take, rc):
+        report, d = take["report"], take["dir"]
+        if report.get("ended") != "stop":
+            why = {"card-full": "its card is full", "card-error": "its card failed",
+                   "stream-ended": "the live stream was interrupted"}.get(report.get("ended"), "the recorder crashed")
+            if "stopped_at" not in take or report.get("ended") in ("card-full", "card-error"):
+                take["ended_early"] = why
+                self.last_error = "stopped recording LIVE: %s" % why
+            cut_to_last_mark(d)
+        flush_to_card(d)
+        man = build_manifest(d, take, 0 if report.get("ended") else rc, report.get("ended") or "recorder-crashed")
+        write_json_atomic(os.path.join(d, "manifest.json"), man)
+        self.last_take = man
+        threading.Thread(target=self._hash_off_air, args=(d,), daemon=True).start()
+
+    def _hash_off_air(self, d, every_s=5):
+        """The checksum reads the whole recording back from the card: not while LIVE is on."""
+        while self._live_active():
+            time.sleep(every_s)
+        if os.path.isdir(d):                    # not deleted meanwhile
+            self._hash(d)
+
+    def stop_live_recording(self, take_id=None):
+        """End the recording, not LIVE. Returns its manifest, also when it ended by itself before."""
+        with self.lock:
+            take, proc = self.live_take, self.live_proc
+            if take:
+                take["stopped_at"] = time.time_ns()
+        if take:
+            proc.send_signal(signal.SIGINT)
+            if not take["done"].wait(self.cfg["stop_timeout_s"]):
+                proc.kill()
+                take["done"].wait(self.cfg["stop_timeout_s"])
+        wanted = take_id or (take or {}).get("take_id")
+        if not wanted or not TAKE_ID_RE.match(wanted):
+            raise Busy("LIVE isn't being recorded")
+        try:
+            with open(os.path.join(self.take_dir(wanted), "manifest.json")) as f:
+                return json.load(f)
+        except OSError:
+            raise Busy("no recording of LIVE %s" % wanted)
+
+    def live_take_status(self):
+        t, r = self.live_take, self.live_take["report"]
+        first = r.get("first_frame_wallclock_ns")
+        elapsed = max(time.time() - first / 1e9, 0) if first else 0
+        return {"take_id": t["take_id"], "role": "live", "on_air": True, "sync_difference_us": None,
+                "first_frame_wallclock_ns": first, "elapsed_s": round(elapsed, 1),
+                "frames_est": int(elapsed * 30), "frames": r.get("frames", 0),
+                "dropped_so_far": r.get("dropped", 0), "gaps_so_far": r.get("gaps", 0)}
 
     # -- live settings (Track B)
     def live_settings(self, settings):
@@ -860,7 +1034,7 @@ def _summary(man):
         return None
     keys = ("take_id", "frames", "duration_s", "dropped_frames", "exit_code", "pts_source",
             "sync_difference_us",
-            "first_frame_wallclock_ns", "stop_reason")
+            "first_frame_wallclock_ns", "stop_reason", "on_air", "ended_early")
     return {k: man.get(k) for k in keys}
 
 
@@ -929,6 +1103,11 @@ class Handler(BaseHTTPRequestHandler):
             m = re.match(r"^/takes/([^/]+)/delete$", self.path)
             if m:
                 return self._send(200, a.delete_take(m.group(1)))
+            if self.path == "/live/record/start":
+                b = self._body()
+                return self._send(200, a.record_live(b.get("take_id"), b.get("settings")))
+            if self.path == "/live/record/stop":
+                return self._send(200, a.stop_live_recording(self._body().get("take_id")))
             if self.path == "/live/settings":
                 return self._send(200, a.live_settings(self._body().get("settings")))
             if self.path in ("/live/start", "/live/stop"):
@@ -961,6 +1140,11 @@ def main():
         if a.state in ("armed", "recording"):
             try:
                 a.stop()   # never leave a take without a manifest
+            except Exception:  # noqa: BLE001
+                pass
+        if a.live_take:
+            try:
+                a.stop_live_recording()
             except Exception:  # noqa: BLE001
                 pass
         a.led.restore()

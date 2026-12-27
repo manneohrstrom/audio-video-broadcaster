@@ -30,6 +30,7 @@ import camera_tags  # noqa: E402
 import gemini  # noqa: E402
 import lamp  # noqa: E402
 import live_out  # noqa: E402
+import live_record  # noqa: E402
 import names  # noqa: E402
 import notify  # noqa: E402
 import phones  # noqa: E402
@@ -39,7 +40,7 @@ import scratch  # noqa: E402
 import editor_projects  # noqa: E402
 import health_history  # noqa: E402
 
-VERSION = "0.87.0"
+VERSION = "0.88.0"
 LOOK_TABLE_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")         # a colour table's file name
 YOUTUBE_CHANNEL_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")   # a channel login's file name
 SHOT_LINGER_S = 1.5         # the camera icon stays on this long after a still
@@ -310,7 +311,7 @@ def take_summary(take_id, manifests, errors, limit_us=1000):
     for name, m in sorted(manifests.items()):
         cams[name] = {k: m.get(k) for k in ("frames", "duration_s", "dropped_frames", "exit_code",
                                             "pts_source", "sync_role", "first_frame_wallclock_ns",
-                                            "sync_difference_us")}
+                                            "sync_difference_us", "ended_early")}
         if m.get("first_frame_wallclock_ns"):
             wcs.append(m["first_frame_wallclock_ns"])
     frames = [c["frames"] for c in cams.values() if c["frames"] is not None]
@@ -324,7 +325,7 @@ def take_summary(take_id, manifests, errors, limit_us=1000):
         "frame_count_spread": (max(frames) - min(frames)) if frames else None,
         "dropped_frames_total": sum(c["dropped_frames"] or 0 for c in cams.values()),
         "all_clean": (not errors and not warn
-                      and all(exit_ok(c) and not c["dropped_frames"] for c in cams.values())),
+                      and all(exit_ok(c) and not c["dropped_frames"] and not c["ended_early"] for c in cams.values())),
     }
 
 
@@ -422,6 +423,10 @@ class Hub:
         # The ready phones stream to OBS too while this is on. None until the cameras have
         # answered once: after a hubd restart during LIVE it's taken over from them.
         self.phones_live = None
+        # The Pis that should be on air: one that restarts during LIVE is put back (keep_live).
+        # None until the first poll, like phones_live.
+        self.nodes_live, self.relive_at = None, {}
+        self.record_too = live_record.Switch(os.path.join(cfg["state_dir"], "live_record.json"))
         self.names = names.Names(os.path.join(cfg["state_dir"], "names.json"))   # user's names: cameras, takes
         # What each camera shows (docs/ai-cut-plan.md): current ones, and per take.
         self.tags = camera_tags.CameraTags(os.path.join(cfg["state_dir"], "camera_tags.json"))
@@ -495,7 +500,8 @@ class Hub:
             for n, st in results:
                 self._record(n, st)
             if self.phones_live is None:
-                self.phones_live = any((st or {}).get("mode") == "live" for st in self.status.values())
+                self.nodes_live = {n for n, st in self.status.items() if (st or {}).get("mode") == "live"}
+                self.phones_live = bool(self.nodes_live)
             self._adopt()
 
     def _record(self, n, st):
@@ -522,17 +528,19 @@ class Hub:
                 return
             # Fresh answers only: a status kept through missed polls may predate a STOP.
             active = {n: st["take"] for n, st in self.status.items()
-                      if st and not self.misses[n] and st.get("mode") in ("armed", "recording") and st.get("take")}
+                      if st and not self.misses[n] and st.get("take")
+                      and (st.get("mode") in ("armed", "recording") or st["take"].get("on_air"))}
             if not active:
                 return
             take_id = max(t["take_id"] for t in active.values())
             names = [n for n in self.cfg["nodes"] if n in active and active[n]["take_id"] == take_id]
-            server = next((n for n in names if active[n].get("role") == "server"), names[0])
+            on_air = any(active[n].get("on_air") for n in names)
+            server = None if on_air else next((n for n in names if active[n].get("role") == "server"), names[0])
             wc = [active[n].get("first_frame_wallclock_ns") for n in names]
             wc = [w for w in wc if w]
             self.take = {"take_id": take_id, "nodes": names, "server": server, "started_at": None,
                          "recording_at": min(wc) / 1e9 if wc else self.clock(),
-                         "sync_warnings": [], "adopted": True}
+                         "sync_warnings": [], "adopted": True, "on_air": on_air}
             self.state = "recording"
             self.message = "Hub restarted during take %s; it is still recording." % take_id
             self.scratch.start(take_id)         # late: from now on only
@@ -574,12 +582,15 @@ class Hub:
             with self.lock:
                 statuses = dict(self.status)
             self.history.maybe_record(self.health, statuses)
+            self.keep_live()
+            self.check_on_air()
             self.check_budget()
             stop.wait(max(0.1, self.cfg["poll_s"] - (time.monotonic() - t)))
 
     def snapshot(self):
         with self.lock:
-            return {"hub_version": VERSION, "state": self.state, "live": self.is_live(), "take": self.take, "hub": self.health,
+            return {"hub_version": VERSION, "state": self.state, "live": self.is_live(),
+                    "record_too": self.record_too.on, "take": self.take, "hub": self.health,
                     "message": self.message, "sync_server": self.cfg["sync_server"],
                     "nodes": {n: {"online": self.status[n] is not None, "status": self.status[n],
                                   "last_seen": self.seen[n], "shooting": self.is_shooting(n),
@@ -610,7 +621,7 @@ class Hub:
         with self.lock:
             nodes = {n: {"online": st is not None, "on_air": (st or {}).get("mode") == "live"}
                      for n, st in self.status.items()}
-        connected = {n: {"online": p["online"], "on_air": p["online"] and p["status"].get("state") == "live"}
+        connected = {n: {"online": p["online"], "on_air": p["online"] and phones.on_air(p["status"])}
                      for n, p in self.phones.snapshot(None).items()}
         return live_out.cameras(nodes, connected, self.names.all()["cameras"], self.cfg["hub_host"])
 
@@ -668,8 +679,9 @@ class Hub:
             take = dict(self.take or {}) if self.state == "recording" else None
             status = dict(self.status)
         elapsed = max(0.0, self.clock() - take["recording_at"]) if take else 0.0
+        on_air = bool((take or {}).get("on_air"))
         if names is None:
-            names = take["nodes"] if take else [n for n in self.cfg["nodes"] if status[n] is not None]
+            names = [n for n in take["nodes"] if n not in take.get("stopped_early", {})] if take else [n for n in self.cfg["nodes"] if status[n] is not None]
         if phone_names is None:
             phone_names = set(self.phones.ready())
             if take:
@@ -683,11 +695,11 @@ class Hub:
             pis[n] = (free * 1e9 if free is not None else None, rate)
         ph = {}
         if phone_names:
-            up = self.phones.uploaded.get(take["take_id"]) if take else None
+            up = self.phones.uploaded.get(take["take_id"]) if take and not on_air else None
             total = budget.measured_rate(up, elapsed, len(phone_names) * b["phone_mbps"] * budget.MBPS)
             ph = {n: total / len(phone_names) for n in phone_names}
         r = budget.limits(hub_free * 1e9 if hub_free is not None else None, b["hub_reserve_gb"] * 1e9,
-                          pis, ph, elapsed, b["node_reserve_gb"] * 1e9)
+                          pis, ph, elapsed, b["node_reserve_gb"] * 1e9, uploads_later=on_air)
         r.update(cameras=len(pis), phones=len(ph),
                  warn=r["remaining_s"] is not None and r["remaining_s"] <= b["warn_s"])
         drive_free, waiting = self.drive_waiting((take or {}).get("take_id"))
@@ -734,21 +746,34 @@ class Hub:
             log("record-time estimate failed: %s" % e)
             return
         with self.lock:
-            due = (self.state == "recording" and self.cfg["budget"]["auto_stop"]
-                   and r["remaining_s"] is not None and r["remaining_s"] <= 0)
+            out = (live_record.out_of_room(r, self.clock() - self.take["recording_at"]) if (self.take or {}).get("on_air")
+                   else r["remaining_s"] is not None and r["remaining_s"] <= 0)
+            due = self.state == "recording" and self.cfg["budget"]["auto_stop"] and out
             take_id = (self.take or {}).get("take_id")
         if due:
-            log("take %s: storage limit reached (%s), stopping" % (take_id, r["limited_by"]))
-            self.spawn(self._auto_stop, take_id, r["limited_by"])
+            by = "hub" if (self.take or {}).get("on_air") else r["limited_by"]
+            log("take %s: storage limit reached (%s), stopping" % (take_id, by))
+            self.spawn(self._auto_stop, take_id, "%s was out of recording space" % ("the hub" if by == "hub" else by))
 
-    def _auto_stop(self, take_id, by):
+    def check_on_air(self):
+        """Every poll: an on-air take that no camera records any more ends; LIVE goes on."""
+        try:
+            over = live_record.check(self)
+        except Exception as e:  # noqa: BLE001 - never breaks polling, and LIVE doesn't depend on it
+            log("on-air take check failed: %s" % e)
+            return
+        if over:
+            self.spawn(self._auto_stop, self.take["take_id"], "every camera had stopped recording")
+
+    def _auto_stop(self, take_id, why):
+        with self.lock:
+            on_air = (self.take or {}).get("on_air")
         try:
             self.stop()
         except Refused:
             return          # already stopping or stopped
         with self.lock:
-            self.message = ("Take %s stopped automatically: %s was out of recording space."
-                            % (take_id, "the hub" if by == "hub" else by))
+            self.message = "Take %s stopped automatically: %s.%s" % (take_id, why, " LIVE goes on." if on_air else "")
 
     # -- per-camera settings kept on the hub, sent with every arm and snapshot (Track B)
     # The IMX708's analogue gain stops at 16; above that the camera makes up the rest with
@@ -920,6 +945,8 @@ class Hub:
         if not self.op_lock.acquire(blocking=False):
             raise Refused(["another operation is in progress"])
         try:
+            if names is None and self.record_too.on and self.is_live():
+                return self._rec_live()
             with self.holding_cameras():
                 return self._rec(names)
         except (Refused, NodeError) as e:
@@ -928,6 +955,12 @@ class Hub:
             raise
         finally:
             self.op_lock.release()
+
+    def _rec_live(self):
+        try:
+            return live_record.start(self)
+        except ValueError as e:
+            raise Refused(["LIVE isn't recorded: %s" % e])
 
     def _rec(self, names, attempt=1, missing_before=None, restarts=None):
         """names=None (the REC button): every camera that is online; offline ones
@@ -964,6 +997,7 @@ class Hub:
         with self.lock:
             self.state = "starting"
             self.phones_live = False                # the phones record this take instead
+            self.nodes_live = set()
             self.take = {"take_id": take_id, "nodes": names, "server": server,
                          "started_at": self.clock(), "missing": missing,
                          "limit_s": bud["total_s"],
@@ -1030,6 +1064,43 @@ class Hub:
             self.lamp.alert("out of sync: %s" % "; ".join(off))
         return result
 
+    RELIVE_EVERY_S = 30
+
+    def keep_live(self):
+        """Every poll: a Pi that restarted during LIVE (power, a crash) goes back on air. Its
+        recording doesn't start again: LIVE is what matters (user, 2026-12-27)."""
+        with self.lock:
+            now = self.clock()
+            for n in sorted(self.nodes_live or ()):
+                st = self.status[n]
+                if (st and not self.misses[n] and st.get("mode") == "idle"
+                        and now - self.relive_at.get(n, 0) >= self.RELIVE_EVERY_S):
+                    self.relive_at[n] = now
+                    self.spawn(self._relive, n)
+
+    def _relive(self, n):
+        if not self.op_lock.acquire(blocking=False):
+            return                                  # REC, STOP or LIVE is at it: next time
+        try:
+            if n not in self.nodes_live:            # LIVE went off meanwhile
+                return
+            log("%s fell off air: putting it back" % n)
+            self.nodes.post(n, "/live/start", timeout=25)
+            self.push_live(n)
+        except Exception as e:  # noqa: BLE001 - tried again
+            log("%s not back on air: %s" % (n, e))
+        finally:
+            self.op_lock.release()
+
+    def _end_on_air_take(self, take):
+        """Before LIVE goes off. Whatever happens, LIVE can be switched off."""
+        try:
+            self._stop_all(take["nodes"])
+        except Exception as e:  # noqa: BLE001
+            log("take %s: STOP before LIVE off failed: %s" % (take["take_id"], e))
+            with self.lock:
+                self.state, self.take = "idle", None
+
     # -- STOP
     def stop(self):
         if not self.op_lock.acquire(timeout=60):
@@ -1050,13 +1121,18 @@ class Hub:
         # Only nodes that are mid-take; a node that never armed has nothing to stop.
         self.poll_once()
         with self.lock:
-            active = [n for n in names if (self.status[n] or {}).get("mode") in ("armed", "recording")]
-        manifests, errors = self._parallel(active, lambda n: self.nodes.post(n, "/take/stop", timeout=40))
+            on_air = bool(take.get("on_air"))
+            # An on-air take: also the ones that stopped by themselves, for their manifests.
+            active = [n for n in names if self.status[n] is not None] if on_air else [
+                n for n in names if (self.status[n] or {}).get("mode") in ("armed", "recording")]
+        manifests, errors = self._parallel(active, (
+            lambda n: self.nodes.post(n, "/live/record/stop", {"take_id": take["take_id"]}, timeout=40)) if on_air
+            else lambda n: self.nodes.post(n, "/take/stop", timeout=40))
         summary = take_summary(take.get("take_id"), manifests, errors, self.cfg["max_sync_difference_us"])
         summary.update(phones=self.phones.phones_in(take.get("take_id")),
                        server=take.get("server"), missing=take.get("missing", []),
                        started_at=take.get("started_at"),
-                       stopped_at=self.clock(), aborted=aborted)
+                       stopped_at=self.clock(), aborted=aborted, on_air=on_air)
         sc = self.scratch.stop()
         summary["scratch"] = ({k: sc.get(k) for k in ("device", "rate", "channels", "samples", "problems")}
                               if sc else None)
@@ -1094,6 +1170,8 @@ class Hub:
             problems += ["%s: %s" % (n, err) for n, err in sorted((e.get("errors") or {}).items())]
             problems += ["%s exited with code %s" % (n, c.get("exit_code")) for n, c in sorted(cams.items())
                          if not exit_ok(c)]
+            problems += ["%s stopped recording early: %s" % (n, c["ended_early"]) for n, c in sorted(cams.items())
+                         if c.get("ended_early")]
             # Dropped frames are shown with each camera's frame count, not repeated here.
             takes.setdefault(tid, {})["recorded"] = {
                 "problems": problems,
@@ -1107,6 +1185,8 @@ class Hub:
                 takes[tid]["recorded"]["cameras"][part] = {"label": (m or {}).get("label"),
                     "frames": m.get("frames") if done else None, "dropped": (m.get("dropped_frames") or 0) if done else 0,
                     "phone": True, "uploading": not done}
+                if not done:
+                    takes[tid]["recorded"]["cameras"][part].update(self.phones.sending(tid, part))
                 if done:
                     takes[tid]["recorded"]["length_s"] = max(takes[tid]["recorded"]["length_s"], m.get("duration_s") or 0)
         for tid in self.deletes_asked():
@@ -1451,16 +1531,22 @@ class Hub:
             raise Refused(["another operation is in progress"])
         try:
             with self.lock:
-                if self.state != "idle":
+                on_air_take = self.take if self.state == "recording" and (self.take or {}).get("on_air") else None
+                if self.state != "idle" and (on or names or not on_air_take):
                     raise Refused(["rig is %s" % self.state])
+            if on_air_take:                         # LIVE off: its recording ends first
+                self._end_on_air_take(on_air_take)
             everyone = not names                    # the LIVE key: every Pi, and the phones
             names = names or list(self.cfg["nodes"])
             path = "/live/start" if on else "/live/stop"
+            if not on:
+                self.nodes_live = (self.nodes_live or set()) - set(names)
             if everyone and not on:
                 self.phones_live = False
             with self.holding_cameras():
                 ok, err = self._parallel(names, lambda n: self.nodes.post(n, path, timeout=25))
             if on:
+                self.nodes_live = (self.nodes_live or set()) | set(ok)
                 # MediaMTX starts from mediamtx.yml: give each stream the hub's settings
                 # (picture, focus), which it otherwise forgets on every restart.
                 _, err2 = self._parallel(sorted(ok), self.push_live)
@@ -1468,6 +1554,13 @@ class Hub:
                 if everyone:                        # with no Pi up, the phones can still go live
                     self.phones_live = bool(ok or self.phones.ready())
             self.poll_once()
+            if on and everyone and self.record_too.on:
+                try:
+                    live_record.start(self)
+                except Exception as e:  # noqa: BLE001 - LIVE is up, and that's what counts
+                    log("LIVE isn't recorded: %s" % e)
+                    with self.lock:
+                        self.message = "LIVE is on, but it isn't recorded: %s." % e
             return {"ok": sorted(ok), "errors": err}
         finally:
             self.op_lock.release()
@@ -1949,6 +2042,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, h.stop())
             if self.path == "/api/live":
                 return self._send(200, h.live(bool(b.get("on")), b.get("nodes")))
+            if self.path == "/api/live/record-too":    # {"on": true}: LIVE is also a take
+                return self._send(200, h.record_too.set(b.get("on") is True))
             if self.path == "/api/ingest/start":
                 return self._send(200, h.ingest_command("start"))
             if self.path == "/api/drive/eject":

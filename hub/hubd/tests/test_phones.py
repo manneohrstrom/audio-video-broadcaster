@@ -47,6 +47,21 @@ class PhonesTest(unittest.TestCase):
     def poll(self, name="phone-aaaa", page="pageAAAAAAAA", **st):
         return self.ph.poll(dict({"device": name, "page": page, "state": "ready"}, **st), self.rig)
 
+    def test_how_far_a_recording_kept_on_the_phone_has_come(self):
+        take = "20261116-100000"
+        self.ph.finish(take, "phone-aaaa", {"clock": clock_samples(), "chunks": 4})      # recorded on air: nothing sent yet
+        self.poll(state="live", on_air=True)
+        self.assertEqual(self.ph.sending(take, "phone-aaaa"), {"sent": 0, "stuck": False, "held": True, "lost": False})
+        chunks(self.ph, take, "phone-aaaa", n=3)
+        self.poll()
+        self.assertEqual(self.ph.sending(take, "phone-aaaa"), {"sent": 75, "stuck": False, "held": False, "lost": False})
+        self.poll(leftovers_checked=True, sending={"left": 1, "total": 4})
+        self.assertFalse(self.ph.sending(take, "phone-aaaa")["lost"])
+        self.poll(leftovers_checked=True, sending=None)
+        self.assertTrue(self.ph.sending(take, "phone-aaaa")["lost"])
+        self.now[0] += 60
+        self.assertTrue(self.ph.sending(take, "phone-aaaa")["stuck"])
+
     def test_finish_stages_the_pieces_for_ingest(self):
         """The hub checks every piece is there and answers at once; ingest joins them (phone_join.py)."""
         chunks(self.ph, "20261116-100000", "phone1", drop_at=100)

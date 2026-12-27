@@ -1,6 +1,7 @@
 // The monitor: one panel per device (the hub, each Pi camera, each phone) with its health,
 // picture settings, and small charts of the last 30 minutes (Trend.js).
 import { html } from "shared/html.js";
+import { SendingBar, sendingOf } from "./Sending.js";
 import { Icon } from "shared/icons.js";
 import { fmt, hms, shownMode, when } from "../format.js";
 import { pictureText } from "../picture.js";
@@ -66,11 +67,11 @@ function CameraPanel({ name, node, settings, history, names, say, refresh }) {
   const dropped = take ? take.dropped_so_far || 0 : 0;
   const syncUs = take && take.sync_difference_us;
   return html`<${Panel} tone=${tone} name=${shownName} heading=${heading} shooting=${!!node.shooting || st.mode === "snapshot"}
-                       mode=${(mode === "recording" ? "● rec" : mode) + (take ? " · " + take.role : "")}>
+                       mode=${take && take.on_air ? "live · ● rec" : (mode === "recording" ? "● rec" : mode) + (take ? " · " + take.role : "")}>
     <${Rows} rows=${[
       take && ["take", `${take.take_id} · ${hms(take.elapsed_s)} · ${take.frames ?? take.frames_est} fr`],
       take && ["dropped", dropped ? `${dropped} frames (${take.gaps_so_far} gaps)` : "0", dropped ? "bad" : "good"],
-      take && ["sync Δ", syncUs == null ? "–" : (syncUs / 1000).toFixed(3) + " ms", syncUs != null && Math.abs(syncUs) > 1000 ? "bad" : ""],
+      take && !take.on_air && ["sync Δ", syncUs == null ? "–" : (syncUs / 1000).toFixed(3) + " ms", syncUs != null && Math.abs(syncUs) > 1000 ? "bad" : ""],
       ["temperature", fmt(st.temp_c, " °C")],
       ["free", `${fmt(st.free_gb, " GB")} · ${fmt(st.free_hours, " h")}`],
       ["clock", `${st.clock_synced ? "synced" : "not synced"} · ${fmt(st.clock_offset_ms, " ms", 3)}`, st.clock_synced ? "" : "bad"],
@@ -103,8 +104,9 @@ function PhonePanel({ id, phone, names, say, refresh }) {
   const st = phone.status || {};
   const recording = st.state === "recording";
   const settings = st.settings || {};
-  const mode = recording ? "● rec" : { live: "live", ready: "ready", off: "camera off", finishing: "finishing", uploading: "uploading" }[st.state] || st.state || "–";
-  const canReload = (st.state === "ready" || st.state === "off") && !st.queue;
+  const mode = recording ? (st.on_air ? "live · ● rec" : "● rec") : { live: "live", ready: "ready", off: "camera off", finishing: "finishing", uploading: "uploading" }[st.state] || st.state || "–";
+  const sending = sendingOf(st);
+  const canReload = (st.state === "ready" || st.state === "off") && !st.queue && !sending;
   // The picture (docs/colour-plan.md): automatic colour and focus on every phone; a tripod
   // phone locks its exposure for each take (exposure_locked while it records).
   const tripod = phone.mode === "tripod";
@@ -119,8 +121,9 @@ function PhonePanel({ id, phone, names, say, refresh }) {
       ["files", `${st.part || id}.mov`],
       st.take && ["take", `${st.take} · ${st.frames ?? 0} fr`],
       st.take && ["dropped", st.dropped ? `${st.dropped} frames` : "0", st.dropped ? "bad" : "good"],
-      st.take && ["upload", `${st.uploaded ?? 0} pieces · ${st.queue ? st.queue + " waiting" : "up to date"}`, st.queue ? "warn" : ""],
-      st.state === "live" && ["live", st.live ? liveText(st.live) : "connecting…", !st.live || st.live.limited !== "none" ? "warn" : "good"],
+      sending && ["sending", html`<${SendingBar} percent=${sending.percent} held=${sending.held} />`],
+      st.take && !sending && ["upload", `${st.uploaded ?? 0} pieces · ${st.queue ? st.queue + " waiting" : "up to date"}`, st.queue ? "warn" : ""],
+      (st.on_air || st.state === "live") && ["live", st.live ? liveText(st.live) : "connecting…", !st.live || st.live.limited !== "none" ? "warn" : "good"],
       ["picture", picture],
       ["battery", `${st.battery ?? "–"}%${st.charging ? " · charging" : st.charging === false ? " · not charging" : ""}`, st.charging === false ? "bad" : ""],
       ["clock", st.rtt_ms != null ? `round trip ${st.rtt_ms} ms` : "–"],

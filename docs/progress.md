@@ -1163,3 +1163,24 @@ User: the phones' look in take 20261127-192905 is the one they want; the Pis loo
 - **Phone icon (user):** "BL" on a seventies sunburst with a REC light, instead of the orange ring; drawn in `hub/brand/phone-icon.html` (Shrikhand), which says how to make the PNGs. The handheld page has it too. A home-screen icon added earlier may keep the old picture until it's removed and added again.
 - **Less delay (user: "about a 1 sec latency"; hubd 0.87.0):** a clock picture came out of the hub over SRT 0.24 s after it was drawn, so most of the second is OBS's Media source (its FFmpeg options `fflags=nobuffer probesize=32768 fpsprobesize=0` didn't help: user) and the phone's camera. The same stream in an OBS **Browser source** (MediaMTX's WebRTC page) was "much ahead" (user). So the phones' page on the hub is open to the LAN for watching (`:8889/phone-xxxx/`; publishing still only through hubd), and "cameras in OBS" offers **low delay** (Browser sources, the default) or **steady** (SRT), each with its addresses and its own scene file. The user imported the steady file into OBS 33: it works.
 - **Deployed** (hubd 0.87.0). Not checked yet: importing the low-delay file into OBS, and OBS's load with many Browser sources.
+
+## 2026-12-27: LIVE that is recorded too (hubd 0.88.0, camnode 0.11.0)
+- **User:** a mode that is live and also gives a take on the hub to edit. LIVE has priority, the recording is a bonus: whatever goes wrong with it, LIVE goes on.
+- **Deck:** "record LIVE too". LIVE then starts a take, STOP ends the take and not LIVE, REC starts another, "live off" ends both. A full card on the hub ends the take only.
+- **Pis:** `live_recorder.py`, a low-priority process that reads the local stream (a viewer like OBS) and writes H.264 with each frame's real time from the stream's sender reports. The bitrate goes from 5 to 7.5 Mbit/s while it records, without a gap. It waits up to 30 s for a stream that is only starting (cam1 and cam4 once recorded nothing). No software camera sync in this mode: cameras are aligned by their clocks.
+- **Phones:** a full-quality recording beside the stream, kept on the phone until LIVE is off. Sending it while on air cut the stream from 8 to 0.4 Mbit/s.
+- **A Pi that restarts during LIVE** is put back on air by the hub (`keep_live`).
+- **Sending is shown one way** (user: text was too subtle): an upload arrow with a bar and percentage on the deck, monitor, archive (`components/Sending.js`) and the phone's screen.
+- **Full test**, 4 Pis, 5 phones, OBS, about 10 min: Pis 0-2 dropped frames, 53-56 °C, no throttling; phones about 8 Mbit/s at 28-30 fps; the Pixel 9a dropped about 2 % in one take (cause unknown). OBS with nine Browser sources: fine, about 450 % CPU on the M3 (user: OK as it is).
+- **Found and fixed:**
+  - Three phones (Pixel 3, 3a, 3a) died with "Aw, Snap!" while sending: every piece was read into the page and the sending loop ran twice. Pieces now go straight from their files, in one loop (1 GB of memory before, under 200 MB now, on the Mac). After a reload all three sent the rest.
+  - The Pixel 9a's recordings of three takes (151604, 151724, 152118) are lost. Its storage was empty after its page reloaded, and the phone was 98 % full, so Chrome most likely cleared it. The page now asks for protected storage (granted on all five phones), logs at each start what it holds, and the archive says when a recording is no longer on its phone.
+- **Checked after the fixes:** three short LIVE starts, all nine cameras recorded from the start, 0 dropped. End to end on the Mac. Tests: hubd 262, camnode 51, JS 51 pass.
+- **20-minute test** (4 Pis, 4 phones, 8 claps by the user):
+  - Recording: about 36,000 frames per camera; dropped: 0 on cam2-4, 27 on cam1, 18-51 on the phones. Phones about 8 Mbit/s throughout. Pis at most 55 °C, no throttling. The phones sent 1.2 GB each in about 11 min, without a crash.
+  - Sync: all eight cameras see the hands meet within about a frame of each other. The Pis' stream clocks didn't drift over the 20 minutes.
+  - cam1's 27 frames: its encoder failed for about a second (`VIDIOC_QBUF failed` in MediaMTX's log), so LIVE had the gap too. It recovered by itself; its frames after that are timed one frame off.
+- **A Pi switched off while recording LIVE:** its recording is cut back to the last whole second, but ingest can still refuse that camera (cam1, 20261227-145710: "frames 10439, expected 10440"), because the power cut damaged a 4 KB block earlier in the file. The other cameras come in. Left as it is.
+- **Ingest of takes recorded on air:** 20261227-145135 came in completely (two Pis and a phone, `-c copy` at real timing).
+- **Clean-up (user):** all ten of the day's test takes deleted from the drive, the hub, the Pis and the phones.
+- **Not checked:** sessions much longer than 20 minutes, a really full phone or card.

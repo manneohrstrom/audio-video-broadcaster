@@ -21,8 +21,9 @@ The STUDIO drive is not a limit: if it fills up, ingest waits and nothing is los
 MBPS = 1e6 / 8          # bytes per second in 1 Mbps
 
 
-def limits(hub_free_b, hub_reserve_b, pis, phones, elapsed_s=0.0, node_reserve_b=0):
+def limits(hub_free_b, hub_reserve_b, pis, phones, elapsed_s=0.0, node_reserve_b=0, uploads_later=False):
     """pis: {name: (free_bytes, rate_Bps)}; phones: {name: rate_Bps}.
+    uploads_later: an on-air take, whose phones keep their footage until LIVE is off.
     Returns {"total_s", "remaining_s", "limited_by", "per": {limit: total_s}}.
     total_s is None if nothing records (no cameras)."""
     per = {}
@@ -33,7 +34,7 @@ def limits(hub_free_b, hub_reserve_b, pis, phones, elapsed_s=0.0, node_reserve_b
     if hub_free_b is not None and rates:
         ph = sum(phones.values())
         need = ph + sum(r for _, r in pis.values()) + 2 * max(rates)
-        per["hub"] = max(0.0, hub_free_b - hub_reserve_b + ph * elapsed_s) / need
+        per["hub"] = max(0.0, hub_free_b - hub_reserve_b + (0 if uploads_later else ph * elapsed_s)) / need
     if not per:
         return {"total_s": None, "remaining_s": None, "limited_by": None, "per": {}}
     by = min(per, key=per.get)

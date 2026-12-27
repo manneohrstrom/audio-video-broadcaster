@@ -18,6 +18,12 @@
     mode: "0755"
   notify: Restart camnode
 
+- name: camnode's recorder of LIVE (started by camnode for each recording)
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../node/camnode/live_recorder.py"
+    dest: /opt/camnode/live_recorder.py
+    mode: "0755"
+
 - name: camnode config (per-camera settings from host_vars)
   ansible.builtin.copy:
     dest: /etc/camnode/config.json

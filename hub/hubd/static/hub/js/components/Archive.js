@@ -8,6 +8,7 @@
 import { useState } from "preact/hooks";
 import { html } from "shared/html.js";
 import { Icon } from "shared/icons.js";
+import { SendingBar } from "./Sending.js";
 import { requestSync } from "../api.js";
 import { clockAhead, fmtBytes, fmtDur, fmtEta, takeStart } from "../format.js";
 import { STEPS, PREP_STEPS, camerasOf, allCamerasOf, isPhone, notIngested, labelOf, prepOf, prepUnfinished } from "../takes.js";
@@ -39,7 +40,7 @@ const PHONE_NAMES = { pulled: "Join", marked: "Clear upload" };
 
 /** A phone's first step, before ingest: sending the recording to the hub during and after the take. */
 function UploadChip({ camera }) {
-  if (camera.notYet && camera.uploading) return html`<span class="chip running"><span class="spinner"></span> Upload · the phone is sending it</span>`;
+  if (camera.notYet && camera.uploading) return html`<${SendingBar} percent=${camera.sent || 0} stuck=${camera.stuck} lost=${camera.lost} held=${camera.held} />`;
   return html`<${Chip} state="done" name="Upload" />`;
 }
 
@@ -279,8 +280,10 @@ function WaitingTake({ id, take, queued, names, ...rest }) {
       <header><i class="led amber" aria-hidden="true"></i><${TakeTitle} id=${id} names=${names} say=${rest.say} />
         <small>${[takeStart(id), length ? fmtDur(length) : "", rows.length + (rows.length === 1 ? " camera" : " cameras")].filter(Boolean).join(" · ")}</small>
         <span class="take-state warn">${queued ? "queued for ingest" : "on the cameras · not ingested yet"}</span></header>
-      <p class="note">${rows.map(([c, v], i) => html`${i ? " · " : ""}${labelOf(take, c, names)}${v.uploading ? ": uploading…" : v.frames != null ? ": " + v.frames + " frames" : ""}${v.dropped ? html` <span class="bad">(${v.dropped} dropped)</span>` : ""}<${RoughNote} camera=${take[c]} />`)}
+      <p class="note">${rows.map(([c, v], i) => html`${i ? " · " : ""}${labelOf(take, c, names)}${v.uploading ? v.lost ? ": not on the hub" : ": still on the phone" : v.frames != null ? ": " + v.frames + " frames" : ""}${v.dropped ? html` <span class="bad">(${v.dropped} dropped)</span>` : ""}<${RoughNote} camera=${take[c]} />`)}
         ${!dropped && html` · <span class="good">no dropped frames</span>`}</p>
+      ${rows.some(([, v]) => v.uploading) && html`<div class="sending-list">${rows.filter(([, v]) => v.uploading).map(([c, v]) =>
+        html`<span>${labelOf(take, c, names)} <${SendingBar} percent=${v.sent || 0} stuck=${v.stuck} lost=${v.lost} held=${v.held} /></span>`)}</div>`}
       <${Problems} recorded=${recorded} />
       <${HubMic} id=${id} take=${take} activity=${rest.activity} names=${names} />
       <${Songs} id=${id} take=${take} names=${names} ...${rest} />

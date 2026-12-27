@@ -3,6 +3,7 @@
 import { html } from "shared/html.js";
 import { Icon } from "shared/icons.js";
 import { hms, hoursMinutes, shownMode } from "../format.js";
+import { SendingBar, sendingOf } from "./Sending.js";
 import { Name, cameraName, givenCameraName, nameWithId } from "../names.js";
 
 const LIMIT_NAMES = { hub: "hub SD card" };
@@ -15,6 +16,12 @@ function budgetText(budget, state) {
     (budget.phones ? ` + ${budget.phones} phone${budget.phones === 1 ? "" : "s"}` : "");
   if (state === "recording") return `${hoursMinutes(budget.remaining_s)} left · stops itself at ${hoursMinutes(budget.total_s)} (${by})`;
   return `≈ ${hoursMinutes(budget.total_s)} of recording space · ${who} · limit: ${by}`;
+}
+
+/** How an on-air take ends when space runs out: never with LIVE. */
+function onAirBudgetText(budget) {
+  if (!budget || budget.total_s == null) return "";
+  return `${hoursMinutes(budget.remaining_s)} of recording space left · LIVE goes on when it runs out`;
 }
 
 /** How much of this kind of take fits on the STUDIO drive. */
@@ -41,16 +48,27 @@ function micText(scratch) {
 function deviceLeds(status) {
   const nodes = Object.entries(status.nodes || {}).map(([id, node]) => {
     const mode = node.online ? shownMode((node.status || {}).mode) : "offline";
-    const colour = !node.online ? "off" : mode === "recording" ? "red" : mode === "live" ? "blue"
+    const onAirTake = ((node.status || {}).take || {}).on_air;
+    const colour = !node.online ? "off" : mode === "recording" || onAirTake ? "red" : mode === "live" ? "blue"
       : (node.problems || []).length || node.slow ? "amber" : "green";
-    return { id, label: cameraName(status.names, id), colour, says: node.online ? mode : "offline" };
+    return { id, label: cameraName(status.names, id), colour, says: !node.online ? "offline" : onAirTake ? "live and recording" : mode };
   });
   const phones = Object.entries(status.phones || {}).map(([id, phone]) => {
     const state = (phone.status || {}).state;
     const colour = !phone.online ? "off" : state === "recording" ? "red" : state === "live" ? "blue" : (phone.problems || []).length ? "amber" : "green";
-    return { id, label: cameraName(status.names, id, phone.label), colour, says: phone.online ? state || "ready" : "gone" };
+    return { id, label: cameraName(status.names, id, phone.label), colour, says: phone.online ? state || "ready" : "gone",
+             sending: phone.online ? sendingOf(phone.status) : null };
   });
   return [...nodes, ...phones];
+}
+
+/** Phones handing over their recordings: what everyone needs to know is to leave them on. */
+function PhonesSending({ devices }) {
+  const sending = devices.filter(device => device.sending && !device.sending.held);
+  if (!sending.length) return null;
+  const percent = Math.floor(sending.reduce((sum, device) => sum + device.sending.percent, 0) / sending.length);
+  return html`<div class="sending-all"><p>${sending.length === 1 ? "1 phone is" : `${sending.length} phones are`} sending recordings to the hub: leave ${sending.length === 1 ? "it" : "them"} on, with the camera page open</p>
+    <${SendingBar} percent=${percent} /></div>`;
 }
 
 export function Deck({ status, busy, act, openDialog, go }) {
@@ -58,6 +76,9 @@ export function Deck({ status, busy, act, openDialog, go }) {
   const state = status.state;
   const live = status.live;
   const recording = state === "recording";
+  const devices = deviceLeds(status);
+  const onAirTake = recording && status.take && status.take.on_air;
+  const recordToo = !!status.record_too;
   const budgetWarn = status.budget && status.budget.warn;
   const drive = status.budget && status.budget.drive;
   const driveShort = drive && status.budget.total_s != null && drive.total_s < status.budget.total_s;
@@ -69,15 +90,15 @@ export function Deck({ status, busy, act, openDialog, go }) {
                 onClick=${() => act("/api/rec", {}, "Arming cameras")}>
           <i class="key-led" aria-hidden="true"></i>
           <span class="key-glyph"><${Icon} name="recDot" size=${30} /></span>
-          <span class="key-name">rec</span><small class="key-caption">${recording ? "rolling" : "roll it"}</small>
+          <span class="key-name">rec</span><small class="key-caption">${recording ? "rolling" : live && recordToo ? "keep it too" : "roll it"}</small>
         </button>
         <button id="stop" class="big-key stop" disabled=${busy || !recording}
                 onClick=${() => act("/api/stop", {}, "Stopping")}>
           <i class="key-led" aria-hidden="true"></i>
           <span class="key-glyph"><${Icon} name="stopSquare" size=${30} /></span>
-          <span class="key-name">stop</span><small class="key-caption">that's a wrap</small>
+          <span class="key-name">stop</span><small class="key-caption">${onAirTake ? "live goes on" : "that's a wrap"}</small>
         </button>
-        <button id="live" class=${"big-key live" + (live ? " lit" : "")} disabled=${busy || state !== "idle"}
+        <button id="live" class=${"big-key live" + (live ? " lit" : "")} disabled=${busy || (state !== "idle" && !onAirTake)}
                 onClick=${() => act("/api/live", { on: !live }, live ? "Stopping live" : "Starting live")}>
           <i class="key-led" aria-hidden="true"></i>
           <span class="key-glyph"><${Icon} name="antenna" size=${30} /></span>
@@ -85,16 +106,25 @@ export function Deck({ status, busy, act, openDialog, go }) {
         </button>
       </div>
 
+      <label class="record-too" title="LIVE is also recorded as a take, to edit afterwards. LIVE comes first: when space runs out or a recording fails, LIVE goes on.">
+        <input type="checkbox" role="switch" checked=${recordToo} disabled=${busy}
+               onChange=${event => act("/api/live/record-too", { on: event.target.checked }, event.target.checked ? "LIVE will be recorded too" : "LIVE only")} />
+        <span>record LIVE too</span>
+        <small>${recordToo ? (live && !recording ? "press REC to record what's on air" : "LIVE starts a take; STOP ends the take, not LIVE") : "LIVE isn't kept; REC ends LIVE"}</small>
+      </label>
+
       <div class="device-leds" aria-label="Cameras">
-        ${deviceLeds(status).map(device => html`
+        ${devices.map(device => html`
           <button class="device-led" onClick=${() => go("monitor")} title=${`${nameWithId(givenCameraName(status.names, device.id), device.label, device.id)}: ${device.says}. Tap for details.`}>
             <i class=${"led " + device.colour} aria-hidden="true"></i><span><${Name} given=${givenCameraName(status.names, device.id)} fallback=${device.label} id=${device.id} /></span>
+            ${device.sending && html`<${SendingBar} percent=${device.sending.percent} held=${device.sending.held} />`}
           </button>`)}
       </div>
+      <${PhonesSending} devices=${devices} />
 
       <div class="readouts">
         <p class=${budgetWarn ? "warn" : ""} title=${status.budget && status.budget.per ? Object.entries(status.budget.per).map(([k, v]) => `${k}: ${hoursMinutes(v)}`).join("\n") : ""}>
-          ${budgetText(status.budget, state)}</p>
+          ${onAirTake ? onAirBudgetText(status.budget) : budgetText(status.budget, state)}</p>
         <p class=${driveShort ? "warn" : ""} title="Information only: if the drive fills up, ingest waits for a drive with space; nothing is lost.">
           ${driveText(status.budget, state)}</p>
         <p>${micText(status.scratch)}</p>

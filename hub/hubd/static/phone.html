@@ -138,6 +138,8 @@
   /* Still holding a take: readable from across the room (not while recording: nothing new in the shot) */
   #tripod.send .deck { color: #8a8277; letter-spacing: 0.12em; }
   #tripod .last.pending { font-size: 15px; color: #8a8277; }
+  #tripod .sendbar { width: min(46vw, 360px); height: 6px; margin: 12px auto 0; border-radius: 3px; background: #2a2724; overflow: hidden; }
+  #tripod .sendbar i { display: block; height: 100%; width: 0; background: #b98a4a; transition: width 600ms; }
   #tripod.rec .idle, #tripod.send .idle { display: none; }
 
   /* The round key on the right, half way down (off the bottom, where Chrome's full-screen and
@@ -181,7 +183,7 @@
     <span id="state">off</span>
     <div id="tripod">
       <div class="drift">
-        <div class="idle"><div class="top"><span class="tname"></span><small class="hint"></small><small class="last"></small></div><i class="saying"></i></div>
+        <div class="idle"><div class="top"><span class="tname"></span><small class="hint"></small><small class="last"></small><div class="sendbar" hidden><i></i></div></div><i class="saying"></i></div>
         <div class="deck" role="status"></div>
       </div>
     </div>
@@ -240,11 +242,16 @@ const S = {
   battery: null, lastErr: "", hidden: 0, wake: null, opfs: null, maxGapMs: 0, lastArr: null,
   exposureLocked: false,  // a tripod phone's exposure, locked for the take or LIVE (holdExposure)
   exposureLocking: null,  // the lock being measured: one at a time
+  onAir: false,           // streaming to OBS; state says what else goes on ("live" = nothing else)
   liveRun: 0, live: null, // LIVE: which run is current, and what's going out ({width, height, fps, kbps, ...})
+  liveSlow: 0,            // seconds in a row the phone was too slow to stream and record
+  gaveUp: null,           // the take whose recording this phone ended for the stream's sake: not started again
   shutterUs: 30000,       // the rig's shutter, from the hub
   model: null, storageFreeGb: null, rig: null, hubOk: false, recStart: 0,
   lastDone: null,         // {take, length_s, at}: the hub has every piece of this phone's last take
   leftoverTakes: new Set(),   // takes kept on the phone that the hub doesn't have all of yet (uploadLeftovers)
+  storageKept: null,      // Chrome promised not to clear what's saved here (reportStorage)
+  sending: null,          // pieces of those still to send: {left, total}
   leftoversChecked: false,    // the phone's storage has been looked through once since the page loaded
 };
 $("origin").textContent = location.origin;
@@ -277,13 +284,12 @@ let onState = null;               // the tripod page follows the state (aim mode
 function setState(s) {
   S.state = s;
   if (onState) onState(s);
-  const label = {off: "off", ready: "ready", recording: "rec", live: "live", finishing: "finishing", uploading: "uploading"}[s] || s;   // the pill has its own LED
+  const label = {off: "off", ready: "ready", recording: S.onAir ? "live + rec" : "rec", live: "live", finishing: "finishing", uploading: "uploading"}[s] || s;   // the pill has its own LED
   $("state").textContent = label;
   $("state").className = {recording: "rec", live: "live", uploading: "up", finishing: "up", ready: "ready"}[s] || "";
 }
 async function hublog(o) {
-  if (!S.id) return;
-  try { await fetch("/api/phone/log/" + S.id, {method: "POST", body: JSON.stringify(Object.assign({perf_ms: performance.now(), take: S.take, part: S.part}, o))}); } catch (e) {}
+  try { await fetch("/api/phone/log/" + DEVICE, {method: "POST", body: JSON.stringify(Object.assign({perf_ms: performance.now(), take: S.take, part: S.part}, o))}); } catch (e) {}
 }
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
@@ -381,7 +387,7 @@ async function startCamera() {
   try { const h = await navigator.userAgentData.getHighEntropyValues(["model"]); S.model = h.model || null; } catch (e) {}
   updateStorage();
   hublog({ev: "start", model: S.model, ua: navigator.userAgent, opfs: !!S.opfs});
-  uploadLeftovers().catch(e => hublog({ev: "leftovers_err", err: String(e)}));
+  reportStorage().then(uploadLeftovers).catch(() => {});       // it logs what went wrong itself
 }
 // Disconnect (user, 2026-11-17): stop the camera and give the phone back: leave full screen
 // and the landscape lock, let the screen sleep, and reset the page to how it opened. Not
@@ -389,7 +395,7 @@ async function startCamera() {
 // it stops checking in.
 async function disconnect() {
   if (S.state === "live") stopLive();
-  if (S.state !== "ready") { msg("Not now: wait until the take has stopped and finished uploading.", true); return; }
+  if (S.state !== "ready" || S.onAir) { msg("Not now: wait until the take has stopped and finished uploading.", true); return; }
   if (S.queue.length) { msg(`Not yet: ${S.queue.length} pieces of the last take are still uploading.`, true); return; }
   hublog({ev: "disconnect"});
   if (S.stream) S.stream.getTracks().forEach(track => track.stop());
@@ -515,19 +521,22 @@ async function pickEncoder(w, h) {
   }
   return null;
 }
+/** Where the page goes when a take is over: LIVE may still be on. */
+function restState() { return S.onAir ? "live" : "ready"; }
 async function startRec(takeId, part) {
-  if (S.state !== "ready") return;
+  if (S.state !== "ready" && S.state !== "live") return;
   Object.assign(S, {take: takeId, part: part || S.id, seq: 0, buf: [], bufFrames: [], encoded: 0, missing: 0, lastTs: null,
-                    uploaded: 0, bytesUp: 0, clock: [], hidden: 0, maxGapMs: 0, lastArr: null, queue: [], lastErr: "", lost: []});
+                    uploaded: 0, bytesUp: 0, clock: [], hidden: 0, maxGapMs: 0, lastArr: null, queue: [], lastErr: "", lost: [], saveErr: null, liveSlow: 0});
   S.pendingMeta.clear();
+  msg("");
   setState("recording");
   await holdExposure();                                    // a tripod phone holds its exposure through the take
   if (S.state !== "recording") return;                     // the take stopped meanwhile
   await pingBurst(8);
   const ts = S.track.getSettings();
   S.encCfg = await pickEncoder(ts.width, ts.height);     // before reading frames: configuring later stalls capture
-  if (!S.encCfg) { msg("No H.264 encoder on this phone", true); setState("ready"); return; }
-  S.encoder = new VideoEncoder({output: onChunk, error: e => { S.lastErr = "encoder: " + e.message; hublog({ev: "enc_err", err: String(e)}); }});
+  if (!S.encCfg) { msg("No H.264 encoder on this phone", true); S.gaveUp = S.take; setState(restState()); return; }
+  S.encoder = new VideoEncoder({output: onChunk, error: e => { S.lastErr = "encoder: " + e.message; hublog({ev: "enc_err", err: String(e)}); liveFirst("the phone's encoder failed"); }});
   S.encoder.configure(S.encCfg);
   S.chunkDir = null;
   if (S.opfs) { try { S.chunkDir = await S.opfs.getDirectoryHandle(S.take + "_" + S.part, {create: true}); } catch (e) {} }
@@ -579,6 +588,7 @@ function flushChunk() {
   S.buf = []; S.bufFrames = [];
   S.queue.push(item);
   saveLocal(item);
+  checkRoom(item.seq);
   if (item.seq % 5 === 0) pingBurst(5);     // a clock sample every ~10 s
   pump();
 }
@@ -598,6 +608,37 @@ async function saveLocal(item) {
     if (item.seq % 15 === 0) await writeMeta(item.dir, finishBody());
   } catch (e) { if (!S.saveErr) { S.saveErr = String(e); hublog({ev: "opfs_err", err: S.saveErr}); } }
 }
+// LIVE comes first (user, 2026-12-27): a phone on air gives up its recording, never the
+// stream, when it can't do both or runs out of room. What it has so far stays part of the take.
+const KEEP_FREE_GB = 0.5, MAX_UNSAVED_BYTES = 150e6;
+function liveFirst(why) {
+  if (!S.onAir || S.state !== "recording") return;
+  S.gaveUp = S.take;
+  hublog({ev: "recording_given_up", take: S.take, why});
+  stopRec().then(() => msg(`Stopped recording: ${why}. LIVE goes on.`, true));
+}
+/** On air every piece waits on the phone, so its room can run out. */
+async function checkRoom(seq) {
+  if (!S.onAir) return;
+  const unsaved = S.queue.reduce((n, it) => n + (it.data ? it.data.byteLength : 0), 0);
+  if (unsaved > MAX_UNSAVED_BYTES) return liveFirst("the phone's memory is filling up");
+  if (seq % 5 === 0) await updateStorage();
+  if (S.storageFreeGb !== null && S.storageFreeGb < KEEP_FREE_GB) liveFirst("the phone is full");
+}
+// On air a phone sends nothing but its stream. Uploading the recording beside it took the
+// stream from 8 to 0.4 Mbit/s (a blocky picture; Pixel 9a, 2026-12-27), Chrome didn't say it
+// was held back, and it took 40 s to recover. So a take that ends on air is left on the phone,
+// and goes to the hub with the leftovers (sendLeftovers) once LIVE is off.
+function leaveOnPhone() {
+  if (!S.onAir || S.uploading || S.queue.some(it => it.data)) return false;   // still sending or saving one
+  if (S.queue.length) {
+    S.leftoverTakes.add(S.take);
+    const { left = 0, total = 0 } = S.sending || {};
+    S.sending = {left: left + S.queue.length, total: total + S.queue.length};
+  }
+  S.queue = [];
+  return true;
+}
 async function writeMeta(dir, body) {
   const w = await (await dir.getFileHandle("finish.json", {create: true})).createWritable(); await w.write(JSON.stringify(body)); await w.close();
 }
@@ -610,22 +651,33 @@ async function pump() {
   if (S.uploading) return;
   S.uploading = true;
   try {
-    while (S.queue.length) {
+    while (S.queue.length && !S.onAir) {
       const it = S.queue[0];
-      let bytes;
-      try { bytes = it.data || await readSaved(it.dir, it.seq); }
-      catch (e) { S.queue.shift(); giveUp(it.seq, e); continue; }   // retrying can't help: go on without it
-      try { await putChunk(it.take, it.part, it.seq, bytes, it.meta); }
-      catch (e) { S.lastErr = "upload: " + e.message; await wait(2000); continue; }   // the network: retry
+      try { await (it.data ? putChunk(it.take, it.part, it.seq, it.data, it.meta) : putSaved(it.take, it.part, it.seq, it.dir, it.meta)); }
+      catch (e) {
+        if (e.unreadable) { S.queue.shift(); giveUp(it.seq, e); continue; }   // retrying can't help: go on without it
+        S.lastErr = "upload: " + e.message; await wait(2000); continue;          // the network: retry
+      }
       S.queue.shift(); S.uploaded++; S.bytesUp += it.size; S.lastErr = "";
     }
   } finally { S.uploading = false; }
 }
-// A piece saved on the phone, as bytes. Read before uploading, so a piece that can't be read
-// shows up here and not as an upload that fails for ever.
 async function readSaved(dir, seq) {
-  const file = await (await dir.getFileHandle(seq + ".h264")).getFile();
-  return new Uint8Array(await file.arrayBuffer());
+  return new Uint8Array(await (await savedFile(dir, seq)).arrayBuffer());
+}
+async function savedFile(dir, seq) { return (await dir.getFileHandle(seq + ".h264")).getFile(); }
+// A piece saved on the phone goes from its file straight to the network. Read into the page
+// first, a phone sending a whole session filled up with pieces Chrome was in no hurry to free
+// (1 GB on a test page, 135 MB this way) and died ("Aw, Snap!", Pixel 3 and 3a, 2026-12-27).
+// It is read only when sending failed, to tell a lost piece (unreadable: true) from the network.
+async function putSaved(take, part, seq, dir, meta) {
+  let file;
+  try { file = await savedFile(dir, seq); } catch (e) { throw Object.assign(e, {unreadable: true}); }
+  try { await putChunk(take, part, seq, file, meta); }
+  catch (e) {
+    try { await readSaved(dir, seq); } catch (r) { throw Object.assign(r, {unreadable: true}); }
+    throw e;
+  }
 }
 // A piece of this take that is neither on the hub nor readable here: the take finishes without
 // it (the hub's lost_chunks), and the phone is ready for the next take.
@@ -643,18 +695,21 @@ async function stopRec() {
   if (S.state !== "recording") return;
   setState("finishing");
   try { await S.reader.cancel(); } catch (e) {}
-  if (S.encoder) { try { await S.encoder.flush(); } catch (e) {} S.encoder.close(); S.encoder = null; }
+  if (S.encoder) { try { await S.encoder.flush(); } catch (e) {} try { S.encoder.close(); } catch (e) {} S.encoder = null; }   // closed already after an error
   flushChunk();
   await pingBurst(8);
   const body = finishBody();
   if (S.chunkDir) { try { await writeMeta(S.chunkDir, body); } catch (e) {} }
   setState("uploading");
-  while (S.queue.length || S.uploading) { pump(); await wait(500); }
+  while ((S.queue.length || S.uploading) && !leaveOnPhone()) { pump(); await wait(500); }
   await finish(S.take, S.part, body, S.chunkDir ? S.take + "_" + S.part : null);
-  setState("ready");
-  releaseExposure().catch(() => {});
+  setState(restState());
+  if (!S.onAir) releaseExposure().catch(() => {});
   updateStorage();
-  if (TRIPOD && S.bytesSinceLoad >= RELOAD_AFTER_BYTES) {
+  await reloadIfDue();
+}
+async function reloadIfDue() {
+  if (TRIPOD && S.state === "ready" && !S.queue.length && S.bytesSinceLoad >= RELOAD_AFTER_BYTES) {
     await hublog({ev: "reload", reason: "recorded since load", bytes: S.bytesSinceLoad});
     location.reload();          // starts the camera again by itself (autoStart)
   }
@@ -674,7 +729,7 @@ async function finish(take, part, body, opfsName) {
       S.lastDone = {take, length_s: m.duration_s, at: performance.now()};
       msg(`Take ${take} is on the hub: ${hms(m.duration_s)}, ${m.frames} frames${m.dropped_frames ? ", " + m.dropped_frames + " dropped" : ""}.`);
       if (opfsName) { try { await S.opfs.removeEntry(opfsName, {recursive: true}); } catch (e) {} }
-    } else msg(`Take ${take}: ${m.missing_chunks.length} pieces still to send; they'll go when the hub is reachable.`);
+    } else msg(`Take ${take}: ${m.missing_chunks.length} pieces still to send; they'll go when ${S.onAir ? "LIVE is off" : "the hub is reachable"}.`);
   } catch (e) { msg("Couldn't finish take " + take + " on the hub (" + e.message + "); it's kept on the phone and retried.", true); }
 }
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c])); }
@@ -684,8 +739,34 @@ $("name").addEventListener("change", () => saveName($("name").value));
 function hms(s) { s = Math.floor(s || 0); return [s / 3600 | 0, (s / 60 | 0) % 60, s % 60].map(x => String(x).padStart(2, "0")).join(":"); }
 
 // ---------- leftovers from a crash, reload or Wi-Fi drop: send them, then delete them here
+// One at a time: started twice (at page start and by the minute's check) it sent every piece
+// twice at once, and three 4 GB phones ran out of memory ("Aw, Snap!", Pixel 3/3a, 2026-12-27).
+let sendingLeftovers = false;
 async function uploadLeftovers() {
-  try { await sendLeftovers(); } finally { S.leftoversChecked = true; }
+  if (sendingLeftovers) return;
+  sendingLeftovers = true;
+  try { await sendLeftovers(); S.leftoversErr = null; }
+  catch (e) {
+    if (S.leftoversErr !== String(e)) hublog({ev: "leftovers_err", err: S.leftoversErr = String(e), stack: e && e.stack});
+    throw e;
+  } finally { sendingLeftovers = false; S.leftoversChecked = true; }
+}
+/** At page start: what this phone really keeps, for finding out why something didn't arrive. */
+async function reportStorage() {
+  const found = [];
+  let error = null, usage = null, persisted = null;
+  try {
+    for await (const [n, h] of S.opfs.entries()) {
+      let files = 0;
+      if (h.kind === "directory") for await (const _ of h.keys()) files++;
+      found.push(`${n} (${files})`);
+    }
+  } catch (e) { error = String(e); }
+  // Protected storage: otherwise Chrome may clear it by itself when the phone is short of space.
+  // A Pixel 9a lost three takes recorded on air that way, it seems (2026-12-27).
+  try { usage = (await navigator.storage.estimate()).usage; persisted = await navigator.storage.persisted() || await navigator.storage.persist(); } catch (e) {}
+  S.storageKept = persisted;
+  hublog({ev: "storage", found, usage, persisted, error});
 }
 async function sendLeftovers() {
   if (!S.opfs) return;
@@ -696,6 +777,7 @@ async function sendLeftovers() {
   const current = S.state === "recording" ? S.take + "_" + S.part : null;
   // What the tripod page shows as "sending … · leave on" until the hub has it all
   S.leftoverTakes = new Set(names.filter(n => n !== current).map(n => n.split("_")[0]));
+  const jobs = [];
   for (const n of names) {
     if (n === current) continue;
     const [take, part] = n.split("_");
@@ -710,23 +792,32 @@ async function sendLeftovers() {
     }
     if (!body) { await pingBurst(8); body = {clock: S.clock.slice(-8), info: {model: S.model}}; }
     body.chunks = Math.max(body.chunks || 0, saved.size ? Math.max(...saved) + 1 : 0);
+    jobs.push({n, take, part, dir, got, body, saved});
+  }
+  const left = jobs.reduce((sum, job) => sum + Math.max(0, job.body.chunks - job.got.size), 0);
+  // The bar goes on from where it was, unless there's more to send than it knew of
+  S.sending = left ? {left, total: S.sending && S.sending.total >= left ? S.sending.total : jobs.reduce((sum, job) => sum + job.body.chunks, 0)} : null;
+  for (const {n, take, part, dir, got, body, saved} of jobs) {
     // Nothing of this take is waiting in memory any more (the page reloaded, or the take's own
     // upload is done), so a piece the hub lacks that isn't readable here is gone for good.
     const lost = new Set(body.lost || []);
     for (let seq = 0; seq < body.chunks; seq++) {
+      if (S.onAir) return;                               // the stream needs the Wi-Fi: later
       if (got.has(seq) || lost.has(seq)) continue;
-      let bytes, meta;
       try {
-        if (!saved.has(seq)) throw new Error("never saved on the phone");
-        bytes = await readSaved(dir, seq);
-        meta = await (await (await dir.getFileHandle(seq + ".json")).getFile()).text();
-      } catch (e) { lost.add(seq); hublog({ev: "chunk_lost", take, seq, err: String(e)}); continue; }
-      msg(`sending a leftover piece of take ${take} (${seq})`);
-      await putChunk(take, part, seq, bytes, meta);      // a network error: tried again in a minute
+        if (!saved.has(seq)) throw Object.assign(new Error("never saved on the phone"), {unreadable: true});
+        const meta = await (await (await dir.getFileHandle(seq + ".json")).getFile()).text();
+        await putSaved(take, part, seq, dir, meta);
+      } catch (e) {
+        if (!e.unreadable && !(e instanceof DOMException)) throw e;            // the network: tried again in a minute
+        lost.add(seq); hublog({ev: "chunk_lost", take, seq, err: String(e)});
+      }
+      if (S.sending) S.sending.left = Math.max(0, S.sending.left - 1);
     }
     body.lost = [...lost].sort((a, b) => a - b);
     await finish(take, part, body, n);
   }
+  if (!S.leftoverTakes.size) S.sending = null;
 }
 
 // ---------- LIVE (user, 2026-12-27): while the hub is live, stream to OBS. WebRTC to the
@@ -735,11 +826,13 @@ async function sendLeftovers() {
 // or the phone can't keep up it drops frames rather than sharpness, and the bitrate falls.
 // If the connection breaks it's made again, for as long as the hub is live.
 const LIVE_MAX_BPS = 8e6;
+const LIVE_SLOW_S = 15;                             // too slow for this long while recording: the recording goes
 const LIVE_RETRY_MS = 2000, LIVE_LOST_MS = 5000;   // no video out for this long: connect again
 async function startLive() {
-  if (S.state !== "ready") return;
-  const run = ++S.liveRun, isCurrent = () => S.liveRun === run && S.state === "live";
-  setState("live");
+  if (S.onAir || S.state === "off") return;
+  const run = ++S.liveRun, isCurrent = () => S.liveRun === run && S.onAir;
+  S.onAir = true;
+  setState(S.state === "ready" ? "live" : S.state);  // also beside a take still being sent
   hublog({ev: "live", on: true});
   await holdExposure();                              // the same picture as in a take
   if (!isCurrent()) { if (S.state === "ready") releaseExposure(); return; }
@@ -752,14 +845,16 @@ async function startLive() {
 }
 /** keepExposure: a take follows at once. */
 function stopLive(keepExposure = false) {
-  if (S.state !== "live") return;
+  if (!S.onAir) return;
+  S.onAir = false;
   S.liveRun++;                                       // streamLive sees it and closes its connection
   if (S.peer) { S.peer.close(); S.peer = null; }
   S.live = null;
   if (S.lastErr.startsWith("live:")) S.lastErr = "";
-  setState("ready");
-  if (!keepExposure && !S.exposureLocking) releaseExposure();
+  setState(S.state === "live" ? "ready" : S.state);
+  if (S.state === "ready" && !keepExposure && !S.exposureLocking) releaseExposure();
   hublog({ev: "live", on: false});
+  if (!keepExposure) reloadIfDue().then(checkLeftovers);   // what was recorded on air goes to the hub now
 }
 /** One connection, from the offer until it breaks (throws) or LIVE ends (returns). */
 async function streamLive(isCurrent) {
@@ -808,6 +903,8 @@ async function watchLive(peer, sender, isCurrent) {
                 limited: out.qualityLimitationReason || "none"};      // none | cpu | bandwidth
       if (S.lastErr.startsWith("live:")) S.lastErr = "";
       lastSentAt = now;
+      S.liveSlow = S.live.limited === "cpu" && S.live.fps < 25 ? S.liveSlow + 1 : 0;
+      if (S.liveSlow >= LIVE_SLOW_S) liveFirst("the phone can't stream and record at once");
     } else if (now - lastSentAt > LIVE_LOST_MS) throw new Error("no video getting out");
     if (out) before = {out, at: now};
   }
@@ -819,7 +916,7 @@ async function pollHub() {
   const st = {device: DEVICE, mode: TRIPOD ? "tripod" : "handheld", page: PAGE, state: S.state, take: S.take, part: S.part, frames: S.encoded, dropped: S.missing,
               queue: S.queue.length, uploaded: S.uploaded, battery: S.battery && Math.round(S.battery.level * 100),
               charging: S.battery ? S.battery.charging : null, rtt_ms: bestRtt() && Math.round(bestRtt()),
-              visible: document.visibilityState, done_cmd: S.doneCmd, err: S.lastErr, exposure_locked: S.exposureLocked, model: S.model, live: S.live,
+              visible: document.visibilityState, done_cmd: S.doneCmd, err: S.lastErr, exposure_locked: S.exposureLocked, model: S.model, live: S.live, on_air: S.onAir, sending: S.sending, leftovers_checked: S.leftoversChecked, storage_kept: S.storageKept, gave_up: S.gaveUp,
               storage_free_gb: S.storageFreeGb && +S.storageFreeGb.toFixed(1),
               settings: S.track && (({iso, exposureTime, colorTemperature, focusDistance}) => ({iso, exposureTime, colorTemperature, focusDistance}))(S.track.getSettings())};
   try {
@@ -839,24 +936,24 @@ async function pollHub() {
     if (j.snap && (S.state === "ready" || S.state === "live")) sendSnap().catch(e => hublog({ev: "snap_err", err: String(e)}));
     if (j.cmd && j.cmd.id !== S.doneCmd) {
       S.doneCmd = j.cmd.id;
-      if (j.cmd.action === "rec") { stopLive(true); startRec(j.cmd.take_id, j.cmd.part); }
+      if (j.cmd.action === "rec") { if (j.live !== true) stopLive(true); startRec(j.cmd.take_id, j.cmd.part); }
       if (j.cmd.action === "stop") stopRec();
-    } else if (j.live === true && S.state === "ready") startLive();
-    else if (j.live === false && S.state === "live") stopLive();
+    } else if (j.live === true && !reopening) startLive();
+    else if (j.live === false) stopLive();
   } catch (e) { S.hubOk = false; }
 }
 setInterval(pollHub, 1000);
-let leftBusy = false;     // retry leftovers (a finish that failed, a reload mid-upload) once a minute
-setInterval(async () => {
-  if (leftBusy || S.state !== "ready" || !S.hubOk) return;
-  leftBusy = true;
-  try { await uploadLeftovers(); } catch (e) {} finally { leftBusy = false; }
-}, 60000);
+// Leftovers (recorded on air, a finish that failed, a reload mid-upload): once a minute
+async function checkLeftovers() {
+  if (S.state !== "ready" || !S.hubOk) return;
+  try { await uploadLeftovers(); } catch (e) {}      // the hub went away: next time
+}
+setInterval(checkLeftovers, 60000);
 setInterval(() => { if (S.state === "ready" && S.clock.length < 3) pingBurst(3); }, 5000);
 setInterval(() => {
   if (S.state === "off") return;               // before the camera starts, and after disconnecting
   const rows = [
-    ["hub", S.hubOk ? (S.state === "live" ? "live" : S.rig && S.rig.state === "recording" ? "recording " + S.rig.take_id : "connected · " + (S.rig ? S.rig.state : "")) : "<b style='color:#f66'>not reachable</b>"],
+    ["hub", S.hubOk ? (S.state === "live" ? "live" : S.onAir ? "live and recording " + (S.take || "") : S.rig && S.rig.state === "recording" ? "recording " + S.rig.take_id : "connected · " + (S.rig ? S.rig.state : "")) : "<b style='color:#f66'>not reachable</b>"],
     ["name", esc(shownName()) + ` <span class="dim">(files: ${DEVICE}.mov)</span>`],
     ["take", S.take ? S.take + (S.part && S.part !== S.id ? " · " + S.part : "") : "–"],
     ["frames", S.encoded + (S.missing ? `  (${S.missing} dropped)` : "")],
@@ -865,7 +962,7 @@ setInterval(() => {
     ["battery", S.battery ? Math.round(S.battery.level * 100) + "%" + (S.battery.charging ? " charging" : " <b style='color:var(--warn)'>not charging</b>") : "–"],
     ["clock", bestRtt() ? "round trip " + bestRtt().toFixed(0) + " ms" : "–"],
   ];
-  if (S.state === "live") rows.splice(1, 0, ["live", S.live ? `${S.live.width}×${S.live.height} · ${S.live.fps} fps · ${(S.live.kbps / 1000).toFixed(1)} Mbit/s` : "connecting…"]);
+  if (S.onAir) rows.splice(1, 0, ["live", S.live ? `${S.live.width}×${S.live.height} · ${S.live.fps} fps · ${(S.live.kbps / 1000).toFixed(1)} Mbit/s` : "connecting…"]);
   if (S.lastErr) rows.push(["error", S.lastErr]);
   $("stats").innerHTML = rows.map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join("");
 }, 500);
@@ -900,6 +997,9 @@ if (TRIPOD) {
     const last = sendingLine();
     if (q(".last").textContent !== last) q(".last").textContent = last;
     q(".last").classList.toggle("pending", last.startsWith("sending"));
+    const bar = last.startsWith("sending") && S.sending && S.sending.total;
+    q(".sendbar").hidden = !bar;
+    if (bar) q(".sendbar i").style.width = 100 * (1 - S.sending.left / S.sending.total) + "%";
     const showSaying = hint || !saying ? "" : saying.text + "|" + (saying.by || "");
     if (q(".saying").dataset.shown !== showSaying) {
       q(".saying").dataset.shown = showSaying;
@@ -923,7 +1023,7 @@ if (TRIPOD) {
 
   // Recording / live / sending: the words only change with the state
   const drawDeck = () => {
-    const word = S.state === "recording" ? "recording" : S.state === "live" ? "live" : sendingLine() || "sending";
+    const word = S.state === "recording" ? (S.onAir ? "live · recording" : "recording") : S.state === "live" ? "live" : sendingLine() || "sending";
     if (q(".deck").textContent !== word) q(".deck").textContent = word;
   };
 

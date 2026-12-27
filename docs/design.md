@@ -61,7 +61,7 @@ Each node runs [MediaMTX](https://github.com/bluenviron/mediamtx) with its built
 - **Transport:** SRT by default, because its packet recovery within a fixed latency budget suits Wi-Fi; RTSP over TCP as fallback. MediaMTX serves both.
 - **Bitrate:** 1080p30 at 4–5 Mbps per camera. Six cameras at that rate is 24–30 Mbps of 2.4 GHz airtime, at or past what one channel carries in practice (my estimate), so with six the live bitrate may drop to 3–4 Mbps each. Phase 1 measures it. OBS re-encodes the programme anyway, so higher camera bitrates buy little.
 - **Latency and audio:** expect roughly 0.3–1 s of video delay (estimate). The cameras share similar delay, so one Sync Offset on the studio audio source in OBS lines it up.
-- **ISOs while live:** recorded on the OBS machine, which already captures each camera feed. The Pis don't record in live mode, which keeps their cards free for offline takes.
+- **ISOs while live:** recorded on the OBS machine, which already captures each camera feed. The Pis don't record in live mode, which keeps their cards free for offline takes. *(2026-12-27, user decision: with "record LIVE too" on, what's on air is also a take: each Pi records its own stream beside MediaMTX, each phone its own full-quality capture. LIVE has priority; whatever goes wrong with the recording, LIVE goes on.)*
 
 ## Mode B: offline synchronised recording
 
