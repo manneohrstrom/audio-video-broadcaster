@@ -74,7 +74,28 @@ class LiveRecordTest(unittest.TestCase):
     def phone(self, state="live", **more):
         return self.hub.phone_poll(dict({"device": "phone-a1b2", "page": "p" * 12, "state": state}, **more))
 
-    def test_live_starts_a_take_and_stop_ends_only_the_take(self):
+    def test_the_stop_key_ends_live_and_its_recording(self):
+        self.hub.live(True)
+        self.hub.stop_everything()
+        self.assertEqual((self.hub.state, self.hub.snapshot()["live"]), ("idle", False))
+        self.assertEqual(len(self.hub.read_log()), 1)
+
+    def test_the_stop_key_ends_live_that_is_not_recorded(self):
+        self.hub.record_too.set(False)
+        self.hub.live(True)
+        self.hub.stop_everything()
+        self.assertEqual((self.hub.state, self.hub.snapshot()["live"]), ("idle", False))
+
+    def test_the_stop_key_ends_a_plain_take(self):
+        self.hub.rec()
+        self.assertFalse(self.hub.stop_everything()["on_air"])
+        self.assertEqual(self.hub.state, "idle")
+
+    def test_the_stop_key_with_nothing_running(self):
+        with self.assertRaises(hubd.Refused):
+            self.hub.stop_everything()
+
+    def test_live_starts_a_take_and_ending_the_take_leaves_live_on(self):
         self.assertEqual(self.hub.live(True)["errors"], {})
         snap = self.hub.snapshot()
         self.assertEqual((snap["state"], snap["live"], snap["take"]["on_air"]), ("recording", True, True))
@@ -97,8 +118,29 @@ class LiveRecordTest(unittest.TestCase):
         self.assertNotIn("on_air", self.hub.rec())
         self.assertIn("/live/stop", [p for _, p, _ in self.rig.calls])
 
-    def test_the_switch_is_kept(self):
+    def test_the_switch_is_on_by_default(self):
+        os.remove(self.hub.record_too.path)
         self.assertTrue(self.make().record_too.on)
+
+    def test_the_switch_is_kept(self):
+        self.hub.record_too.set(False)
+        self.assertFalse(self.make().record_too.on)
+
+    def test_switched_off_counts_for_one_live_session(self):
+        self.hub.record_too.set(False)
+        self.hub.live(True)
+        self.assertEqual((self.hub.state, self.hub.record_too.on), ("idle", False))
+        self.hub.stop_everything()
+        self.assertTrue(self.make().record_too.on)
+        self.hub.live(True)
+        self.assertEqual(self.hub.state, "recording")
+
+    def test_live_goes_off_when_the_switch_cannot_be_kept(self):
+        self.hub.record_too.set(False)
+        self.hub.live(True)
+        self.hub.record_too.path = "/nowhere/live_record.json"
+        self.hub.stop_everything()
+        self.assertEqual((self.hub.snapshot()["live"], self.hub.record_too.on), (False, True))
 
     def test_live_off_ends_the_recording_first(self):
         self.hub.live(True)

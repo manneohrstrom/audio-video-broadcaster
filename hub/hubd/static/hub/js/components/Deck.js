@@ -79,6 +79,7 @@ export function Deck({ status, busy, act, openDialog, go }) {
   const devices = deviceLeds(status);
   const onAirTake = recording && status.take && status.take.on_air;
   const recordToo = !!status.record_too;
+  const onAir = live && (state === "idle" || onAirTake);
   const budgetWarn = status.budget && status.budget.warn;
   const drive = status.budget && status.budget.drive;
   const driveShort = drive && status.budget.total_s != null && drive.total_s < status.budget.total_s;
@@ -86,31 +87,31 @@ export function Deck({ status, busy, act, openDialog, go }) {
   return html`
     <section class="deck" aria-label="Deck">
       <div class="big-keys">
-        <button id="rec" class=${"big-key rec" + (recording ? " lit" : "")} disabled=${busy || state !== "idle"}
+        <button id="rec" class=${"big-key rec" + (recording && !onAirTake ? " lit" : "")} disabled=${busy || state !== "idle" || live}
                 onClick=${() => act("/api/rec", {}, "Arming cameras")}>
           <i class="key-led" aria-hidden="true"></i>
           <span class="key-glyph"><${Icon} name="recDot" size=${30} /></span>
-          <span class="key-name">rec</span><small class="key-caption">${recording ? "rolling" : live && recordToo ? "keep it too" : "roll it"}</small>
+          <span class="key-name">rec</span><small class="key-caption">${recording && !onAirTake ? "rolling" : "roll it"}</small>
         </button>
-        <button id="stop" class="big-key stop" disabled=${busy || !recording}
+        <button id="stop" class="big-key stop" disabled=${busy || !(recording || onAir)}
                 onClick=${() => act("/api/stop", {}, "Stopping")}>
           <i class="key-led" aria-hidden="true"></i>
           <span class="key-glyph"><${Icon} name="stopSquare" size=${30} /></span>
-          <span class="key-name">stop</span><small class="key-caption">${onAirTake ? "live goes on" : "that's a wrap"}</small>
+          <span class="key-name">stop</span><small class="key-caption">that's a wrap</small>
         </button>
-        <button id="live" class=${"big-key live" + (live ? " lit" : "")} disabled=${busy || (state !== "idle" && !onAirTake)}
-                onClick=${() => act("/api/live", { on: !live }, live ? "Stopping live" : "Starting live")}>
+        <button id="live" class=${"big-key live" + (live ? " lit" : "")} disabled=${busy || state !== "idle" || live}
+                onClick=${() => act("/api/live", { on: true }, "Starting live")}>
           <i class="key-led" aria-hidden="true"></i>
           <span class="key-glyph"><${Icon} name="antenna" size=${30} /></span>
-          <span class="key-name">${live ? "live off" : "live"}</span><small class="key-caption">${live ? "on air" : "go on air"}</small>
+          <span class="key-name">live</span><small class="key-caption">${!live ? "go on air" : onAirTake ? "on air · saving" : recordToo ? "on air · not saving" : "on air"}</small>
         </button>
       </div>
 
-      <label class="record-too" title="LIVE is also recorded as a take, to edit afterwards. LIVE comes first: when space runs out or a recording fails, LIVE goes on.">
-        <input type="checkbox" role="switch" checked=${recordToo} disabled=${busy}
-               onChange=${event => act("/api/live/record-too", { on: event.target.checked }, event.target.checked ? "LIVE will be recorded too" : "LIVE only")} />
-        <span>record LIVE too</span>
-        <small>${recordToo ? (live && !recording ? "press REC to record what's on air" : "LIVE starts a take; STOP ends the take, not LIVE") : "LIVE isn't kept; REC ends LIVE"}</small>
+      <label class="record-too" title="LIVE comes first: if space runs out, only the saving stops.">
+        <input type="checkbox" role="switch" checked=${recordToo} disabled=${busy || live || state !== "idle"}
+               onChange=${event => act("/api/live/record-too", { on: event.target.checked }, event.target.checked ? "Live sessions will be saved" : "The next live session won't be saved")} />
+        <span>save live sessions to disk</span>
+        <small>${recordToo ? "They show up in the archive, ready to edit" : live ? "This one isn't saved" : "The next one isn't saved"}</small>
       </label>
 
       <div class="device-leds" aria-label="Cameras">

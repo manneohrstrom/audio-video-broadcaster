@@ -4,8 +4,8 @@ LIVE comes first and the recording is a bonus, so nothing here ever stops, resta
 refuses LIVE: a camera that can't record, or stops half way (its card is full), is left out
 with a message; when the hub's card runs out the recording ends and LIVE goes on.
 
-With the "record too" switch on (kept on the hub), LIVE starts a take as soon as it is up,
-STOP ends the take only, REC starts another, and LIVE off ends both. With it off, everything
+With the "save live sessions" switch on (the default; Switch), LIVE starts a take as soon as it is up,
+STOP ends both; when only the recording has to end (no room), LIVE goes on. With it off, everything
 is as before: LIVE isn't recorded, and REC ends LIVE.
 
 An on-air take is an ordinary take with "on_air": the cameras record their live stream
@@ -21,15 +21,16 @@ SETTLE_S = 10            # after the start, before a camera without a recording 
 
 
 class Switch:
-    """The "record too" switch, kept in a file."""
+    """The deck's "save live sessions to disk", kept in a file. On unless switched off, and
+    switched off only for one live session (user, 2026-12-27: "checked by default always")."""
 
     def __init__(self, path):
         self.path = path
         try:
             with open(path) as f:
-                self.on = json.load(f).get("on") is True
+                self.on = json.load(f).get("on") is not False
         except (OSError, ValueError, AttributeError):
-            self.on = False
+            self.on = True
 
     def set(self, on):
         with open(self.path + ".tmp", "w") as f:
@@ -37,6 +38,15 @@ class Switch:
         os.replace(self.path + ".tmp", self.path)
         self.on = bool(on)
         return {"record_too": self.on}
+
+    def back_on(self):
+        """LIVE has ended: the next one is saved again. Never fails, LIVE has to go off."""
+        if not self.on:
+            self.on = True
+            try:
+                self.set(True)
+            except OSError:
+                pass            # on until hubd restarts
 
 
 def recording_now(status, take_id):

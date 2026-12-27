@@ -15,7 +15,7 @@ class FakeHub:
     def __init__(self):
         self.calls = []
 
-    def stop(self):
+    def stop_everything(self):
         self.calls.append("stop")
         return {}
 

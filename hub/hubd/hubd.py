@@ -40,7 +40,7 @@ import scratch  # noqa: E402
 import editor_projects  # noqa: E402
 import health_history  # noqa: E402
 
-VERSION = "0.88.0"
+VERSION = "0.89.0"
 LOOK_TABLE_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")         # a colour table's file name
 YOUTUBE_CHANNEL_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")   # a channel login's file name
 SHOT_LINGER_S = 1.5         # the camera icon stays on this long after a still
@@ -1102,7 +1102,15 @@ class Hub:
                 self.state, self.take = "idle", None
 
     # -- STOP
+    def stop_everything(self):
+        """The STOP key ends whatever is running: a take, or LIVE and its recording (user,
+        2026-12-27: you start with LIVE or REC, and you stop with STOP)."""
+        with self.lock:
+            on_air = (self.take or {}).get("on_air") if self.state == "recording" else self.state == "idle" and self.is_live()
+        return self.live(False) if on_air else self.stop()
+
     def stop(self):
+        """End the take only. LIVE goes on when it's a recording of LIVE (out of room, all cameras stopped)."""
         if not self.op_lock.acquire(timeout=60):
             raise Refused(["another operation is in progress"])
         try:
@@ -1554,6 +1562,8 @@ class Hub:
                 if everyone:                        # with no Pi up, the phones can still go live
                     self.phones_live = bool(ok or self.phones.ready())
             self.poll_once()
+            if everyone and not on:
+                self.record_too.back_on()
             if on and everyone and self.record_too.on:
                 try:
                     live_record.start(self)
@@ -2039,7 +2049,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/rec":
                 return self._send(200, h.rec(b.get("nodes")))
             if self.path == "/api/stop":
-                return self._send(200, h.stop())
+                return self._send(200, h.stop_everything())
             if self.path == "/api/live":
                 return self._send(200, h.live(bool(b.get("on")), b.get("nodes")))
             if self.path == "/api/live/record-too":    # {"on": true}: LIVE is also a take

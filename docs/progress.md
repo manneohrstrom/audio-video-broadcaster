@@ -1184,3 +1184,5 @@ User: the phones' look in take 20261127-192905 is the one they want; the Pis loo
 - **Ingest of takes recorded on air:** 20261227-145135 came in completely (two Pis and a phone, `-c copy` at real timing).
 - **Clean-up (user):** all ten of the day's test takes deleted from the drive, the hub, the Pis and the phones.
 - **Not checked:** sessions much longer than 20 minutes, a really full phone or card.
+- **Simpler keys (user, hubd 0.89.0):** "record LIVE too" is now "save live sessions to disk", on by default. Unticked before going live, it skips that one session and is on again after it. You start with LIVE or REC and stop with STOP, which ends LIVE and its recording together; the LIVE key only starts, and says "on air · saving". REC is off during LIVE. When the hub runs out of room, only the saving stops.
+- **Monitor (user):** a phone's panel no longer shows a file name; it says whether recordings are still on the phone.

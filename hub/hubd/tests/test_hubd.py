@@ -241,6 +241,7 @@ class HubTest(unittest.TestCase):
         self.assertEqual(cm.exception.reasons, ["cam2 throttled (0x50005)"])
 
     def test_live_stopped_before_rec(self):
+        self.hub.record_too.set(False)          # LIVE isn't saved: REC takes over from it
         self.hub.live(True)
         self.assertTrue(all(s["mode"] == "live" for s in self.rig.st.values()))
         self.hub.rec()

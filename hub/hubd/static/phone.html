@@ -954,7 +954,7 @@ setInterval(() => {
   if (S.state === "off") return;               // before the camera starts, and after disconnecting
   const rows = [
     ["hub", S.hubOk ? (S.state === "live" ? "live" : S.onAir ? "live and recording " + (S.take || "") : S.rig && S.rig.state === "recording" ? "recording " + S.rig.take_id : "connected · " + (S.rig ? S.rig.state : "")) : "<b style='color:#f66'>not reachable</b>"],
-    ["name", esc(shownName()) + ` <span class="dim">(files: ${DEVICE}.mov)</span>`],
+    ["name", esc(shownName())],
     ["take", S.take ? S.take + (S.part && S.part !== S.id ? " · " + S.part : "") : "–"],
     ["frames", S.encoded + (S.missing ? `  (${S.missing} dropped)` : "")],
     ["upload", `${S.uploaded} pieces · ${(S.bytesUp / 1e6).toFixed(0)} MB${S.queue.length ? " · " + S.queue.length + " waiting" : ""}`],

@@ -33,6 +33,7 @@ class LivePhonesTest(unittest.TestCase):
         self.assertFalse(self.hub.snapshot()["live"])
 
     def test_rec_takes_a_live_phone_into_the_take(self):
+        self.hub.record_too.set(False)          # LIVE isn't saved: REC takes over from it
         self.hub.live(True)
         self.poll("live")
         take = self.hub.rec()

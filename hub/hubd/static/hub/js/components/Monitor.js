@@ -115,14 +115,16 @@ function PhonePanel({ id, phone, names, say, refresh }) {
   async function act(call, done) {
     try { await call(id); say(done); } catch (error) { say(error.message, true); }
   }
+  // The phone has looked through its storage, and nothing in it is waiting for the hub
+  const cleared = st.state === "ready" && st.leftovers_checked && !st.queue && !sending;
   return html`<${Panel} tone=${recording ? "recording" : st.state === "live" ? "live" : (phone.problems || []).length ? "warn" : "ok"} name=${name} heading=${heading}
                        mode=${mode + (phone.mode === "tripod" ? " · tripod phone" : " · phone")}>
     <${Rows} rows=${[
-      ["files", `${st.part || id}.mov`],
       st.take && ["take", `${st.take} · ${st.frames ?? 0} fr`],
       st.take && ["dropped", st.dropped ? `${st.dropped} frames` : "0", st.dropped ? "bad" : "good"],
       sending && ["sending", html`<${SendingBar} percent=${sending.percent} held=${sending.held} />`],
-      st.take && !sending && ["upload", `${st.uploaded ?? 0} pieces · ${st.queue ? st.queue + " waiting" : "up to date"}`, st.queue ? "warn" : ""],
+      cleared && ["recordings", "none left on the phone", "good"],
+      st.take && !sending && !cleared && ["upload", `${st.uploaded ?? 0} pieces · ${st.queue ? st.queue + " waiting" : "up to date"}`, st.queue ? "warn" : ""],
       (st.on_air || st.state === "live") && ["live", st.live ? liveText(st.live) : "connecting…", !st.live || st.live.limited !== "none" ? "warn" : "good"],
       ["picture", picture],
       ["battery", `${st.battery ?? "–"}%${st.charging ? " · charging" : st.charging === false ? " · not charging" : ""}`, st.charging === false ? "bad" : ""],
