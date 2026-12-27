@@ -18,7 +18,9 @@ For a new camera spot, or after moving one. Steps 1-4 show on the camera's card 
 ## OBS (LIVE)
 
 - **cameras in OBS** on the deck has every camera's address to copy, and **OBS scene file**: the lot as a scene collection (OBS: Scene Collection → Import, add the file, tick it, Import, then pick "Studio cameras" in the menu). One scene per camera; other collections aren't touched. After a camera or phone is added or renamed, download and import it again.
-- By hand: a Media Source, untick "Local File", input format `mpegts`, the address as the input. RTSP over TCP is the fallback (Pis only).
+- **Low delay or steady** (2026-12-27): *low delay* uses OBS Browser sources (WebRTC) and is much further ahead, for a screen in the room; *steady* uses Media sources (SRT), about a second behind by eye, for a stream on poor Wi-Fi: delay the audio to match. Each has its own scene file, so OBS can keep both. A Browser source address doesn't work in a Media Source, or the other way round.
+- By hand, low delay: a Browser source, 1920×1080, the address as the URL.
+- By hand, steady: a Media Source, untick "Local File", input format `mpegts`, the address as the input. RTSP over TCP is the fallback (Pis only).
 - **Phones** (2026-12-27): LIVE starts every ready phone too, tripod and handheld. Each streams to the hub, which hands it to OBS as `srt://studio-hub.local:8890?streamid=read:phone-xxxx`; the address follows the phone's id, so it never changes. Use 5 GHz Wi-Fi. The monitor shows what each sends and whether Wi-Fi or the phone holds it back; a broken connection is made again by itself. A tripod phone locks its exposure for LIVE as for a take. Like the Pis, a phone doesn't record while LIVE; REC ends LIVE.
 - No picture from any phone, Pis fine: on the hub, `systemctl status mediamtx` and `journalctl -u mediamtx -n 30`.
 - **Untick "Close file when inactive"** in every camera's Media Source. Otherwise OBS closes and reopens the stream on every scene switch: one camera at a time and slow switching.

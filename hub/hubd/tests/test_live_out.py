@@ -90,6 +90,14 @@ class SceneFileTest(unittest.TestCase):
         self.assertIn("cam1.local", shown["settings"]["input"])
         self.assertFalse(shown["settings"]["close_when_inactive"])
 
+    def test_the_low_delay_file_shows_each_cameras_page(self):
+        file = live_out.scene_collection(self.listed({}), low_delay=True)
+        self.assertNotEqual(file["name"], live_out.scene_collection(self.listed({}))["name"])   # both can be imported
+        pages = [s["settings"]["url"] for s in file["sources"] if s["id"] == "browser_source"]
+        self.assertEqual(pages, ["http://%s/?controls=false&muted=true&autoplay=true" % p for p in
+                                 ("cam1.local:8889/cam", "cam2.local:8889/cam", "studio-hub.local:8889/phone-aaaa")])
+        self.assertFalse(any(s["id"] == "ffmpeg_source" for s in file["sources"]))
+
     def test_names_in_obs_are_unique_and_ids_stay_the_same(self):
         listed = self.listed({"cam1": "Drums", "cam2": "drums"})
         self.assertEqual(live_out.scene_names(listed)["cam2"], "drums (cam2)")

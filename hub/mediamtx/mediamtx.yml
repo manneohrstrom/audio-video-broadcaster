@@ -1,13 +1,16 @@
 # Managed by Ansible. The hub's live server: takes the phones' video in and hands it to OBS
 # (hub/hubd/live_out.py). It only repackages the H.264, nothing is decoded or encoded here.
 #
-# In:  WebRTC. Offers only from this machine: a phone's page sends its offer to hubd, which
-#      passes it on; the video then comes straight to UDP 8189.
+# In:  WebRTC. Publishing only from this machine (authInternalUsers): a phone's page sends its
+#      offer to hubd, which passes it on; the video then comes straight to UDP 8189.
 # Out: srt://studio-hub.local:8890?streamid=read:phone-xxxx
+#      http://studio-hub.local:8889/phone-xxxx/ (WebRTC, for an OBS Browser source: less delay)
 logLevel: info
 
 webrtc: true
-webrtcAddress: 127.0.0.1:8889
+webrtcAddress: :8889
+# The player page's own requests only, not other websites'.
+webrtcAllowOrigins: []
 # LAN only: no STUN/TURN.
 webrtcLocalUDPAddress: :8189
 webrtcICEServers2: []

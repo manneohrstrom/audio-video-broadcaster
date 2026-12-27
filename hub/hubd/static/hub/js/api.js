@@ -28,7 +28,7 @@ export const loadHistory = () => request("GET", "/api/history");
 /** REC, STOP, LIVE on/off, ingest now, eject: a rig action. Resolves with hubd's answer. */
 export const rigAction = (path, body = {}) => request("POST", path, body);
 
-/** Every camera's address for OBS: { cameras: [{ id, name, kind, url, online, on_air }] }. */
+/** Every camera's address for OBS: { cameras: [{ id, name, kind, url, page_url, online, on_air }] }. */
 export const loadObsCameras = () => request("GET", "/api/obs");
 
 /** Name a camera or take ("" goes back to the default). Resolves with every name. */

@@ -39,7 +39,7 @@ import scratch  # noqa: E402
 import editor_projects  # noqa: E402
 import health_history  # noqa: E402
 
-VERSION = "0.86.0"
+VERSION = "0.87.0"
 LOOK_TABLE_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")         # a colour table's file name
 YOUTUBE_CHANNEL_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")   # a channel login's file name
 SHOT_LINGER_S = 1.5         # the camera icon stays on this long after a still
@@ -78,7 +78,7 @@ DEFAULT_CONFIG = {
     # Spike 2026-11-15 on a Pixel 3: ~40 ms. One tested phone stands for all.
     "phone_capture_delay_ms": {"default": 40},
     # LIVE from the phones (live_out.py): the hub's own MediaMTX, which takes their WebRTC
-    # offers on this machine only, and the hub's name in the addresses OBS gets.
+    # offers from this machine only, and the hub's name in the addresses OBS gets.
     "whip_base": "http://127.0.0.1:8889",
     "hub_host": "studio-hub.local",
     "client_head_start_s": 2.0,
@@ -1695,9 +1695,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._media_overlay()
         if self.path == "/api/obs":
             return self._send(200, {"cameras": h.live_cameras()})
-        if self.path == "/api/obs/scenes.json":
-            return self._send(200, live_out.scene_collection(h.live_cameras()),
-                              headers={"Content-Disposition": 'attachment; filename="studio-cameras-obs.json"'})
+        if self.path.split("?")[0] == "/api/obs/scenes.json":
+            low_delay = "delay=low" in self.path
+            name = "studio-cameras-low-delay-obs.json" if low_delay else "studio-cameras-obs.json"
+            return self._send(200, live_out.scene_collection(h.live_cameras(), low_delay),
+                              headers={"Content-Disposition": 'attachment; filename="%s"' % name})
         if self.path.split("?")[0] == "/api/youtube":
             return self._send(200, h.youtube_status())
         if self.path.split("?")[0] == "/api/overlays":

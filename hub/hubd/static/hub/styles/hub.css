@@ -462,6 +462,7 @@ code { font-size: 13px; color: var(--color-text-muted); }
 .obs-cameras { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .obs-cameras li { display: grid; grid-template-columns: auto minmax(0, 15em) minmax(0, 1fr) auto; align-items: center; gap: 10px;
                   padding: 7px 10px; border-radius: var(--radius); background: var(--color-well); box-shadow: var(--well-depth); }
+.obs-ways { display: flex; gap: 8px; }
 .obs-camera { display: grid; }
 .obs-camera small { color: var(--color-text-muted); }
 .obs-cameras code { font-size: 12px; overflow-wrap: anywhere; user-select: all; }
