@@ -1203,3 +1203,11 @@ User: the phones' look in take 20261127-192905 is the one they want; the Pis loo
 - History (phase results, the 1.0 release notes, this log) still mentions OBS.
 - **Checked:** hubd 289 tests, camnode's own, JS 56. On the rig with three Pis: LIVE, a still on every button, a press changes the screen. cam2 was off: its MediaMTX still has SRT on until the next deploy (harmless).
 - **Phones as cameras in the show:** tried by the user, works.
+
+## 2026-12-28: the show's icon, the logo on black screens (hubd 0.91.2)
+- **User:** the show view in the menu bar has the projector icon, not the scissors (those stay on the editor's Cut step). The deck's "screen" button has the projector too.
+- **Samsung The Frame (user):** the show works on it (how it was connected isn't noted yet).
+- **Logo (user):** a black screen shows the Brockley Live logo in dark grey (40 % white), a sixth of the screen wide (user: smaller and darker than the first try, 70 % and 42 % wide): before and after LIVE, and when the show is faded to black. It comes once the picture is gone and leaves when one returns. The file is made by `hub/tools/make_brand_frame.py`.
+- **Checked:** in headless Chrome with a drawn camera picture: black, on air, faded to black.
+- **On the rig (user):** a LIVE on three screens at once, with cam1, cam3 and cam4 (cam2 off): hub at 48 °C, load 0.3.
+- **Deployed to the hub** (hubd 0.91.2), after LIVE had ended. User, on the screens: "looks great". A screen that was open needs a reload.

@@ -48,6 +48,7 @@ function paint(now) {
   for (const id of [...cameras.keys()]) if (!needed.has(id)) disconnect(id);
   for (const [id, { video }] of cameras) video.classList.toggle("on", id === painter.showing && painter.blackness < 1);
   document.body.classList.toggle("without-look", painter.withoutLook);
+  document.body.classList.toggle("dark", painter.blackness === 1);          // the logo, once the picture is gone
 }
 requestAnimationFrame(paint);
 setInterval(() => { for (const { stream } of cameras.values()) stream.check().catch(() => {}); }, 1000);

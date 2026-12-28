@@ -32,7 +32,7 @@ import { ThemePicker } from "./ThemePicker.js";
 
 const VIEWS = [
   { id: "deck", label: "deck", icon: "deck" },
-  { id: "show", label: "show", icon: "scissors" },
+  { id: "show", label: "show", icon: "projector" },
   { id: "monitor", label: "monitor", icon: "scope" },
   { id: "cameras", label: "cameras", icon: "camera" },
   { id: "archive", label: "archive", icon: "cassette" },
