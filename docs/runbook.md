@@ -18,6 +18,7 @@ For a new camera spot, or after moving one. Steps 1-4 show on the camera's card 
 ## Show (LIVE on screens in the room)
 
 - **Screens:** on each computer with a screen or projector, press **screen** on the deck (or open `studio-hub.local/screen`) and click to fill the screen. They all show the same thing. While there is nothing to show (before and after LIVE, or faded to black) they show the Brockley Live logo in dark grey, and keep their computer awake. Keep the window in view: a browser pauses a page that is covered by another window.
+- **TVs and sticks:** the page also works in the browser of a TV stick (Silk on a Fire TV Stick). Use the hub's IP address if `studio-hub.local` isn't found. A small stick may stutter with heavy effects (glow, halation, clarity).
 - **Cutting,** usually from a phone: press LIVE on the deck, then open the **show** view: a button for each camera, with a small picture renewed about every 4 s. It says how many screens are open.
 - **Auto-cut** (on by default) changes camera between the shortest and longest shot, using the cameras ticked "in the auto-cut". Pressing a camera turns it off, and the screens change about 1.2 s later. On a keyboard: 1-9, **A** auto-cut, **B** black.
 - **The look:** the editor's filters and effects, each with a strength. (Not Beat pulse and Denoise: they need the song or the final render.)

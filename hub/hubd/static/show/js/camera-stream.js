@@ -3,6 +3,9 @@
 //
 // The offer goes through hubd (/api/live/watch, relay.py); the video comes from the hub's
 // live server. Whether there is a picture is counted in frames received.
+//
+// A <video> goes black when its connection is closed. So a connection that has given a picture
+// is kept, with that last picture standing, until the one after it has a picture too.
 
 const PICTURE_LOST_MS = 2500;        // no new frame for this long: no picture
 const FIRST_PICTURE_MS = 5000;       // a new connection gets this long to give one
@@ -15,7 +18,10 @@ export class CameraStream {
     this.onStream = onStream;
     /** @type {MediaStream | null} */
     this.stream = null;
+    /** @type {RTCPeerConnection | null} */
     this.connection = null;
+    /** @type {RTCPeerConnection | null} */
+    this.lastWithPicture = null;       // an earlier connection, kept for its last picture
     this.closed = false;
     this.frames = 0;
     this.lastFrameAt = 0;
@@ -27,6 +33,11 @@ export class CameraStream {
   hasPicture(now = performance.now()) { return this.lastFrameAt > 0 && now - this.lastFrameAt < PICTURE_LOST_MS; }
 
   async connect() {
+    if (this.frames > 0) {
+      this.lastWithPicture?.close();
+      this.lastWithPicture = this.connection;
+      this.connection = null;
+    }
     this.hangUp();
     this.startedAt = performance.now();
     this.retryAt = 0;
@@ -48,6 +59,12 @@ export class CameraStream {
     } catch {
       if (current()) this.retryAt = performance.now() + RETRY_MS;
     }
+  }
+
+  /** The new connection's picture is on the page: the earlier connection can go. */
+  dropEarlier() {
+    this.lastWithPicture?.close();
+    this.lastWithPicture = null;
   }
 
   /** Called every second or so: count frames, reconnect when they stay away. */
@@ -77,6 +94,7 @@ export class CameraStream {
 
   close() {
     this.closed = true;
+    this.dropEarlier();
     this.hangUp();
   }
 }

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { camerasNeeded, programAt } from "../../static/show/js/program.js";
+import { camerasNeeded, changesPicture, programAt } from "../../static/show/js/program.js";
 import { HubClock } from "../../static/show/js/hub-clock.js";
 
 const state = { program: "cam1", next: { camera: "cam2", at: 100 } };
@@ -29,4 +29,11 @@ test("the hub's clock: a slow answer doesn't move it", () => {
   clock.heard(1000, 10);        // arrived at once
   clock.heard(1005, 15.8);      // took 0.8 s
   assert.equal(clock.time(20), 1010);
+});
+
+test("no look: the video is shown as it is", () => {
+  assert.equal(changesPicture({ filter: {}, strength: 1, effects: {} }), false);
+  assert.equal(changesPicture({ filter: { contrast: 1.2 }, strength: 0, effects: { grain: 0 } }), false);
+  assert.equal(changesPicture({ filter: { contrast: 1.2 }, strength: 0.5, effects: {} }), true);
+  assert.equal(changesPicture({ filter: {}, strength: 1, effects: { grain: 0.3 } }), true);
 });

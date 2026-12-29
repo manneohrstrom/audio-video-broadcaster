@@ -9,6 +9,12 @@ export function programAt(state, hubTime) {
   return state.next && hubTime >= state.next.at ? state.next.camera : state.program;
 }
 
+/** Does the look change anything? If not, the screen shows the video as it is.
+ *  @param {{ filter: object, strength: number, effects: Record<string, number> }} look as looks.js gives it */
+export function changesPicture({ filter, strength, effects }) {
+  return (strength > 0 && Object.keys(filter).length > 0) || Object.values(effects).some(amount => amount > 0);
+}
+
 /** The cameras to be connected to: the one that's on, what is still painted, and the next one
  *  shortly before its turn. Usually that is one.
  *  @param {any} state @param {number} hubTime @param {(string | null)[]} painted */

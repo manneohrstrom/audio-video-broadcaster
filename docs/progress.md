@@ -1211,3 +1211,13 @@ User: the phones' look in take 20261127-192905 is the one they want; the Pis loo
 - **Checked:** in headless Chrome with a drawn camera picture: black, on air, faded to black.
 - **On the rig (user):** a LIVE on three screens at once, with cam1, cam3 and cam4 (cam2 off): hub at 48 °C, load 0.3.
 - **Deployed to the hub** (hubd 0.91.2), after LIVE had ended. User, on the screens: "looks great". A screen that was open needs a reload.
+
+## 2026-12-28: a Fire TV stick as a screen flickered black (hubd 0.91.3)
+- **User:** `/screen` in Amazon's Silk browser kept flickering black, with no look chosen; the TV and the MacBook were fine.
+- **Found:** not the network (no lost pings, one connection for over 4 minutes, the same data as the other two screens). The camera's own preview page (plain video) on the same stick didn't flicker; our page with the same camera did, in a window and full screen. What differs is our copying of every 1080p frame through the graphics chip for the look.
+- **Changed:** without a look the screens show the `<video>`s themselves, dissolve and fade to black included. With a filter or effect they draw as before, so a weak stick may flicker then. A connection that breaks keeps its last picture until the next one has a picture.
+- **Checked:** headless Chrome with real WebRTC connections (cut, dissolve, lost connection, look on and off, black); JS 57 tests.
+- **User, on the stick:** clean without a look; with a filter the flicker came back at once.
+- **A look on the stick (hubd 0.91.4):** a test page on the Mac drew the same filter in six ways on the stick (Fire TV Stick 3rd gen, AFTSSS, PowerVR GE8300, Silk 138). As before: 18 pictures a second and flicker. An opaque canvas without a kept drawing buffer or antialiasing, with the `<video>` playing outside the page: 29, and stable (user). None of the drawn pictures that were checked was black, so the black came from the browser putting them on the screen. Half size (30) and the browser's own CSS filter (30) weren't needed.
+- **So with a look** the screens take the `<video>`s out of the page and draw on that lighter canvas; the filters and effects are the same code. For the editor only the copy format for light trails is now chosen by the canvas, which gives the same as before there.
+- **Checked:** headless Chrome: look on and off, dissolve, lost connection, black, light trails with glow and grain. **Not checked yet:** heavy effects and dissolves with a look on the stick.

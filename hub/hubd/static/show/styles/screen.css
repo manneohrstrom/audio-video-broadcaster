@@ -1,17 +1,17 @@
 /* A screen for the audience: a picture on black, or the logo while there is none. */
 html, body { height: 100%; margin: 0; background: #000; overflow: hidden; cursor: pointer; }
 #videos, #videos video, #picture { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; }
-#videos video { visibility: hidden; }
+#videos video { visibility: hidden; background: #000; }
 #videos video.on { visibility: visible; }
+#videos video.front { z-index: 1; }
 #picture { z-index: 1; }
 /* The logo on a black screen: before and after LIVE, and when the show is faded to black.
    The file is white; the opacity makes it a dark grey (user). */
 #logo { position: fixed; z-index: 1; top: 50%; left: 50%; width: 16.8%; transform: translate(-50%, -50%); opacity: 0; transition: opacity 0.4s; }
 .dark #logo { opacity: 0.4; transition: opacity 1.2s; }
-/* The graphics card gave up: the plain video instead of the canvas, without the look. */
-.without-look #picture { display: none; }
-/* The videos under the canvas mustn't shine through while it fades to black. */
-body:not(.without-look) #videos { opacity: 0.01; }
+/* No look chosen (or the graphics card gave up): the videos themselves instead of the canvas. */
+/* The canvas goes a moment later, when the videos are back in the page and have a picture. */
+.plain #picture { visibility: hidden; transition: visibility 0s 0.3s; }
 .keep-awake { position: fixed; right: 0; bottom: 0; width: 16px; height: 16px; opacity: 0.01; }
 #hint { position: fixed; z-index: 2; bottom: 8%; left: 50%; transform: translateX(-50%); margin: 0; padding: 12px 20px; border-radius: 12px; background: rgba(0, 0, 0, 0.75); color: #ece5d6; font: 500 18px/1.4 var(--font-ui); white-space: nowrap; }
 .filled { cursor: none; }

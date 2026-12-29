@@ -11,29 +11,69 @@ import { keepAwake } from "./keep-awake.js";
 const LOOKS_RETRY_MS = 3000;
 
 let state = null, looks = null;
-const cameras = new Map();             // camera id -> { stream: CameraStream, video }
+const cameras = new Map();             // camera id -> { stream: CameraStream, video, coming }
 const holder = document.getElementById("videos");
 const painter = new ProgramPainter(/** @type {HTMLCanvasElement} */ (document.getElementById("picture")),
                                    id => cameras.has(id) ? cameras.get(id).video : undefined);
 const { clock } = followShow(news => { state = news; }, { screen: Math.random().toString(36).slice(2, 10) });
 
-function connect(id) {
-  const video = Object.assign(document.createElement("video"), { muted: true, autoplay: true, playsInline: true });
+function addVideo(stream) {
+  const video = Object.assign(document.createElement("video"), { muted: true, autoplay: true, playsInline: true, srcObject: stream });
+  // Browsers pause a <video> that is taken out of the page, which showVideos does.
+  video.addEventListener("pause", () => { if (video.srcObject) video.play().catch(() => {}); });
   holder.append(video);
-  const camera = { video, stream: null };
+  video.play().catch(() => {});
+  return video;
+}
+
+function removeVideo(video) {
+  if (!video) return;
+  video.srcObject = null;
+  video.remove();
+}
+
+function connect(id) {
+  const camera = { stream: null, video: null, coming: null };
   camera.stream = new CameraStream(id, () => {
-    video.srcObject = camera.stream.stream;
-    video.play().catch(() => {});
+    // After a reconnection the old <video> keeps its last picture until the new one has one.
+    removeVideo(camera.coming);
+    const video = camera.coming = addVideo(camera.stream.stream);
+    video.addEventListener("loadeddata", () => {
+      if (camera.coming !== video) return;
+      removeVideo(camera.video);
+      camera.video = video;
+      camera.coming = null;
+      camera.stream.dropEarlier();
+    }, { once: true });
   });
   cameras.set(id, camera);
 }
 
 function disconnect(id) {
-  const { video, stream } = cameras.get(id);
+  const { video, coming, stream } = cameras.get(id);
   stream.close();
-  video.srcObject = null;
-  video.remove();
+  removeVideo(video);
+  removeVideo(coming);
   cameras.delete(id);
+}
+
+/** The <video>s as the painter has decided: what the audience sees while it is plain. With a
+ *  look they only feed the canvas and play outside the page: a weak device then has one picture
+ *  to put on the screen, not two. */
+function showVideos() {
+  const { showing, leaving, progress, blackness, plain } = painter;
+  document.body.classList.toggle("plain", plain);
+  if (plain !== holder.isConnected) {
+    if (plain) document.body.prepend(holder);
+    else holder.remove();
+  }
+  holder.style.opacity = String(1 - blackness);
+  for (const [id, { video }] of cameras) {
+    if (!video) continue;
+    video.classList.toggle("on", blackness < 1 && (id === showing || id === leaving));
+    video.classList.toggle("front", id === showing);
+    video.style.opacity = id === showing && leaving ? String(progress) : "";
+  }
 }
 
 function paint(now) {
@@ -46,8 +86,7 @@ function paint(now) {
   const needed = camerasNeeded(state, hubTime, program ? [painter.showing, painter.leaving] : []);
   for (const id of needed) if (!cameras.has(id)) connect(id);
   for (const id of [...cameras.keys()]) if (!needed.has(id)) disconnect(id);
-  for (const [id, { video }] of cameras) video.classList.toggle("on", id === painter.showing && painter.blackness < 1);
-  document.body.classList.toggle("without-look", painter.withoutLook);
+  showVideos();
   document.body.classList.toggle("dark", painter.blackness === 1);          // the logo, once the picture is gone
 }
 requestAnimationFrame(paint);

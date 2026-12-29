@@ -147,6 +147,7 @@ export class LookRenderer {
     if (!gl) throw new Error("this browser has no WebGL2");
     this.canvas = canvas;
     this.gl = gl;
+    this.copyFormat = gl.getContextAttributes()?.alpha === false ? gl.RGB : gl.RGBA;      // light trails: an opaque canvas has no alpha to copy
     this.program = this.link(VERTEX_SHADER, FRAGMENT_SHADER);
     gl.useProgram(this.program);
     const corners = gl.createBuffer();
@@ -270,7 +271,7 @@ export class LookRenderer {
     if (effects.trails) {                  // keep this frame for the next one's trails
       gl.activeTexture(gl.TEXTURE3);
       gl.bindTexture(gl.TEXTURE_2D, this.previousTexture);
-      gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 0, 0, this.canvas.width, this.canvas.height, 0);
+      gl.copyTexImage2D(gl.TEXTURE_2D, 0, this.copyFormat, 0, 0, this.canvas.width, this.canvas.height, 0);
       this.previousSeconds = seconds;
     } else {
       this.previousSeconds = null;
