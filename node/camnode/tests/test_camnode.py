@@ -440,5 +440,16 @@ class BrowserRequestTest(unittest.TestCase):
         self.assertEqual(calls, ["stop"])
 
 
+class WifiTest(unittest.TestCase):
+    def test_what_was_sent_so_far(self):
+        counter = os.path.join(tempfile.mkdtemp(), "tx_bytes")
+        with open(counter, "w") as f:
+            f.write("123456\n")
+        reading = camnode.sent_so_far(counter)
+        self.assertEqual(reading["bytes"], 123456)
+        self.assertGreater(reading["time_ns"], 0)
+        self.assertIsNone(camnode.sent_so_far("/nowhere"))
+
+
 if __name__ == "__main__":
     unittest.main()

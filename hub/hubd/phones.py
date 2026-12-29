@@ -57,6 +57,11 @@ class PhoneError(ValueError):
     pass
 
 
+def device_of(part):
+    """The phone a recording folder belongs to: phone-k7q2 for "phone-k7q2-part2"."""
+    return re.sub(r"-part\d+$", "", part)
+
+
 def on_air(status):
     """The phone is streaming, recording at the same time or not."""
     return status.get("state") == "live" or status.get("on_air") is True

@@ -3,8 +3,13 @@
 The hub decides, so it doesn't depend on any page being open. The control page (/show/) sends
 choices; every screen (/screen) follows state() and fetches one camera's video at a time
 (relay.py). A change is announced with the moment it happens, `next`: {"camera", "at"}, far
-enough ahead for the screens to connect to that camera first, so they all change together. The
-auto-cut knows its next camera a whole shot ahead; a camera picked by hand comes LEAD_S later.
+enough ahead for a screen to connect to that camera first. The auto-cut knows its next camera a
+whole shot ahead; a camera picked by hand comes LEAD_S later.
+
+The screens take turns (user, 2026-12-29): each has its own `delay` after that moment. A screen
+gets two streams for a second or so around a change, and in turn that is one stream more on the
+network at a time, not one more for every screen. With more screens than fit in the shortest
+shot, a few change together (turn_delay).
 
 No video in here. Standard library only.
 """
@@ -24,6 +29,9 @@ WAIT_S = 10.0
 TICK_S = 0.25
 LOOK_EVERY_S = 1.0          # how often to ask which cameras are on air
 SHOT_S = (2, 120)
+TURN_S = 1.2                # one screen's turn: connecting to the next camera and letting go of the last
+DISSOLVE_TURN_S = 1.6       # it holds on to both for longer
+TURNS_WITHIN_S = 6.0        # the last screen follows within this, however long the shots
 
 SETTINGS = {"auto": True, "black": False, "dissolve": False, "shortest": 8, "longest": 20, "left_out": [],
             "look": {"filter": "normal", "strength": 1.0, "effects": {}}}
@@ -40,6 +48,7 @@ class Show:
         self.cameras = []                               # on air now or earlier in this LIVE, in the order they came
         self.program = None
         self.next = None
+        self.since = 0.0                                # when `program` came on: the moment that was announced
         self.last_shown = {}
         self.failed_at = {}
         self.lost_since = None
@@ -53,7 +62,7 @@ class Show:
 
     def state(self):
         with self.changed:
-            return dict(self.settings, version=self.version, now=self.clock(), program=self.program, next=self.next,
+            return dict(self.settings, version=self.version, now=self.clock(), program=self.program, since=self.since, next=self.next,
                         cameras=[dict(camera, picture=self.usable(camera["id"])) for camera in self.cameras],
                         live=self.is_live(), message=self.message, screens=self.screen_count)
 
@@ -63,7 +72,13 @@ class Show:
             self.saw(screen)
             self.changed.wait_for(lambda: self.version != version, timeout)
             self.saw(screen)
-            return self.state()
+            return dict(self.state(), delay=self.delay(screen)) if screen else self.state()
+
+    def delay(self, screen):
+        """How long after a change this screen follows. The one opened first goes first."""
+        order = list(self.screens)
+        within = min(TURNS_WITHIN_S, self.settings["shortest"]) if self.settings["auto"] else TURNS_WITHIN_S
+        return turn_delay(order.index(screen), len(order), within, DISSOLVE_TURN_S if self.settings["dissolve"] else TURN_S)
 
     def saw(self, screen):
         if screen:
@@ -127,7 +142,7 @@ class Show:
                 self.look_around(listed, program, bytes_so_far, now)
         with self.changed:
             if self.next and now >= self.next["at"]:
-                self.show(self.next["camera"], now)
+                self.show(self.next["camera"], now, self.next["at"])
             self.replace_lost(now)
 
     def look_around(self, listed, program, bytes_so_far, now):
@@ -153,8 +168,8 @@ class Show:
         if (self.state()["cameras"], self.screen_count, self.message) != before:
             self.announce()
 
-    def show(self, camera, now):
-        self.program, self.lost_since = camera, None
+    def show(self, camera, now, at=None):
+        self.program, self.since, self.lost_since = camera, at or now, None
         self.last_shown[camera] = now
         self.plan(now)
         self.announce()
@@ -221,6 +236,13 @@ class Show:
 
 def program_failed(failed_at, camera, now):
     return now - failed_at.get(camera, float("-inf")) < FAILED_FOR_S
+
+
+def turn_delay(place, screens, within, turn):
+    """Seconds after a change for the screen at this place (0, 1, ...): one by one, or evenly in
+    groups when that many turns don't fit in `within`."""
+    turns = max(1, min(screens, int(within / turn + 1e-6)))
+    return round(place * turns // screens * turn, 3)
 
 
 def next_camera(candidates, showing, last_shown, rng):

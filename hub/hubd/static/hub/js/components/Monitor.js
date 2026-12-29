@@ -1,4 +1,4 @@
-// The monitor: one panel per device (the hub, each Pi camera, each phone) with its health,
+// The monitor: the signal map (SignalMap.js), then one panel per device (the hub, each Pi camera, each phone) with its health,
 // picture settings, and small charts of the last 30 minutes (Trend.js).
 import { html } from "shared/html.js";
 import { SendingBar, sendingOf } from "./Sending.js";
@@ -6,6 +6,7 @@ import { Icon } from "shared/icons.js";
 import { fmt, hms, shownMode, when } from "../format.js";
 import { pictureText } from "../picture.js";
 import { identifyPhone, reloadPhone } from "../api.js";
+import { SignalMap } from "./SignalMap.js";
 import { Trends } from "./Trend.js";
 import { EditableName, cameraName, givenCameraName } from "../names.js";
 
@@ -141,11 +142,12 @@ function PhonePanel({ id, phone, names, say, refresh }) {
   <//>`;
 }
 
-export function Monitor({ status, history, say, refreshStatus }) {
+export function Monitor({ status, history, ingest, say, refreshStatus }) {
   if (!status) return html`<p class="empty">Warming up the valves…</p>`;
   const naming = { names: status.names, say, refresh: refreshStatus };
   return html`
     <section class="monitor" aria-label="Monitor">
+      <${SignalMap} status=${status} history=${history} ingest=${ingest} />
       <${HubPanel} hub=${status.hub} history=${history} />
       ${Object.entries(status.nodes || {}).map(([name, node]) =>
         html`<${CameraPanel} key=${name} name=${name} node=${node} settings=${(status.camera_settings || {})[name]} history=${history} ...${naming} />`)}

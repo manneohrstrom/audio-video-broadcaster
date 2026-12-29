@@ -38,10 +38,11 @@ import request_guard  # noqa: E402
 import sharpness  # noqa: E402
 import scratch  # noqa: E402
 import show  # noqa: E402
+import traffic  # noqa: E402
 import editor_projects  # noqa: E402
 import health_history  # noqa: E402
 
-VERSION = "0.91.4"
+VERSION = "0.92.1"
 LOOK_TABLE_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")         # a colour table's file name
 YOUTUBE_CHANNEL_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")   # a channel login's file name
 SHOT_LINGER_S = 1.5         # the camera icon stays on this long after a still
@@ -436,6 +437,8 @@ class Hub:
         self.relay = relay.Relay(cfg)
         self.live_stills = relay.Stills(cfg, self.phones)
         self.show = show.Show(os.path.join(cfg["state_dir"], "show.json"), self.show_cameras, self.relay.received)
+        self.traffic = traffic.Traffic(lambda what: self.relay.api("GET", what), self.show_cameras,
+                                       wifi_sent=lambda n: (self.status.get(n) or {}).get("wifi_sent"))
         self.sharpness_lock = threading.Lock()   # one at a time: OpenCV on a full-HD still uses ~50 MB
         self.snaps_in_flight = 0            # camera snapshots running (REC waits for them)
         # The camera icon on the page: the hub starts every still itself, so it says when a
@@ -586,7 +589,7 @@ class Hub:
             self.health = hub_health(self.cfg["state_dir"])
             with self.lock:
                 statuses = dict(self.status)
-            self.history.maybe_record(self.health, statuses)
+            self.history.maybe_record(dict(self.health, **self.traffic.totals()), statuses)
             self.keep_live()
             self.check_on_air()
             self.check_budget()
@@ -608,7 +611,7 @@ class Hub:
                     "lamp": self.lamp.status(),
                     "scratch": self.scratch.status(), "names": self.names.all(),
                     "camera_tags": dict(self.tags.vocabulary(), cameras=self.tags.current()),
-                    "last_take": self.last_take()}
+                    "last_take": self.last_take(), "traffic": self.traffic.snapshot()}
 
     # -- phones
     def phone_poll(self, body):
@@ -1667,7 +1670,7 @@ class Handler(BaseHTTPRequestHandler):
     P_AUDIO_FINISH = re.compile(r"^/api/audio/(\d{8}-\d{6})/([a-z0-9-]+)/v(\d+)/finish$")
     P_AUDIO_CHOOSE = re.compile(r"^/api/audio/(\d{8}-\d{6})/([a-z0-9-]+)/choose$")
     QUIET = ("/api/status", "/api/time", "/api/phone/poll", "/api/phone/chunk", "/api/phone/log",
-             "/api/snap/", "/api/phone/snap/")
+             "/api/snap/", "/api/phone/snap/", "/api/show/screen")
 
     def parse_request(self):
         """Every method passes the request guard before its do_ method runs."""
@@ -1983,7 +1986,8 @@ class Handler(BaseHTTPRequestHandler):
         take, part, seq, ext = m.groups()
         try:
             n = int(self.headers.get("Content-Length") or 0)
-            return self._send(200, self.hub.phones.put_chunk(take, part, int(seq), ext, self.rfile.read, n))
+            read = self.hub.traffic.counting(phones.device_of(part), self.rfile.read)
+            return self._send(200, self.hub.phones.put_chunk(take, part, int(seq), ext, read, n))
         except ValueError as e:
             return self._send(400, {"error": str(e)})
         except OSError as e:
@@ -2032,6 +2036,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, h.set_camera_settings(m.group(1), b))
             if self.path == "/api/show":
                 return self._send(200, h.show.change(b))
+            if self.path == "/api/show/screen":    # what a screen gets and shows (traffic.py)
+                return self._send(200, h.traffic.report(b) or {})
             if self.path == "/api/picture":        # {"gain", "awb_gains"}: the same for every Pi
                 return self._send(200, h.set_picture(b))
             m = self.P_PHONE_DO.match(self.path)
@@ -2174,6 +2180,7 @@ def main():
     threading.Thread(target=hub.poll_forever, args=(stop,), daemon=True).start()
     threading.Thread(target=hub.lamp.run, args=(stop,), daemon=True).start()
     threading.Thread(target=hub.show.run, args=(stop, log), daemon=True).start()
+    threading.Thread(target=hub.traffic.run, args=(stop, log), daemon=True).start()
     srv = make_server(cfg["bind"], cfg["port"])
 
     def shutdown(*_):

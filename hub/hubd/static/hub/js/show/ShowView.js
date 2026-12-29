@@ -40,7 +40,7 @@ export function ShowView({ go }) {
         <${Cutting} store=${store} />
         <${LookControls} store=${store} />
         <p class="note">${state.screens === 0 ? "No screen is open. On the computer with the screen, press screen on the deck."
-          : state.screens === 1 ? "1 screen is open." : `${state.screens} screens are open.`}</p>
+          : state.screens === 1 ? "1 screen is open." : `${state.screens} screens are open. They change one after another, to spare the network.`}</p>
       </div>
     </section>`;
 }

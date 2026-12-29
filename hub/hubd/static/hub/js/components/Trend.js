@@ -12,6 +12,10 @@ const DEFINITIONS = {
     { key: "swap_used_mb", label: "swap used", unit: " MB", min: 0, max: 1000, warnAbove: 500, digits: 0 },
     { key: "load", label: "CPU load", unit: "", min: 0, max: 4, warnAbove: 3.5, digits: 2 },
   ],
+  network: [
+    { key: "net_in_mbps", label: "network, in", unit: " Mbit/s", min: 0, max: 100, digits: 0 },
+    { key: "net_out_mbps", label: "network, out", unit: " Mbit/s", min: 0, max: 100, digits: 0 },
+  ],
   camera: [
     { key: "temp_c", label: "temperature", unit: " °C", min: 30, max: 85, warnAbove: 70, digits: 1 },
     { key: "wifi_dbm", label: "Wi-Fi", unit: " dBm", min: -90, max: -40, warnBelow: -65, digits: 0 },
@@ -75,10 +79,10 @@ function Trend({ definition, values, interval, points, max }) {
     </div>`;
 }
 
-/** All of one device's charts. scope "hub" or "camera"; id the camera's name. */
+/** All of one device's charts. scope "hub", "network" (the hub's) or "camera"; id the camera's name. */
 export function Trends({ scope, id, history, totalMemory }) {
   if (!history) return null;
-  const series = scope === "hub" ? history.hub || {} : (history.cameras || {})[id] || {};
+  const series = scope === "camera" ? (history.cameras || {})[id] || {} : history.hub || {};
   return html`
     <div class="trends">
       ${DEFINITIONS[scope].map(definition => html`

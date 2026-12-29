@@ -24,6 +24,8 @@ export class CameraStream {
     this.lastWithPicture = null;       // an earlier connection, kept for its last picture
     this.closed = false;
     this.frames = 0;
+    /** The browser's counters for this connection at the last check, for the monitor (report.js). */
+    this.stats = null;
     this.lastFrameAt = 0;
     this.startedAt = 0;
     this.retryAt = 0;
@@ -76,11 +78,14 @@ export class CameraStream {
       if (now >= this.retryAt) this.connect();
       return;
     }
-    let frames = 0;
+    let video = null;
     (await connection.getStats()).forEach(report => {
-      if (report.type === "inbound-rtp" && report.kind === "video") frames = report.framesReceived || 0;
+      if (report.type === "inbound-rtp" && report.kind === "video") video = report;
     });
     if (this.connection !== connection) return;
+    const frames = video?.framesReceived || 0;
+    this.stats = video && { connection, at: now, bytes: video.bytesReceived || 0, received: frames, decoded: video.framesDecoded || 0,
+                            dropped: video.framesDropped || 0, packets: video.packetsReceived || 0, lost: video.packetsLost || 0 };
     if (frames > this.frames) this.lastFrameAt = now;
     this.frames = frames;
     if (connection.connectionState === "failed" || (now - this.startedAt > FIRST_PICTURE_MS && !this.hasPicture(now))) this.connect();
@@ -89,6 +94,7 @@ export class CameraStream {
   hangUp() {
     if (this.connection) this.connection.close();
     this.connection = null;
+    this.stats = null;
     this.frames = 0;
   }
 

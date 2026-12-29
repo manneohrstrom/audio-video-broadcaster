@@ -13,7 +13,8 @@ SAMPLE_S = 10.0
 POINTS = 180                       # 30 minutes at 10 s
 
 # Which values are kept: hub health (hub_health()) and camera status (camnode /status).
-HUB_METRICS = ("temp_c", "cpu_mhz", "load", "mem_available_mb", "swap_used_mb", "fan_rpm")
+HUB_METRICS = ("temp_c", "cpu_mhz", "load", "mem_available_mb", "swap_used_mb", "fan_rpm",
+               "net_in_mbps", "net_out_mbps")                       # traffic.py
 CAMERA_METRICS = ("temp_c", "wifi_dbm", "wifi_mbps", "free_gb", "load")
 
 

@@ -26,6 +26,7 @@ export class ProgramPainter {
     this.showing = null;              // the camera that is painted
     this.leaving = null;              // the one a dissolve comes from
     this.progress = 1;                // how far that dissolve is, 0 to 1
+    this.painted = 0;                 // pictures drawn on the canvas so far
     this.plain = true;                // the page shows the <video>s, not the canvas
     this.changedAt = -Infinity;
     this.blackness = 1;               // starts black
@@ -72,6 +73,7 @@ export class ProgramPainter {
       this.chosen = chosen;
     }
     this.renderer.render(this.picture(video, this.progress), effects, now / 1000);
+    this.painted++;
     this.plain = false;
   }
 

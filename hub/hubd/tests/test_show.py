@@ -199,6 +199,24 @@ class ShowTest(unittest.TestCase):
         self.go(show.SCREEN_SEEN_S + 1)
         self.assertEqual(self.show.state()["screens"], 0)
 
+    def test_screens_take_turns(self):
+        self.show.change({"shortest": 5, "longest": 9})
+        self.go(1)
+        delays = [self.show.wait(None, "screen-%d" % i, timeout=0)["delay"] for i in range(3)]
+        delays = [self.show.wait(None, "screen-%d" % i, timeout=0)["delay"] for i in range(3)]
+        self.assertEqual(delays, [0, show.TURN_S, 2 * show.TURN_S])
+        self.assertNotIn("delay", self.show.wait(None, timeout=0))          # the control page has no turn
+        planned = self.show.state()["next"]
+        self.go(planned["at"] - self.now + 1)
+        self.assertEqual(self.show.state()["since"], planned["at"])          # what was announced, not when the hub got to it
+
+    def test_turns_are_shared_when_there_are_more_screens_than_time(self):
+        delays = [show.turn_delay(i, 10, 5, 1.2) for i in range(10)]
+        self.assertEqual(delays, sorted(delays))
+        self.assertLessEqual(delays[-1] + 1.2, 5)                             # everyone is done before the next cut
+        self.assertEqual(max(delays.count(delay) for delay in delays), 3)     # 4 turns: three at a time, not ten
+        self.assertEqual([show.turn_delay(i, 2, 1, 1.2) for i in range(2)], [0, 0])
+
 
 class RelayTest(unittest.TestCase):
     """Against a stand-in for the hub's MediaMTX: its API and its WebRTC address."""
@@ -294,6 +312,10 @@ class RelayTest(unittest.TestCase):
         self.assertEqual(ask("/api/show/still/phone-zzzz.jpg")[0], 404)
         self.assertIn(b"Click to fill", ask("/screen")[1])
         self.assertIn(b"/hub/js/main.js", ask("/show/")[1])          # forwarded to the hub page
+        piece = urllib.request.Request(base + "/api/phone/chunk/20261229-000000/phone-aaaa-part2/0.h264", data=b"x" * 1000000, method="PUT")
+        with urllib.request.urlopen(piece, timeout=5) as response:   # a phone's recording counts as that phone's traffic
+            self.assertEqual(json.loads(response.read())["bytes"], 1000000)
+        self.assertEqual(hub.traffic.pieces_rate("phone-aaaa"), 1.0)
 
 
 class StillsTest(unittest.TestCase):

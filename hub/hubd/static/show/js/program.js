@@ -1,12 +1,17 @@
 // What a screen should show, and which cameras it needs for that. No pictures in here, so it
 // can be tested.
 
-const CONNECT_AHEAD_S = 4;           // a first picture takes about a second; this leaves room for a second try
+const CONNECT_AHEAD_S = 1.2;         // a first picture takes 0.4-1.0 s; when it takes longer, the last camera stays that long
 
-/** The camera that's on at this moment of the hub's clock: a change that is due counts, even
- *  if the hub hasn't said so again. */
-export function programAt(state, hubTime) {
-  return state.next && hubTime >= state.next.at ? state.next.camera : state.program;
+/** The camera this screen should show at this moment of the hub's clock. The screens take turns
+ *  at a change: this one follows `state.delay` seconds later, and until then keeps what it has.
+ *  A change that is due counts, even if the hub hasn't said so again.
+ *  @param {any} state @param {number} hubTime
+ *  @param {string | null} current what this screen shows now, if it has a picture */
+export function programAt(state, hubTime, current = null) {
+  const { program, next, since = 0, delay = 0 } = state;
+  if (next && hubTime >= next.at + delay) return next.camera;
+  return program && current && hubTime < since + delay ? current : program;
 }
 
 /** Does the look change anything? If not, the screen shows the video as it is.
@@ -15,12 +20,15 @@ export function changesPicture({ filter, strength, effects }) {
   return (strength > 0 && Object.keys(filter).length > 0) || Object.values(effects).some(amount => amount > 0);
 }
 
-/** The cameras to be connected to: the one that's on, what is still painted, and the next one
- *  shortly before its turn. Usually that is one.
- *  @param {any} state @param {number} hubTime @param {(string | null)[]} painted */
-export function camerasNeeded(state, hubTime, painted) {
-  const needed = new Set([programAt(state, hubTime), ...painted]);
-  if (state.next && hubTime >= state.next.at - CONNECT_AHEAD_S) needed.add(state.next.camera);
+/** The cameras to be connected to: the one to show, what is still painted, and the one to come
+ *  shortly before this screen's turn. Usually that is one.
+ *  @param {any} state @param {number} hubTime @param {string | null} current
+ *  @param {(string | null)[]} painted */
+export function camerasNeeded(state, hubTime, current, painted) {
+  const { program, next, since = 0, delay = 0 } = state;
+  const needed = new Set([programAt(state, hubTime, current), ...painted]);
+  if (next && hubTime >= next.at + delay - CONNECT_AHEAD_S) needed.add(next.camera);
+  else if (program && hubTime >= since + delay - CONNECT_AHEAD_S) needed.add(program);
   needed.delete(null);
   return needed;
 }

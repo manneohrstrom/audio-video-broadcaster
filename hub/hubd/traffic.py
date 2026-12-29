@@ -1,0 +1,164 @@
+"""The video moving through the hub right now, for the monitor's signal map: what each camera
+sends, what each screen gets, and how full the hub's network connection is.
+
+Counters only: the live server's (its API), the network port's, each Pi's own (everything it
+sends over Wi-Fi: stills and takes too, not only live video), the pieces of the phones' recordings
+as they come in, and what every screen reports about itself. The hub can't see how busy the Wi-Fi is. A screen that shows fewer pictures than
+the camera sends, or loses some on the way, is the sign of that.
+
+Standard library only.
+"""
+import collections
+import threading
+import time
+
+SAMPLE_S = 2.0
+PORT = "/sys/class/net/eth0"
+REPORT_SEEN_S = 7.0         # a screen reports every 2 s; silent for longer: cut off
+REPORT_KEPT_S = 20.0        # and this long after its last report it's gone from the map
+SCREENS_AT_MOST = 60
+PIECES_OVER_S = 8.0         # a phone's recording comes in pieces, with pauses: the rate over this long
+MEGABIT = 1e6 / 8
+
+
+class Traffic:
+    def __init__(self, live_server, cameras, wifi_sent=lambda camera: None, port=PORT, clock=time.monotonic):
+        """live_server(what): MediaMTX's API answer (relay.Relay.api with GET). cameras(): show_cameras().
+        wifi_sent(camera): a Pi's {"bytes", "time_ns"} from its status, or None."""
+        self.wifi_sent, self.wifi = wifi_sent, {}       # camera -> (its last reading, the rate up to it)
+        self.pieces = collections.deque()               # (when, phone, bytes) of the last PIECES_OVER_S
+        self.live_server, self.list_cameras, self.port, self.clock = live_server, cameras, port, clock
+        self.lock = threading.Lock()
+        self.before, self.sampled_at = {}, None         # the counters of the last sample
+        self.now = {"in_mbps": None, "out_mbps": None, "link_mbps": None, "video_in_mbps": 0.0, "video_out_mbps": 0.0, "cameras": {}}
+        self.reports = {}                               # screen id -> (its report, when)
+
+    def run(self, stop, log=lambda text: None):
+        failed = False
+        while not stop.wait(SAMPLE_S):
+            try:
+                self.sample()
+                failed = False
+            except Exception as error:  # noqa: BLE001 - a gauge must not end
+                if not failed:                          # say it once, not every 2 s
+                    log("traffic: %r" % error)
+                failed = True
+
+    def sample(self):
+        """Read every counter once; the rates are the differences since the last time."""
+        now = self.clock()
+        counters = {("port", "rx"): read_number(self.port + "/statistics/rx_bytes"),
+                    ("port", "tx"): read_number(self.port + "/statistics/tx_bytes")}
+        paths, sessions = [], []
+        listed = self.list_cameras()
+        if any(camera["on_air"] or camera["starting"] for camera in listed):
+            paths = [path for path in items(self.live_server("paths/list?itemsPerPage=100")) if path.get("ready")]
+            sessions = items(self.live_server("webrtcsessions/list?itemsPerPage=500"))
+        for path in paths:
+            counters["camera", path["name"]] = path.get("bytesReceived")
+        for session in sessions:
+            if session.get("state") == "read":
+                counters["screen", session["id"]] = session.get("bytesSent")
+            elif session.get("state") == "publish":
+                counters["got", session.get("path")] = session.get("rtpPacketsReceived")
+                counters["lost", session.get("path")] = session.get("rtpPacketsLost")
+        seconds = now - self.sampled_at if self.sampled_at is not None else None
+
+        def grown(kind, name):
+            """How much a counter grew; None for one that is new or started again."""
+            value, earlier = counters.get((kind, name)), self.before.get((kind, name))
+            return value - earlier if None not in (value, earlier) and value >= earlier else None
+
+        def rate(kind, name):
+            growth = grown(kind, name)
+            return round(growth / MEGABIT / seconds, 1) if growth is not None and seconds else None
+
+        cameras = {}
+        for camera in listed:
+            name = camera["id"]
+            lost, got = grown("lost", name), grown("got", name)
+            cameras[name] = {"on_air": camera["on_air"], "mbps": rate("camera", name) or 0.0, "sent_mbps": self.wifi_rate(name),
+                             "recording_mbps": self.pieces_rate(name),
+                             "lost_percent": round(100 * lost / (lost + got), 1) if lost is not None and got else 0.0}
+        out = [rate(kind, name) or 0.0 for kind, name in counters if kind == "screen"]
+        with self.lock:
+            self.now = {"in_mbps": rate("port", "rx"), "out_mbps": rate("port", "tx"),
+                        "link_mbps": read_number(self.port + "/speed"), "cameras": cameras,
+                        "video_in_mbps": round(sum(camera["mbps"] for camera in cameras.values()), 1),
+                        "video_out_mbps": round(sum(out), 1)}
+        self.before, self.sampled_at = counters, now
+
+    def counting(self, phone, read):
+        """read(n), a phone's recording on its way in, with what it gives counted."""
+        def counted(size):
+            piece = read(size)
+            with self.lock:
+                self.pieces.append((self.clock(), phone, len(piece)))
+            return piece
+        return counted
+
+    def pieces_rate(self, phone):
+        """Mbit/s of recordings from this phone, during a take or afterwards."""
+        with self.lock:
+            while self.pieces and self.clock() - self.pieces[0][0] > PIECES_OVER_S:
+                self.pieces.popleft()
+            return round(sum(size for _, name, size in self.pieces if name == phone) / MEGABIT / PIECES_OVER_S, 1)
+
+    def wifi_rate(self, camera):
+        """Mbit/s of everything a Pi sends, between its last two readings; None when it doesn't say."""
+        reading = self.wifi_sent(camera)
+        if not reading:
+            self.wifi.pop(camera, None)
+            return None
+        last, rate = self.wifi.get(camera, (None, None))
+        if last and reading["time_ns"] > last["time_ns"]:
+            grown = reading["bytes"] - last["bytes"]    # less than nothing: it restarted
+            rate = round(grown / MEGABIT / ((reading["time_ns"] - last["time_ns"]) / 1e9), 1) if grown >= 0 else None
+        self.wifi[camera] = (reading, rate)
+        return rate
+
+    def report(self, body):
+        """What a screen says about itself (static/show/js/report.js)."""
+        screen = body.get("screen")
+        if not isinstance(screen, str) or not 0 < len(screen) <= 40:
+            raise ValueError("bad screen")
+        kept = {"device": text(body.get("device")) or "screen", "camera": text(body.get("camera")),
+                "hidden": body.get("hidden") is True}
+        for key in ("mbps", "sent_fps", "shown_fps", "lost_percent"):
+            value = body.get(key)
+            if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value < 1e5):
+                raise ValueError("bad %s" % key)
+            kept[key] = value
+        with self.lock:
+            self.reports[screen] = (kept, self.clock())
+            for old in sorted(self.reports, key=lambda one: self.reports[one][1])[:-SCREENS_AT_MOST]:
+                del self.reports[old]
+
+    def snapshot(self):
+        """For /api/status."""
+        with self.lock:
+            now = self.clock()
+            self.reports = {screen: kept for screen, kept in self.reports.items() if now - kept[1] < REPORT_KEPT_S}
+            return dict(self.now, screens=[dict(report, id=screen, silent=now - at > REPORT_SEEN_S)
+                                           for screen, (report, at) in self.reports.items()])
+
+    def totals(self):
+        """For the charts of the last 30 minutes (health_history.py)."""
+        with self.lock:
+            return {"net_in_mbps": self.now["in_mbps"], "net_out_mbps": self.now["out_mbps"]}
+
+
+def items(answer):
+    return (answer or {}).get("items") or []
+
+
+def text(value):
+    return value[:40] if isinstance(value, str) else None
+
+
+def read_number(path):
+    try:
+        with open(path) as f:
+            return max(0, int(f.read()))                # the speed is -1 without a cable
+    except (OSError, ValueError):
+        return None
