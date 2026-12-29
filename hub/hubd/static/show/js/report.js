@@ -1,12 +1,6 @@
 // Tells the hub every few seconds what this screen gets and what it shows, for the monitor's
 // signal map (hub/hubd/traffic.py). Nothing here affects the picture.
-
-/** What kind of device this is, as well as the browser says. */
-export function deviceName(userAgent) {
-  const known = [[/AFT\w+|Silk/, "Fire TV"], [/SMART-TV|Tizen/i, "Samsung TV"], [/Web0S|webOS/i, "LG TV"], [/BRAVIA|Android TV|GoogleTV/i, "TV"],
-                 [/iPhone/, "iPhone"], [/iPad/, "iPad"], [/Android/, "Android"], [/Macintosh/, "Mac"], [/Windows/, "Windows PC"], [/Linux|CrOS/, "Linux PC"]];
-  return known.find(([pattern]) => pattern.test(userAgent))?.[1] || "screen";
-}
+import { deviceName } from "./device.js";
 
 /** The rates between two readings of the same connections. height: of the picture it draws, null without a look.
  *  @param {any} before @param {any} now readings: { at, camera, painted, height, streams: [{ id, stats }] } */

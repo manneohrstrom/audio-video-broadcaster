@@ -4,8 +4,8 @@
 // It keeps showing the last camera until the next one has a picture.
 //
 // Without a look there is nothing to draw: the page then shows the <video>s themselves (plain).
-// With one it draws on the canvas. A Fire TV stick needs a light canvas and the <video>s out of the
-// page, or it flickers black; a Samsung TV needs neither, or its videos don't start (screen.js).
+// With one it draws on the canvas: a light one with the <video>s out of the page, or one over them,
+// whichever the device can do (device.js).
 import { LookRenderer } from "/editor/js/look/look-renderer.js";
 import { DrawingSize } from "./drawing-size.js";
 import { changesPicture } from "./program.js";
@@ -20,7 +20,7 @@ export class ProgramPainter {
   /**
    * @param {HTMLCanvasElement} canvas
    * @param {(id: string) => HTMLVideoElement | undefined} videoOf the camera's <video>
-   * @param {{ light?: boolean }} [options] light: the lighter canvas, for a Fire TV stick
+   * @param {{ light?: boolean }} [options] light: the lighter, opaque canvas (device.js)
    */
   constructor(canvas, videoOf, { light = false } = {}) {
     this.canvas = canvas;

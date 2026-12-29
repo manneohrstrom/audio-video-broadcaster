@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { camerasNeeded, changesPicture, programAt } from "../../static/show/js/program.js";
-import { deviceName, measure } from "../../static/show/js/report.js";
+import { deviceName, drawsWithoutVideos } from "../../static/show/js/device.js";
+import { measure } from "../../static/show/js/report.js";
 import { HubClock } from "../../static/show/js/hub-clock.js";
 
 const state = { program: "cam1", next: { camera: "cam2", at: 100 } };
@@ -65,4 +66,13 @@ test("devices by name", () => {
   assert.equal(deviceName("Mozilla/5.0 (SMART-TV; LINUX; Tizen 8.0) AppleWebKit/537.36"), "Samsung TV");
   assert.equal(deviceName("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)"), "Mac");
   assert.equal(deviceName(""), "screen");
+});
+
+test("how a device draws a look: as it was found to work", () => {
+  const chrome = "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36";
+  assert.equal(drawsWithoutVideos("Mozilla/5.0 (Linux; Android 9; AFTSSS) Silk/138.1 like Chrome/138.0 Safari/537.36"), true);
+  assert.equal(drawsWithoutVideos(`Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) ${chrome}`), true);
+  assert.equal(drawsWithoutVideos("Mozilla/5.0 (SMART-TV; Linux; Tizen 9.0) AppleWebKit/537.36 SamsungBrowser/8.0 Chrome/120.0.6099.5 TV Safari/537.36"), false);
+  assert.equal(drawsWithoutVideos("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15"), false);    // not tried
+  assert.equal(drawsWithoutVideos(`Mozilla/5.0 (Linux; Android 10; K) ${chrome}`), false);
 });

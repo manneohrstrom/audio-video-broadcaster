@@ -7,21 +7,18 @@ import { followShow } from "./follow-show.js";
 import { camerasNeeded, programAt } from "./program.js";
 import { loadLooks, lookToPaint } from "./looks.js";
 import { keepAwake } from "./keep-awake.js";
-import { deviceName, reportEvery } from "./report.js";
+import { drawsWithoutVideos } from "./device.js";
+import { reportEvery } from "./report.js";
 
 const LOOKS_RETRY_MS = 3000;
-// With a look the <video>s only feed the canvas. In the page they play under it, all but transparent
-// (not 0: a browser may stop drawing them), and the canvas isn't opaque: a Samsung TV doesn't start a
-// video that is out of the page or wholly hidden (every camera change froze, 2026-12-29). A Fire TV
-// stick flickers black with that, and gets a lighter canvas with the <video>s out of the page.
-const FIRE_TV = deviceName(navigator.userAgent) === "Fire TV";
-const UNSEEN = "0.01";
+const VIDEOS_OUT = drawsWithoutVideos(navigator.userAgent);      // with a look: the <video>s out of the page (device.js)
+const UNSEEN = "0.01";                 // or in it, under the canvas: not 0, which a browser may stop drawing
 
 let state = null, looks = null;
 const cameras = new Map();             // camera id -> { stream: CameraStream, video, coming }
 const holder = document.getElementById("videos");
 const painter = new ProgramPainter(/** @type {HTMLCanvasElement} */ (document.getElementById("picture")),
-                                   id => cameras.has(id) ? cameras.get(id).video : undefined, { light: FIRE_TV });
+                                   id => cameras.has(id) ? cameras.get(id).video : undefined, { light: VIDEOS_OUT });
 const screenId = Math.random().toString(36).slice(2, 10);
 const { clock } = followShow(news => { state = news; }, { screen: screenId });
 
@@ -70,7 +67,7 @@ function disconnect(id) {
 function showVideos() {
   const { showing, leaving, progress, blackness, plain } = painter;
   document.body.classList.toggle("plain", plain);
-  const inPage = plain || !FIRE_TV;
+  const inPage = plain || !VIDEOS_OUT;
   if (inPage !== holder.isConnected) {
     if (inPage) document.body.prepend(holder);
     else holder.remove();
