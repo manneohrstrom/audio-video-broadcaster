@@ -68,7 +68,7 @@ class TrafficTest(unittest.TestCase):
         report = {"screen": "a", "device": "Fire TV", "camera": "cam1", "mbps": 5.1, "sent_fps": 30, "shown_fps": 18, "lost_percent": 0}
         self.traffic.report(report)
         self.assertEqual(self.traffic.snapshot()["screens"], [{"id": "a", "device": "Fire TV", "camera": "cam1", "mbps": 5.1, "sent_fps": 30,
-                                                               "shown_fps": 18, "lost_percent": 0, "hidden": False, "silent": False}])
+                                                               "shown_fps": 18, "lost_percent": 0, "height": None, "hidden": False, "silent": False}])
         self.now += traffic.REPORT_SEEN_S + 1
         self.assertTrue(self.traffic.snapshot()["screens"][0]["silent"])
         self.now += traffic.REPORT_KEPT_S

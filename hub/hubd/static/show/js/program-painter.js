@@ -4,29 +4,32 @@
 // It keeps showing the last camera until the next one has a picture.
 //
 // Without a look there is nothing to draw: the page then shows the <video>s themselves (plain).
-// With one, the canvas is as light for the browser as it can be (CANVAS), and the <video>s are
-// taken out of the page (screen.js). A Fire TV stick flickered black before (user, 2026-12-28).
+// With one it draws on the canvas. A Fire TV stick needs a light canvas and the <video>s out of the
+// page, or it flickers black; a Samsung TV needs neither, or its videos don't start (screen.js).
 import { LookRenderer } from "/editor/js/look/look-renderer.js";
+import { DrawingSize } from "./drawing-size.js";
 import { changesPicture } from "./program.js";
 
-const PICTURE = { width: 1920, height: 1080 };
 export const DISSOLVE_MS = 600;
 const BLACK_FADE_MS = 700;
-const CANVAS = { alpha: false, antialias: false, preserveDrawingBuffer: false };
+const CANVAS = { preserveDrawingBuffer: true };
+const LIGHT_CANVAS = { alpha: false, antialias: false, preserveDrawingBuffer: false };
 const STALE_FRAME_MS = 100;           // no word of a new frame for this long: paint anyway
 
 export class ProgramPainter {
   /**
    * @param {HTMLCanvasElement} canvas
    * @param {(id: string) => HTMLVideoElement | undefined} videoOf the camera's <video>
+   * @param {{ light?: boolean }} [options] light: the lighter canvas, for a Fire TV stick
    */
-  constructor(canvas, videoOf) {
+  constructor(canvas, videoOf, { light = false } = {}) {
     this.canvas = canvas;
     this.videoOf = videoOf;
     this.showing = null;              // the camera that is painted
     this.leaving = null;              // the one a dissolve comes from
     this.progress = 1;                // how far that dissolve is, 0 to 1
     this.painted = 0;                 // pictures drawn on the canvas so far
+    this.drawing = new DrawingSize();
     this.plain = true;                // the page shows the <video>s, not the canvas
     this.changedAt = -Infinity;
     this.blackness = 1;               // starts black
@@ -35,9 +38,8 @@ export class ProgramPainter {
     this.freshFrame = true;
     this.watched = null;
     this.mix = document.createElement("canvas");
-    Object.assign(this.mix, PICTURE);
     this.mixer = this.mix.getContext("2d", { alpha: false });
-    canvas.getContext("webgl2", CANVAS);               // the renderer gets this same context
+    canvas.getContext("webgl2", light ? LIGHT_CANVAS : CANVAS);               // the renderer gets this same context
     try { this.renderer = new LookRenderer(canvas); } catch { this.renderer = null; }
     // The graphics card can be reset under a page. The screen is then plain, instead of nothing.
     canvas.addEventListener("webglcontextlost", event => { event.preventDefault(); this.renderer = null; });
@@ -60,9 +62,13 @@ export class ProgramPainter {
     if (this.progress >= 1) this.leaving = null;
     if (!this.renderer || !changesPicture(show.look)) {
       this.plain = true;
+      this.drawing.restart();
       this.freshFrame = true;           // the canvas is out of date: paint at once when a look is chosen
       return;
     }
+    if (this.leaving || this.watched !== this.measured) this.drawing.restart();
+    else this.drawing.measure(now, this.painted, video.getVideoPlaybackQuality?.().totalVideoFrames || 0);
+    this.measured = this.watched;
     if (!this.freshFrame && !this.leaving && now - this.paintedAt < STALE_FRAME_MS) return;
     this.freshFrame = false;
     this.paintedAt = now;
@@ -72,17 +78,23 @@ export class ProgramPainter {
       this.renderer.setLook({}, adjustments, filter, strength, effects.colorpop || 0);
       this.chosen = chosen;
     }
+    this.resize(this.drawing.size);
     this.renderer.render(this.picture(video, this.progress), effects, now / 1000);
     this.painted++;
     this.plain = false;
   }
 
+  /** Resizing clears a canvas, so only just before it is drawn again. */
+  resize({ width, height }) {
+    for (const canvas of [this.canvas, this.mix]) if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height });
+  }
+
   /** The picture before the look: the <video> itself, or a canvas while two are mixed. */
   picture(video, progress) {
     const from = this.leaving && this.videoOf(this.leaving);
-    if (!ready(from) && fills(video)) return video;
+    if (!ready(from) && fills(video, this.mix)) return video;
     this.mixer.globalAlpha = 1;
-    this.mixer.fillRect(0, 0, PICTURE.width, PICTURE.height);
+    this.mixer.fillRect(0, 0, this.mix.width, this.mix.height);
     if (ready(from)) {
       drawWhole(this.mixer, from);
       this.mixer.globalAlpha = progress;
@@ -114,11 +126,12 @@ export class ProgramPainter {
 
 export function ready(video) { return !!video && video.readyState >= 2 && video.videoWidth > 0; }
 
-function fills(video) { return Math.abs(video.videoWidth / video.videoHeight - PICTURE.width / PICTURE.height) < 0.01; }
+function fills(video, { width, height }) { return Math.abs(video.videoWidth / video.videoHeight - width / height) < 0.01; }
 
 /** The whole picture, centred, black around it when it isn't 16:9 (a phone held upright). */
 function drawWhole(context, video) {
-  const scale = Math.min(PICTURE.width / video.videoWidth, PICTURE.height / video.videoHeight);
+  const { width: across, height: down } = context.canvas;
+  const scale = Math.min(across / video.videoWidth, down / video.videoHeight);
   const width = video.videoWidth * scale, height = video.videoHeight * scale;
-  context.drawImage(video, (PICTURE.width - width) / 2, (PICTURE.height - height) / 2, width, height);
+  context.drawImage(video, (across - width) / 2, (down - height) / 2, width, height);
 }

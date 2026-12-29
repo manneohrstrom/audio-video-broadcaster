@@ -8,10 +8,10 @@ export function deviceName(userAgent) {
   return known.find(([pattern]) => pattern.test(userAgent))?.[1] || "screen";
 }
 
-/** The rates between two readings of the same connections.
- *  @param {any} before @param {any} now readings: { at, camera, painted, streams: [{ id, stats }] } */
+/** The rates between two readings of the same connections. height: of the picture it draws, null without a look.
+ *  @param {any} before @param {any} now readings: { at, camera, painted, height, streams: [{ id, stats }] } */
 export function measure(before, now) {
-  const report = { camera: now.camera, mbps: 0, sent_fps: null, shown_fps: null, lost_percent: null };
+  const report = { camera: now.camera, mbps: 0, sent_fps: null, shown_fps: null, lost_percent: null, height: now.height ?? null };
   if (!before) return report;
   for (const { id, stats } of now.streams) {
     const earlier = before.streams.find(one => one.id === id)?.stats;

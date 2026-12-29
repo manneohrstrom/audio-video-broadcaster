@@ -124,7 +124,7 @@ class Traffic:
             raise ValueError("bad screen")
         kept = {"device": text(body.get("device")) or "screen", "camera": text(body.get("camera")),
                 "hidden": body.get("hidden") is True}
-        for key in ("mbps", "sent_fps", "shown_fps", "lost_percent"):
+        for key in ("mbps", "sent_fps", "shown_fps", "lost_percent", "height"):
             value = body.get(key)
             if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value < 1e5):
                 raise ValueError("bad %s" % key)

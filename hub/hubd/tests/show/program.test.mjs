@@ -55,7 +55,7 @@ test("what a screen reports: rates of the connection it shows, traffic of all", 
   const connection = {}, stats = (at, bytes, received, decoded, dropped, packets, lost) => ({ connection, at, bytes, received, decoded, dropped, packets, lost });
   const before = { at: 0, camera: "cam1", painted: 100, streams: [{ id: "cam1", stats: stats(0, 0, 0, 0, 0, 0, 0) }] };
   const now = { at: 2000, camera: "cam1", painted: 136, streams: [{ id: "cam1", stats: stats(2000, 1250000, 60, 58, 2, 950, 50) }, { id: "cam2", stats: stats(2000, 9e9, 1, 1, 0, 1, 0) }] };
-  assert.deepEqual(measure(before, now), { camera: "cam1", mbps: 5, sent_fps: 30, shown_fps: 18, lost_percent: 5 });
+  assert.deepEqual(measure(before, now), { camera: "cam1", mbps: 5, sent_fps: 30, shown_fps: 18, lost_percent: 5, height: null });
   assert.equal(measure({ ...before, painted: null }, { ...now, painted: null }).shown_fps, 28);     // no look: the video itself
   assert.equal(measure(null, now).mbps, 0);
 });
