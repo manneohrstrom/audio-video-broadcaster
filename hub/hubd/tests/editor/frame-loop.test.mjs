@@ -12,19 +12,25 @@ let now = 0;
 performance.now = () => now;
 const { everyFrame, alsoDriveFrom } = await import("../../static/editor/js/frame-loop.js");
 
-test("the video's own window keeps the loop going, without running it twice a frame", () => {
-  let runs = 0;
-  everyFrame(() => { runs++; });
-  now = 16; main.frame();
-  assert.equal(runs, 1);
-  const popup = fakeWindow(), stop = alsoDriveFrom(popup);
-  now = 32; main.frame(); now = 34; popup.frame();                // the same refresh
-  assert.equal(runs, 2);
-  now = 48; popup.frame(); now = 64; popup.frame();               // the editor is covered: no frames there
-  assert.equal(runs, 4);
-  stop();
-  now = 80; popup.frame();
-  assert.equal(runs, 4);
-  now = 96; main.frame();
-  assert.equal(runs, 5);
+test("each window runs what it draws, and the other's too while that one is covered", () => {
+  const ran = [];
+  const popup = fakeWindow();
+  let videoIn = globalThis;
+  everyFrame(() => ran.push("timeline"));
+  everyFrame(() => ran.push("video"), () => videoIn);
+  const after = (ms, source) => { ran.length = 0; now += ms; source.frame(); return ran.join(" "); };
+  assert.equal(after(16, main), "timeline video");                // one window: everything
+  const stop = alsoDriveFrom(popup);
+  videoIn = popup;
+  after(8, popup);
+  assert.equal(after(8, main), "timeline");
+  assert.equal(after(8, popup), "video");
+  after(200, main);                                               // the video's window is covered
+  assert.equal(after(16, main), "timeline video");
+  after(200, popup);                                              // the editor is covered
+  assert.equal(after(16, popup), "timeline video");
+  stop();                                                         // closed: back in the editor
+  videoIn = null;
+  assert.equal(after(16, popup), "");
+  assert.equal(after(16, main), "timeline video");
 });

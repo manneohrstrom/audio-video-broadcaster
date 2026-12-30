@@ -1,19 +1,23 @@
 // One requestAnimationFrame loop for the whole editor. Canvases and live labels register
 // a callback; it runs once per frame, in registration order.
 //
-// While the video has a window of its own (video-popup.js), that window drives the loop too:
-// a browser gives a window that is covered no frames, and the other must keep going then.
-const callbacks = new Set();
+// While the video has a window of its own (video-popup.js) there are two windows with frames of
+// their own, and each callback runs in those of the window it draws in. A browser gives a window
+// that is covered no frames; the other one then runs its callbacks too, so nothing stops.
+const callbacks = new Map();             // callback -> () => the window it draws in
 const windows = new Set([globalThis]);
 const waiting = new Set();               // windows that have been asked for their next frame
-const SAME_FRAME_MS = 10;                // two windows, one screen refresh: run once
-let ranAt = -Infinity;
+const frameAt = new Map();               // window -> when it had its last frame
+const COVERED_MS = 150;                  // no frame for so long: covered
 
-function run() {
+function run(source) {
   const now = performance.now();         // not the frame's own time: every window counts from its own start
-  if (windows.size > 1 && now - ranAt < SAME_FRAME_MS) return;
-  ranAt = now;
-  for (const callback of callbacks) callback(now);
+  frameAt.set(source, now);
+  const alive = other => windows.has(other) && now - (frameAt.get(other) ?? -Infinity) < COVERED_MS;
+  for (const [callback, windowOf] of callbacks) {
+    const own = windowOf();
+    if (own === source || !alive(own)) callback(now);
+  }
 }
 
 function askFor(source) {
@@ -23,13 +27,14 @@ function askFor(source) {
     waiting.delete(source);
     if (!windows.has(source)) return;
     askFor(source);
-    run();
+    run(source);
   });
 }
 
-/** Run `callback(now)` every frame until the returned function is called. */
-export function everyFrame(callback) {
-  callbacks.add(callback);
+/** Run `callback(now)` every frame until the returned function is called.
+ *  windowOf: the window it draws in, when that can change; the editor's by default. */
+export function everyFrame(callback, windowOf = () => globalThis) {
+  callbacks.set(callback, windowOf);
   windows.forEach(askFor);
   return () => callbacks.delete(callback);
 }
@@ -38,5 +43,5 @@ export function everyFrame(callback) {
 export function alsoDriveFrom(other) {
   windows.add(other);
   askFor(other);
-  return () => { windows.delete(other); waiting.delete(other); };
+  return () => { for (const kept of [windows, waiting, frameAt]) kept.delete(other); };
 }

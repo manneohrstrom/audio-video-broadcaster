@@ -72,7 +72,7 @@ export function VideoWindow({ store, thumbnailsByCamera, player, popup }) {
     store.pictureCanvas = picture;                       // the Look panel's tiles use it too
     let renderer = null;
     try { renderer = new LookRenderer(canvasRef.current); } catch (error) { store.showToast(`No look preview: ${error.message}`); }
-    return everyFrame(now => {
+    const stopVideo = everyFrame(now => {
     const canvas = picture;
     const pictures = { player, thumbnailsByCamera, now, waiting: false };
     player.prerollNextShot(now);
@@ -103,7 +103,7 @@ export function VideoWindow({ store, thumbnailsByCamera, player, popup }) {
       else renderer.setFilter({}, 0);
       renderer.render(picture, withLook ? store.look.effects : {}, seconds, overlay);
     }
-    if (store.step === "story") drawStory(store, skimCamera, seconds, renderer ? canvasRef.current : picture, storyFrameRef.current);
+    if (store.step === "story") drawStoryFrame(store, skimCamera, seconds, storyFrameRef.current);
     // The title sequence, timed from the video's start (not while skimming a camera, nor before
     // the start, nor in the Story step: a story has none).
     const showSequence = !skimCamera && store.step !== "story" && seconds >= store.inSeconds - 1e-6;
@@ -124,7 +124,9 @@ export function VideoWindow({ store, thumbnailsByCamera, player, popup }) {
     const text = `${shown.number} ${shown.label}` + (skimCamera ? ` · ${formatSeconds(seconds)}` : "");
     if (badgeRef.current.textContent !== text) badgeRef.current.textContent = text;
     showWhy(whyRef.current, store, skimCamera ? null : seconds);
-    });
+    }, () => wrapperRef.current.ownerDocument.defaultView);      // the video's own window, while it has one
+    const stopPreview = everyFrame(() => { if (store.step === "story") drawStoryPreview(store, renderer ? canvasRef.current : picture); });
+    return () => { stopVideo(); stopPreview(); };
   }, []);
 
   const hold = on => () => { if (store.step === "look") { store.comparing = on; store.notify(); } };
@@ -209,10 +211,9 @@ export function playOnlyOverlay(id) {
 /**
  * The Story step, every frame: place the 9:16 frame where the slice is at this time (the
  * skimmed camera's place, or the program's with its glide at cuts), dim it outside the story's
- * start and end, and copy the slice of the finished picture into the Story panel's preview.
- * @param {HTMLCanvasElement} source  the picture with its look (or without, if WebGL is missing)
+ * start and end.
  */
-function drawStory(store, skimCamera, seconds, source, frame) {
+function drawStoryFrame(store, skimCamera, seconds, frame) {
   const left = skimCamera
     ? sliceLeftShare(store.storyFraming[skimCamera.id] ?? CENTRE)
     : sliceLeftAt(store.cuts, store.storyFraming, store.dissolveSeconds, seconds);
@@ -222,8 +223,18 @@ function drawStory(store, skimCamera, seconds, source, frame) {
     frame.style.setProperty("--right", `${((left + SLICE_SHARE) * 100).toFixed(3)}%`);
     frame.classList.toggle("outside", outside);
   }
+  store.storySlice = { left, outside };
+}
+
+/**
+ * Copy the slice of the finished picture into the Story panel's preview. On its own, because the
+ * panel stays in the editor's window when the video has one of its own.
+ * @param {HTMLCanvasElement} source  the picture with its look (or without, if WebGL is missing)
+ */
+function drawStoryPreview(store, source) {
   const preview = store.storyPreviewCanvas;
-  if (!preview) return;
+  if (!preview || !store.storySlice) return;
+  const { left, outside } = store.storySlice;
   const context = preview.getContext("2d");
   context.drawImage(source, left * source.width, 0, SLICE_SHARE * source.width, source.height, 0, 0, preview.width, preview.height);
   if (outside) {
