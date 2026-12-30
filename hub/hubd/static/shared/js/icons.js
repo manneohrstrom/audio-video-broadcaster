@@ -56,6 +56,8 @@ const PATHS = {
   mic: () => html`<rect x="9" y="3" width="6" height="11" rx="3" /><path d="M6 11a6 6 0 0 0 12 0M12 17v4M9 21h6" />`,
   // Small things
   check: () => html`<path d="m5 12.5 4.5 4.5L19 7.5" />`,
+  popOut: () => html`<path d="M10 5H5.5A1.5 1.5 0 0 0 4 6.5v12A1.5 1.5 0 0 0 5.5 20h12a1.5 1.5 0 0 0 1.5-1.5V14" /><path d="M14 4h6v6M20 4l-8.5 8.5" />`,
+  popIn: () => html`<path d="M10 5H5.5A1.5 1.5 0 0 0 4 6.5v12A1.5 1.5 0 0 0 5.5 20h12a1.5 1.5 0 0 0 1.5-1.5V14" /><path d="M12 6.5V12h5.5M12 12l8-8" />`,
   close: () => html`<path d="M6 6l12 12M18 6 6 18" />`,
   reset: () => html`<path d="M4 12a8 8 0 1 0 2.4-5.7" /><path d="M4 4v4.5h4.5" />`,
   // The smart cut's settings: slider knobs

@@ -24,7 +24,7 @@ const PICTURE_HEIGHT = 720;
 
 const NO_FULL_VIDEO_NOTE = "thumbnails only: full video needs a secure page (see the hub runbook, Editor)";
 
-export function VideoWindow({ store, thumbnailsByCamera, player }) {
+export function VideoWindow({ store, thumbnailsByCamera, player, popup }) {
   const canvasRef = useRef(null);
   const badgeRef = useRef(null);
   const whyRef = useRef(null);            // the smart cut's reason for the shot on screen
@@ -43,6 +43,8 @@ export function VideoWindow({ store, thumbnailsByCamera, player }) {
   const thumbnailTitleRef = useRef(null);
   const storyDragRef = useRef(null);       // { camera, grabbedAt (share of the slice's width from its left edge) }
 
+  useEffect(() => { popup.picture = wrapperRef.current; }, [popup]);      // what moves to a window of its own
+
   // The title sequence's cards: drawn again when the title changes (and once Outfit has
   // loaded); their opacities follow the playhead in the frame loop below.
   const titleKey = JSON.stringify(store.title);
@@ -55,12 +57,13 @@ export function VideoWindow({ store, thumbnailsByCamera, player }) {
                TITLE_STYLE, THUMBNAIL_TITLE_SIZE);
     };
     draw();
+    const { fonts } = brandRef.current.ownerDocument;      // the video's own window has its own fonts
     // allSettled: a font that doesn't load (2026-11-21: the hub didn't serve .otf) mustn't keep the others from showing.
-    Promise.allSettled([document.fonts.load(`700 ${CARD_SIZE}px ${FONT_FAMILY}`), document.fonts.load(`700 ${DETAIL_SIZE}px ${FONT_FAMILY}`),
-                        document.fonts.load(`400 ${DETAIL_SIZE}px ${FONT_FAMILY}`),
-                        document.fonts.load(`${BRAND_STYLE.weight} ${CARD_SIZE}px ${BRAND_STYLE.family}`)])
+    Promise.allSettled([fonts.load(`700 ${CARD_SIZE}px ${FONT_FAMILY}`), fonts.load(`700 ${DETAIL_SIZE}px ${FONT_FAMILY}`),
+                        fonts.load(`400 ${DETAIL_SIZE}px ${FONT_FAMILY}`),
+                        fonts.load(`${BRAND_STYLE.weight} ${CARD_SIZE}px ${BRAND_STYLE.family}`)])
       .then(draw);
-  }, [titleKey]);
+  }, [titleKey, store.videoMoves]);
 
   useEffect(() => {
     const picture = document.createElement("canvas");

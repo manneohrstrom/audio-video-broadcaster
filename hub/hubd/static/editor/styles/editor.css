@@ -144,6 +144,23 @@ a.button { text-decoration: none; color: var(--color-text); }
 .video-why .why-section { color: var(--color-text-muted); font-size: 11px; }
 .video-why .why-note { color: var(--color-text-muted); font-size: 11px; }
 
+/* The video in a window of its own (video-popup.js): it fills that window, and here the
+   timeline or the step's panel gets its room; the transport stays, above them. */
+.video-popup { margin: 0; height: 100vh; overflow: hidden; background: #000; }
+.video-popup .video-stage { height: 100vh; padding: 0; }
+.video-popup .video-window { width: min(100cqw, calc(100cqh * 16 / 9)); border-radius: 0; box-shadow: none; }
+.video-popup .video-window::after { content: ""; position: absolute; inset: 0; border: 3px solid var(--frame-colour, transparent); pointer-events: none; }
+.video-popup .full-screen { position: fixed; bottom: 14px; left: 0; right: 0; width: fit-content; margin-inline: auto; opacity: 0; transition: opacity 160ms; }
+.video-popup:hover .full-screen, .video-popup .full-screen:focus-visible { opacity: 1; }
+.video-out .video-stage, .video-out .splitter { display: none; }
+.editor.video-out { grid-template-rows: auto auto minmax(0, 1fr) auto; }
+.editor.video-out.cut-step { grid-template-rows: auto minmax(0, 1fr) auto; }
+.editor.video-out.cut-step .main-area { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+.editor.video-out.cut-step .video-area { padding-bottom: 0; }
+.editor.video-out.cut-step .beside-splitter { padding-left: 0; }
+.editor.video-out.look-step { grid-template-rows: auto minmax(0, 1fr) auto auto; }
+.editor.video-out.look-step .video-area { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 0; }
+
 /* -- transport: the red eye, the frame keys and the LCD */
 .transport-bar { display: flex; align-items: center; gap: 10px; padding-block: 8px; flex-wrap: wrap; }
 .play-button {

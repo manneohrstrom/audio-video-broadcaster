@@ -103,7 +103,7 @@ It runs right after a bounce is synced, so the cut is ready the first time the u
 
 **No transitions to choose from.** Every camera change is a short, subtle dissolve (user, 2026-11-16; length to settle in the mock-up, starting at about 0.3 s). The render needs two decoders running during each dissolve: check memory on the hub (E3 measured ~88 MB per decoder at 2 threads, 180–290 MB free).
 
-**Screens:** must work on one screen, including a laptop (the editor may work on one). **Stretch goal:** "Pop out video" opens the video in its own window for the second monitor, with the strips on the first (user, 2026-11-16).
+**Screens:** must work on one screen, including a laptop (the editor may work on one). **Stretch goal:** "Pop out video" opens the video in its own window for the second monitor, with the strips on the first (user, 2026-11-16). *Built 2026-12-30 (hubd 0.93.0, user).*
 
 **Under the hood:**
 - The camera strips need small thumbnails along the whole take. The hub makes them once per take (for example one 160-pixel frame per second per camera, packed into sprite sheets) as a step after ingest, and keeps them on its SD card. Hover previews and strips use them; playback and the video window use WebCodecs on the real files (spike E2), for exact frames in sync with the bounce.

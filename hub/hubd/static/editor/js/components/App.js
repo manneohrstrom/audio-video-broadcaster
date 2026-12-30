@@ -12,6 +12,7 @@ import { Transport } from "../transport.js";
 import { VideoPlayer } from "../media/video-player.js";
 import { CameraThumbnails } from "../media/thumbnails.js";
 import { attachKeyboard } from "../keyboard.js";
+import { VideoPopup } from "../video-popup.js";
 import { VideoWindow } from "./VideoWindow.js";
 import { TransportBar, ZoomSlider } from "./TransportBar.js";
 import { Splitter, savedVideoHeight, savedVideoWidth } from "./Splitter.js";
@@ -61,8 +62,10 @@ function Editor({ project }) {
   const store = useMemo(() => new EditorStore(project), [project]);
   const transport = useMemo(() => new Transport(store), [store]);
   const player = useMemo(() => new VideoPlayer(store), [store]);
+  const popup = useMemo(() => new VideoPopup(store, transport), [store, transport]);
   useEffect(() => () => player.close(), [player]);
-  window.editorDebug = { store, player, transport };       // for the browser console and automated checks
+  useEffect(() => popup.bringBack, [popup]);
+  window.editorDebug = { store, player, transport, popup };       // for the browser console and automated checks
   const [, rerender] = useState(0);
   const [videoHeight, setVideoHeight] = useState(savedVideoHeight());     // sync mode: video above the timeline
   const [videoWidth, setVideoWidth] = useState(savedVideoWidth());        // the cut: video beside the timeline
@@ -100,7 +103,7 @@ function Editor({ project }) {
   const cutLayout = store.step === "cut" && !store.syncMode;
   const saveLabel = { saved: "Saved", unsaved: "Not saved yet", saving: "Saving…", error: "Not saved" }[store.saveState];
   return html`
-    <div class=${"editor" + (cutLayout ? " cut-step" : store.syncMode ? "" : " look-step")}
+    <div class=${"editor" + (cutLayout ? " cut-step" : store.syncMode ? "" : " look-step") + (store.videoOut ? " video-out" : "")}
          style=${{ ...(videoHeight ? { "--video-area-height": `${videoHeight}px` } : {}),
                    ...(videoWidth ? { "--video-column-width": `${videoWidth}px` } : {}) }}>
       ${store.syncMode ? html`<${SyncBar} store=${store} />` : html`
@@ -136,8 +139,8 @@ function Editor({ project }) {
       <div class="main-area">
         <div class="video-area">
           <div class="video-column">
-            <${VideoWindow} store=${store} thumbnailsByCamera=${thumbnailsByCamera} player=${player} />
-            <${TransportBar} store=${store} transport=${transport} showZoom=${!cutLayout} />
+            <${VideoWindow} store=${store} thumbnailsByCamera=${thumbnailsByCamera} player=${player} popup=${popup} />
+            <${TransportBar} store=${store} transport=${transport} popup=${popup} showZoom=${!cutLayout} />
           </div>
           ${store.step === "look" && !store.syncMode && html`<${LookPanel} store=${store} />`}
           ${store.step === "title" && !store.syncMode && html`<${TitlePanel} store=${store} transport=${transport} />`}

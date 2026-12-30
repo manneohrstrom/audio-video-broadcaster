@@ -11,7 +11,8 @@ import { FRAME_SECONDS } from "./editor-store.js";
 
 const NUDGE_SECONDS = 0.01;
 
-export function attachKeyboard(store, transport) {
+/** page: the document whose keys count; the video's own window (video-popup.js) has the same ones. */
+export function attachKeyboard(store, transport, page = document) {
   function onKey(event) {
     // Typing in a text field (the title's boxes): its keys are text, not shortcuts.
     const target = event.target;
@@ -47,6 +48,6 @@ export function attachKeyboard(store, transport) {
       store.zoomTo(store.pixelsPerSecond / 1.5);
     }
   }
-  document.addEventListener("keydown", onKey);
-  return () => document.removeEventListener("keydown", onKey);
+  page.addEventListener("keydown", onKey);
+  return () => page.removeEventListener("keydown", onKey);
 }

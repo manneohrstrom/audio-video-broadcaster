@@ -11,7 +11,7 @@ import { Icon } from "shared/icons.js";
 /** The LCD's unlit segments behind a reading: every digit as an 8. */
 const unlitSegments = text => text.replace(/\d/g, "8");
 
-export function TransportBar({ store, transport, showZoom = true }) {
+export function TransportBar({ store, transport, popup, showZoom = true }) {
   const timeRef = useRef(null);
   const unlitRef = useRef(null);
   const onAirRef = useRef(null);
@@ -49,6 +49,9 @@ export function TransportBar({ store, transport, showZoom = true }) {
         <span class="duration">${formatSeconds(store.songSeconds)}</span>
       </span>
       <span class="on-air" ref=${onAirRef}></span>
+      <button class="button pop-out" aria-pressed=${!!store.videoOut} onClick=${event => { event.currentTarget.blur(); popup.toggle(); }}
+              title=${store.videoOut ? "Close the video's own window and show it here again" : "Show the video in a window of its own, for a second monitor"}>
+        <${Icon} name=${store.videoOut ? "popIn" : "popOut"} size=${16} />${store.videoOut ? "Bring video back" : "Pop out"}</button>
       ${showZoom && html`<span class="spacer"></span><${ZoomSlider} store=${store} />`}
     </div>`;
 }
