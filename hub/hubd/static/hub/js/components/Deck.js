@@ -88,19 +88,19 @@ export function Deck({ status, busy, act, openDialog, go }) {
     <section class="deck" aria-label="Deck">
       <div class="big-keys">
         <button id="rec" class=${"big-key rec" + (recording && !onAirTake ? " lit" : "")} disabled=${busy || state !== "idle" || live}
-                onClick=${() => act("/api/rec", {}, "Arming cameras")}>
+                onClick=${() => act("/api/rec", {}, { doing: "STARTING" })}>
           <i class="key-led" aria-hidden="true"></i>
           <span class="key-glyph"><${Icon} name="recDot" size=${30} /></span>
           <span class="key-name">rec</span><small class="key-caption">${recording && !onAirTake ? "rolling" : "roll it"}</small>
         </button>
         <button id="stop" class="big-key stop" disabled=${busy || !(recording || onAir)}
-                onClick=${() => act("/api/stop", {}, "Stopping")}>
+                onClick=${() => act("/api/stop", {}, { doing: "STOPPING" })}>
           <i class="key-led" aria-hidden="true"></i>
           <span class="key-glyph"><${Icon} name="stopSquare" size=${30} /></span>
           <span class="key-name">stop</span><small class="key-caption">that's a wrap</small>
         </button>
         <button id="live" class=${"big-key live" + (live ? " lit" : "")} disabled=${busy || state !== "idle" || live}
-                onClick=${() => act("/api/live", { on: true }, "Starting live")}>
+                onClick=${() => act("/api/live", { on: true }, { doing: "STARTING" })}>
           <i class="key-led" aria-hidden="true"></i>
           <span class="key-glyph"><${Icon} name="antenna" size=${30} /></span>
           <span class="key-name">live</span><small class="key-caption">${!live ? "go on air" : onAirTake ? "on air · saving" : recordToo ? "on air · not saving" : "on air"}</small>
@@ -109,7 +109,7 @@ export function Deck({ status, busy, act, openDialog, go }) {
 
       <label class="record-too" title="LIVE comes first: if space runs out, only the saving stops.">
         <input type="checkbox" role="switch" checked=${recordToo} disabled=${busy || live || state !== "idle"}
-               onChange=${event => act("/api/live/record-too", { on: event.target.checked }, event.target.checked ? "Live sessions will be saved" : "The next live session won't be saved")} />
+               onChange=${event => act("/api/live/record-too", { on: event.target.checked })} />
         <span>save live sessions to disk</span>
         <small>${recordToo ? "They show up in the archive, ready to edit" : live ? "This one isn't saved" : "The next one isn't saved"}</small>
       </label>

@@ -212,6 +212,14 @@ class LiveRecordTest(unittest.TestCase):
         self.assertIn("LIVE goes on", self.hub.message)
         self.assertLive()
 
+    def test_what_was_said_about_live_ends_with_live(self):
+        self.hub.live(True)
+        for n in self.cfg["nodes"]:
+            self.rig.stops_recording(n, "its card is full")
+        self.later()
+        self.hub.live(False)
+        self.assertIsNone(self.hub.message)
+
     def test_a_full_hub_ends_the_take_not_live(self):
         self.hub.health = {"free_gb": 100.0}
         self.hub.live(True)

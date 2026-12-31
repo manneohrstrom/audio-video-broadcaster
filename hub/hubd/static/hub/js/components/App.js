@@ -25,7 +25,9 @@ import { QrDialog } from "./QrDialog.js";
 import { AudioDialog } from "./AudioDialog.js";
 import { DeleteSongDialog, DeleteTakeDialog } from "./DeleteDialogs.js";
 import { Player } from "./Player.js";
+import { Toasts } from "./Toasts.js";
 import { notIngested } from "../takes.js";
+import { NO_HUB_AFTER, stateNotices, withNotice, withoutNotice, withoutFrom } from "../notices.js";
 import { pickQuote } from "../quotes.js";
 import { applyTheme, saveChoice, savedChoice, themeFor } from "../themes.js";
 import { ThemePicker } from "./ThemePicker.js";
@@ -80,19 +82,23 @@ function rigLabel(status) {
   return String(status.state || "?").toUpperCase();
 }
 
+let lastNoticeId = 0;
+
 export function App() {
   const [view, setView] = useState(viewFromHash());
-  const [message, setMessage] = useState(null);           // { text, error }
+  const [notices, setNotices] = useState([]);             // the toasts this page made itself (notices.js)
+  const [closed, setClosed] = useState([]);               // ids of the hub's own that were closed here
   const [busy, setBusy] = useState(false);
+  const [doing, setDoing] = useState(null);               // "STARTING" or "STOPPING": a key was pressed, the hub is at it
   const [dialog, setDialog] = useState(null);             // { kind: "qr" | "audio" | "player" | "delete-take", ... }
-  const [unreachable, setUnreachable] = useState(false);
+  const [missedAnswers, setMissedAnswers] = useState(0);  // in a row
   const [quote] = useState(pickQuote);                    // a new one on every reload
   const [themeChoice, setThemeChoice] = useState(savedChoice);   // the grille on the plate (themes.js): "daily" or a theme
   const [theme, setTheme] = useState(() => themeFor(savedChoice()));   // the monitor is keyed by it: charts read colours once
   const wide = useWideScreen();
 
-  const fetchStatus = useCallback(() => loadStatus().then(status => { setUnreachable(false); return status; }), []);
-  const [status, refreshStatus] = usePolling(fetchStatus, 1000, () => setUnreachable(true));
+  const fetchStatus = useCallback(() => loadStatus().then(status => { setMissedAnswers(0); return status; }), []);
+  const [status, refreshStatus] = usePolling(fetchStatus, 1000, () => setMissedAnswers(missed => missed + 1));
   const [ingest, refreshIngest] = usePolling(loadIngest, 3000);
   const [history] = usePolling(loadHistory, 10000);
 
@@ -117,29 +123,40 @@ export function App() {
     return () => clearInterval(timer);
   }, [themeChoice]);
   const go = id => { location.hash = id === "deck" ? "" : id; setView(id); };
-  const say = (text, error = false) => setMessage(text ? { text, error } : null);
+  /** A toast. A confirmation goes by itself; an error stays until it's closed. */
+  const say = (text, error = false, from = null) => setNotices(list => withNotice(list, { id: ++lastNoticeId, text, stays: error, from }));
+  const unsay = from => setNotices(list => withoutFrom(list, from));
 
-  /** A rig action with the keys locked meanwhile; hubd's reasons become the message. */
-  async function act(path, body, label) {
+  /** A rig action with the keys locked meanwhile; hubd's reasons become the message.
+   * doing: what the display says until the hub does ("STARTING"); done: said once it worked. */
+  async function act(path, body, { doing = null, done = null } = {}) {
     setBusy(true);
-    say(label + "…");
+    setDoing(doing);
+    unsay("rig");
     try {
       const answer = await rigAction(path, body);
-      const errors = answer.errors && Object.entries(answer.errors);
-      say(errors && errors.length ? errors.map(([name, error]) => `${name}: ${error}`).join("\n") : null, true);
+      const errors = Object.entries(answer.errors || {});
+      if (errors.length) say(errors.map(([name, error]) => `${name}: ${error}`).join("\n"), true, "rig");
+      else if (done) say(done);
     } catch (error) {
-      say(error.message, true);
+      say(error.message, true, "rig");
     }
     setBusy(false);
-    refreshStatus();
     refreshIngest();
+    await refreshStatus();                                  // the display goes straight to what's true now
+    setDoing(null);
   }
 
-  const shown = message || (status && status.message && !busy ? { text: status.message } : null);
+  const fromState = stateNotices(status, missedAnswers);
+  const stateIds = fromState.map(notice => notice.id).join("\n");
+  useEffect(() => setClosed(ids => ids.filter(id => fromState.some(notice => notice.id === id))), [stateIds]);
+  const shown = [...fromState.filter(notice => !closed.includes(notice.id)), ...notices];
+  const closeNotice = useCallback(id => { setNotices(list => withoutNotice(list, id)); setClosed(ids => [...ids, id]); }, []);
+  const unreachable = missedAnswers >= NO_HUB_AFTER;
   const recording = status && status.state === "recording";
   const sideBySide = wide && PAIRED.includes(view);
   const isCurrent = id => (sideBySide ? PAIRED.includes(id) : view === id);
-  const context = { status, ingest, history, busy, act, say, refreshIngest, refreshStatus, openDialog: setDialog, go };
+  const context = { status, ingest, history, busy, act, say, unsay, refreshIngest, refreshStatus, openDialog: setDialog, go };
   return html`
     <div class=${"hub" + (recording ? " is-recording" : "") + (sideBySide ? " side-by-side" : "")}>
       <header class="topbar">
@@ -148,7 +165,7 @@ export function App() {
           <span class="brand-name">Brockley Live</span>
           <small class="version">${status ? "hubd " + status.hub_version : ""}</small>
         </div>
-        <${SegmentDisplay} text=${unreachable ? "NO HUB" : rigLabel(status)} state=${unreachable ? "error" : status && status.state}
+        <${SegmentDisplay} text=${unreachable ? "NO HUB" : doing || rigLabel(status)} state=${unreachable ? "error" : doing ? doing.toLowerCase() : status && status.state}
                            plain=${theme.display === "plain"} />
         <nav class="views" aria-label="Views">
           ${VIEWS.map(item => html`
@@ -158,8 +175,6 @@ export function App() {
             </button>`)}
         </nav>
       </header>
-      ${unreachable && html`<p class="banner error" role="alert">Can't reach the hub. Unplugged? Rebooting? Sulking? Trying again every second.</p>`}
-      ${shown && html`<p class=${"banner" + (shown.error ? " error" : "")} role="status">${shown.text}</p>`}
       <main class="view">
         ${sideBySide && html`<div class="studio"><${Deck} ...${context} /><${Archive} ...${context} /></div>`}
         ${!sideBySide && view === "deck" && html`<${Deck} ...${context} />`}
@@ -181,6 +196,7 @@ export function App() {
         <${DeleteSongDialog} take=${dialog.take} song=${dialog.song} onClose=${() => setDialog(null)}
                                onDeleted=${() => { setDialog(null); say("The edit is deleted."); refreshIngest(); }} />`}
       ${dialog && dialog.kind === "player" && html`<${Player} ...${dialog} names=${status && status.names} onSwitch=${next => setDialog({ ...dialog, ...next })} onClose=${() => setDialog(null)} />`}
+      <${Toasts} notices=${shown} onClose=${closeNotice} />
     </div>`;
 }
 

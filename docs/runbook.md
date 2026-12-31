@@ -98,7 +98,7 @@ Each session: open the home-screen icon. It starts its camera by itself. The scr
 
 ## Editor (full video)
 
-The editor opens with the orange **open** on an edit in the archive (once its audio is synced). Its timeline works in any browser; the **full-quality video** uses WebCodecs, which browsers only allow on secure pages (HTTPS or localhost). The hub is plain `http://studio-hub.local`, so on each computer that edits, once:
+The editor opens with **open** on "Latest changes", the first row of an edit in the archive; the rows below open older versions. Its timeline works in any browser; the **full-quality video** uses WebCodecs, which browsers only allow on secure pages (HTTPS or localhost). The hub is plain `http://studio-hub.local`, so on each computer that edits, once:
 
 1. In Chrome, open `chrome://flags/#unsafely-treat-insecure-origin-as-secure`.
 2. Add `http://studio-hub.local`, set it to **Enabled**, relaunch Chrome.

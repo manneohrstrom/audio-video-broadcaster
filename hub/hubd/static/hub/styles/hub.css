@@ -68,9 +68,22 @@ code { font-size: 13px; color: var(--color-text-muted); }
 .red.led, .view-led.red { animation: blink 1.4s ease-in-out infinite; }
 @keyframes blink { 50% { opacity: 0.35; } }
 
-/* -- banners */
-.banner { margin: 0; padding: 10px 14px; border-radius: var(--radius); background: var(--color-panel); color: var(--color-warning); white-space: pre-line; }
-.banner.error { color: var(--color-problem); }
+/* -- toasts: messages float over the bottom of the page, so nothing on it moves (Toasts.js) */
+.toasts {
+  position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); z-index: 40; transform: translateX(-50%);
+  width: min(560px, calc(100vw - 20px)); max-height: 60vh; overflow-y: auto; display: grid; gap: 8px; pointer-events: none;
+}
+.toast {
+  display: flex; align-items: flex-start; gap: 8px; padding: 6px 6px 6px 14px; border-radius: var(--radius); pointer-events: auto;
+  background: var(--color-panel); color: var(--color-text); border: 1px solid var(--color-line); box-shadow: var(--float-shadow);
+  animation: toast-in 180ms ease-out;
+}
+.toast p { flex: 1; min-width: 0; margin: 0; padding: 6px 0; white-space: pre-line; overflow-wrap: anywhere; }
+.toast.warning { border-color: var(--color-warning); color: var(--color-warning); }
+.toast.problem { border-color: var(--color-problem); color: var(--color-problem); }
+.toast-close { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border: 0; border-radius: 9px; background: none; color: inherit; cursor: pointer; }
+.toast-close:hover { background: var(--color-raised); }
+@keyframes toast-in { from { transform: translateY(10px); opacity: 0; } }
 
 /* -- keys (small and medium) */
 .key, .round-key {
@@ -230,7 +243,9 @@ code { font-size: 13px; color: var(--color-text-muted); }
 .song { display: grid; gap: 6px; padding: 12px 14px; border-radius: var(--radius); background: var(--color-well); box-shadow: var(--well-depth); }
 .song-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 10px; }
 .song-name { display: inline-flex; align-items: center; gap: 7px; font-weight: 700; font-size: 16px; }
-.song-keys { display: inline-flex; flex-wrap: wrap; gap: 8px; }
+.song-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 10px; }
+.song-history + .song-foot { border-top: 1px solid var(--color-line); }
+.song-keys { margin-left: auto; display: inline-flex; flex-wrap: wrap; gap: 8px; }
 
 /* Everything that happened to an edit, newest first (SongHistory.js) */
 .song-history { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 4px; }
@@ -251,7 +266,6 @@ code { font-size: 13px; color: var(--color-text-muted); }
 .song-history .keys > div { display: flex; justify-content: flex-end; gap: 6px; }
 .song-history .keys .key { white-space: nowrap; }
 .song-history .quiet .what, .song-history .quiet .details b { color: var(--color-text-muted); font-weight: 500; }
-.more-rows { justify-self: start; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 @media (max-width: 880px) {                     /* a phone or a tablet: each row becomes a small block */
   .song-history thead { display: none; }
@@ -380,6 +394,7 @@ code { font-size: 13px; color: var(--color-text-muted); }
     justify-self: stretch; display: grid; grid-template-columns: repeat(3, 1fr); padding: 6px; border-radius: 20px;
     background: var(--tabbar-bg); box-shadow: var(--float-shadow);
   }
+  .toasts { bottom: calc(92px + env(safe-area-inset-bottom)); }      /* above the tab bar */
   .view-key { flex-direction: column; gap: 3px; padding: 8px 4px; min-height: 58px; justify-content: center; font-size: 13px; border-radius: 14px; }
   .big-keys { gap: 10px; }
   .big-key { min-height: 132px; padding: 14px 12px 12px; border-radius: 18px; }
@@ -505,6 +520,7 @@ code { font-size: 13px; color: var(--color-text-muted); }
   }
   .topbar { grid-template-columns: auto 1fr auto; gap: 10px; }
   .brand-name, .version { display: none; }
+  .toasts { bottom: calc(10px + env(safe-area-inset-bottom)); }
   .segments { justify-self: center; font-size: calc(var(--segments-size) * 0.75); padding: 5px 10px 4px; letter-spacing: calc(var(--segments-spacing) / 2); }
   .views {
     position: static; display: flex; justify-self: end; gap: 3px; padding: 3px; border-radius: 12px;

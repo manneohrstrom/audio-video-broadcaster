@@ -1,8 +1,8 @@
 // The archive: every take hub-ingest knows, newest first. A take's card has two parts
 // (user, 2026-11-16): the recording on top (cameras and their ingest steps, the hub mic),
-// and under a divider its edits (songs in the code): a block each, with its audio, "edit
-// video" and a table of everything that happened to it, newest first (SongHistory.js; user,
-// 2026-12-31).
+// and under a divider its edits (songs in the code): a block each, with a table of
+// the edit as it is now and everything that happened to it, newest first (SongHistory.js;
+// user, 2026-12-31).
 //
 // The list follows the STUDIO drive (docs/stick-db-plan.md): takes on another drive are
 // only counted; while the drive is out, its takes stay listed, greyed.
@@ -12,7 +12,7 @@ import { Icon } from "shared/icons.js";
 import { SendingBar } from "./Sending.js";
 import { Chip } from "shared/chip.js";
 import { Download, DriveChip, ListenKey } from "./Chip.js";
-import { SongHistory, editorLink } from "./SongHistory.js";
+import { SongHistory } from "./SongHistory.js";
 import { newSong, renameSong } from "../api.js";
 import { clockAhead, fmtBytes, fmtDur, fmtEta, takeStart } from "../format.js";
 import { STEPS, PREP_STEPS, camerasOf, allCamerasOf, isPhone, notIngested, labelOf, prepOf, prepUnfinished, readyForEdits } from "../takes.js";
@@ -80,27 +80,23 @@ function RoughNote({ camera }) {
  *  way into the editor, and everything that happened to it. Edits have nothing to do with
  *  each other, so each is a block of its own (user, 2026-12-31). */
 function Song({ take, takeLabel, song, say, refresh, openDialog, activity, driveOk, canEdit, canAddAudio }) {
-  const hasAudio = song.versions.some(version => version.complete);
   return html`
     <section class="song" aria-label=${song.name}>
       <div class="song-head">
         <span class="song-name"><${Icon} name="note" size=${16} />
           <${EditableName} kind="songs" id=${song.id} given=${song.name} fallback=${song.name} showId=${false} say=${say} onSaved=${refresh}
                            save=${name => (name ? renameSong(take, song.id, name).then(saved => saved.name) : song.name)} /></span>
+      </div>
+      ${!song.versions.length && html`<p class="note">No audio track yet: add one to start editing.</p>`}
+      <${SongHistory} take=${take} takeLabel=${takeLabel} song=${song} say=${say} refresh=${refresh} openDialog=${openDialog}
+                      activity=${activity} driveOk=${driveOk} canEdit=${canEdit}>
         <span class="song-keys">
           <button class="key small quiet" disabled=${!driveOk && canEdit} title="Delete this edit: its audio, cuts and videos" aria-label=${`Delete ${song.name}`}
                   onClick=${() => openDialog({ kind: "delete-song", take, song })}><${Icon} name="trash" size=${14} /></button>
           ${canAddAudio && html`<button class="key small" title="Upload a new mix: it replaces this edit's audio, and your cuts stay"
-                  onClick=${() => openDialog({ kind: "audio", take, song: song.id, name: song.name })}>update audio track</button>`}
-          ${hasAudio && canEdit
-            ? html`<a class="key small signal" href=${editorLink(take, song.id)} target="_blank" rel="noopener"
-                      title="Open the editor: choose the cameras, set the look, make the video">open</a>`
-            : html`<span class="key small off" title=${hasAudio ? "Once the cameras' recordings are on the drive" : "It needs an audio track first"}>open</span>`}
+                  onClick=${() => openDialog({ kind: "audio", take, song: song.id, name: song.name })}><${Icon} name="upload" size=${14} />update audio track</button>`}
         </span>
-      </div>
-      ${!song.versions.length && html`<p class="note">No audio track yet: add one to start editing.</p>`}
-      <${SongHistory} take=${take} takeLabel=${takeLabel} song=${song} say=${say} refresh=${refresh} openDialog=${openDialog}
-                      activity=${activity} driveOk=${driveOk} />
+      <//>
     </section>`;
 }
 
@@ -116,7 +112,7 @@ function Songs({ id, take, say, refresh, openDialog, activity, names, driveOk, c
       await newSong(id);
       await refresh();
     } catch (error) {
-      say(`Couldn't add an edit: ${error.message}`);
+      say(`Couldn't add an edit: ${error.message}`, true);
     }
     setAdding(false);
   };
@@ -269,8 +265,8 @@ export function Archive({ ingest, status: rig, act, say, refreshIngest, openDial
           ${driveView.other_drive_takes ? ` · ${driveView.other_drive_takes} ${driveView.other_drive_takes === 1 ? "take" : "takes"} on another drive` : ""}
         </div>
         <div class="archive-keys">
-          <button class="key" onClick=${() => act("/api/ingest/start", {}, "Queued ingest")}><${Icon} name="ingest" size=${18} />ingest now</button>
-          <button class="key" onClick=${() => act("/api/drive/eject", {}, "Ejecting drive")}><${Icon} name="eject" size=${18} />eject drive</button>
+          <button class="key" onClick=${() => act("/api/ingest/start", {})}><${Icon} name="ingest" size=${18} />ingest now</button>
+          <button class="key" onClick=${() => act("/api/drive/eject", {}, { done: "Ejecting the drive. The archive says when it's safe to unplug." })}><${Icon} name="eject" size=${18} />eject drive</button>
         </div>
       </div>
       ${takes.length === 0 && html`<p class="empty">Nothing here yet. Go make some noise.</p>`}

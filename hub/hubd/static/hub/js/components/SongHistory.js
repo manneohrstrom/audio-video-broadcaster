@@ -21,7 +21,7 @@ const capital = text => text[0].toUpperCase() + text.slice(1);
 /** "Sunday jam - Blue in Green - video 3.mp4"; the take's date when it has no name. */
 const videoFileName = (takeLabel, song, video) => `${takeLabel} - ${song.name} - ${videoLabel(video)}.mp4`;
 
-export const editorLink = (take, song, checkpoint = null) =>
+const editorLink = (take, song, checkpoint = null) =>
   `/editor/?take=${encodeURIComponent(take)}&song=${encodeURIComponent(song)}${checkpoint ? `&checkpoint=${checkpoint.id}` : ""}`;
 
 /** A video render's progress (the editor's "Make video"): Render → Check → Write (→ YouTube). */
@@ -132,22 +132,36 @@ function CheckpointRow({ take, song, checkpoint }) {
   };
 }
 
-const ROWS = { bounce: BounceRow, video: VideoRow, render: RenderRow, checkpoint: CheckpointRow };
+/** Always on top (user, 2026-12-31): the edit as it is now, with no time of its own. */
+function LatestRow({ take, song, canEdit }) {
+  const waitsFor = !song.versions.some(version => version.complete) ? "It needs an audio track first"
+    : !canEdit ? "It opens once the cameras' recordings are on the drive" : null;
+  return {
+    icon: "scissors", what: "Latest changes",
+    details: html`<small>${waitsFor || "Click to open the current working copy of the edit"}</small>`,
+    keys: waitsFor ? html`<span class="key small off" title=${waitsFor}>open</span>`
+      : html`<a class="key small signal" href=${editorLink(take, song.id)} target="_blank" rel="noopener"
+                title="Open the editor: choose the cameras, set the look, make the video">open</a>`,
+  };
+}
 
-export function SongHistory({ song, ...rest }) {
+const ROWS = { latest: LatestRow, bounce: BounceRow, video: VideoRow, render: RenderRow, checkpoint: CheckpointRow };
+
+/** The table, and under it "show all" and the edit's own keys (children). */
+export function SongHistory({ song, children, ...rest }) {
   const [all, setAll] = useState(false);
   const [listeningTo, setListeningTo] = useState(null);      // the audio being played: one at a time
   const rows = historyRows(song);
   const shown = all ? rows : firstRows(rows, FIRST_ROWS);
-  if (!rows.length) return null;
+  if (!rows.length) return html`<div class="song-foot">${children}</div>`;
   return html`
     <table class="song-history">
       <thead><tr><th>When</th><th>What</th><th>Details</th><th><span class="sr-only">Actions</span></th></tr></thead>
-      <tbody>${shown.map(row => {
+      <tbody>${[{ kind: "latest", key: "latest" }, ...shown].map(row => {
         const { icon, what, details, keys, quiet, below } = ROWS[row.kind]({ song, listeningTo, setListeningTo, ...rest, ...row });
         return html`
           <tr key=${row.key} class=${quiet ? "quiet" : ""}>
-            <td class="when">${row.at ? whenText(row.at) : ""}</td>
+            <td class="when">${row.at ? whenText(row.at) : "–"}</td>
             <td class="what"><span><${Icon} name=${icon} size=${15} />${what}</span></td>
             <td class="details">${details}</td>
             <td class="keys"><div>${keys}</div></td>
@@ -155,6 +169,9 @@ export function SongHistory({ song, ...rest }) {
           ${below && html`<tr key=${`${row.key}/below`} class="below-row"><td colSpan="4">${below}</td></tr>`}`;
       })}</tbody>
     </table>
-    ${rows.length > shown.length && html`<button class="key small quiet more-rows" onClick=${() => setAll(true)}>show all ${rows.length}</button>`}
-    ${all && rows.length > FIRST_ROWS && html`<button class="key small quiet more-rows" onClick=${() => setAll(false)}>show fewer</button>`}`;
+    <div class="song-foot">
+      ${rows.length > shown.length && html`<button class="key small quiet more-rows" onClick=${() => setAll(true)}>show all ${rows.length}</button>`}
+      ${all && rows.length > FIRST_ROWS && html`<button class="key small quiet more-rows" onClick=${() => setAll(false)}>show fewer</button>`}
+      ${children}
+    </div>`;
 }

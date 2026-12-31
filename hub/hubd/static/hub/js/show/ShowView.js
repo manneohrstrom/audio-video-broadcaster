@@ -7,7 +7,7 @@ import { ShowStore } from "./show-store.js";
 import { CameraButton } from "./CameraButton.js";
 import { LookControls } from "./LookControls.js";
 
-export function ShowView({ go }) {
+export function ShowView({ go, say, unsay }) {
   const [store] = useState(() => new ShowStore());
   const [, redraw] = useReducer(count => count + 1, 0);
   useEffect(() => {
@@ -21,12 +21,20 @@ export function ShowView({ go }) {
     return () => { unsubscribe(); store.stop(); document.removeEventListener("keydown", onKey); };
   }, [store]);
 
-  const { state } = store;
+  // As toasts: a strip here pushed the camera buttons down in the middle of a show
+  const { state, problem } = store;
+  const news = state && state.message;                      // "Drums lost its picture, so Piano is on."
+  useEffect(() => { if (news) say(news); }, [news]);
+  useEffect(() => {
+    if (!problem) return undefined;
+    say(problem, true, "show");
+    return () => unsay("show");                             // the next press worked
+  }, [problem]);
+
   if (!state) return html`<p class="empty">Finding the show…</p>`;
   return html`
     <section class="show-view" aria-label="Show">
       <div class="show-cameras">
-        ${[store.problem, state.message].filter(Boolean).map(note => html`<p class="banner" role="status">${note}</p>`)}
         ${!state.cameras.length && html`<p class="empty">Nothing is on air. Press live on the <button class="link" onClick=${() => go("deck")}>deck</button>, and the cameras appear here.</p>`}
         <div class="show-buttons">
           ${state.cameras.map((camera, index) => html`<${CameraButton} key=${camera.id} store=${store} camera=${camera} number=${index + 1} />`)}
