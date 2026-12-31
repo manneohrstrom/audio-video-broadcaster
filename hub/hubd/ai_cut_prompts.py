@@ -1,4 +1,6 @@
-"""The AI cut's prompts and settings (docs/ai-cut-plan.md). Standard library, and footage.py.
+"""The AI cut's prompts and settings (docs/smart-cut.md).
+
+Standard library, and footage.py.
 
 Three layers (user, 2026-12-25: a versatile editor, and a note per cut "just like working with a
 real life editor"):
@@ -203,12 +205,14 @@ def video_kept(trim_ns, range_ns, bounce_start_ns):
     if not trim_ns:
         return ""
     start, end = [clock((range_ns[0] + at - bounce_start_ns) / 1e9) for at in trim_ns]
-    return (" The finished video keeps only %s to %s of it: the picture on at %s is the one it opens with, and the last "
-            "one before %s is the one it ends on. Cut the rest simply; nobody sees it." % (start, end, start, end))
+    return (" The finished video keeps only %s to %s of it: the picture on at %s is the one it opens with, "
+            "and the last one before %s is the one it ends on. Cut the rest simply; nobody sees it." % (start, end, start, end))
 
 
 def dissolve_text(dissolve_s):
-    return "Every cut is a dissolve of %g s." % dissolve_s if dissolve_s else "Every cut is a hard cut, with no dissolve."
+    """The song's dissolve in words, for the prompt."""
+    return ("Every cut is a dissolve of %g s." % dissolve_s if dissolve_s
+            else "Every cut is a hard cut, with no dissolve.")
 
 
 def bar_list(downbeats_s, per_line=8):
@@ -222,9 +226,13 @@ STUTTERS_JOINED_S = 5.0      # dropped frames nearer than this are one stretch i
 
 
 def picture_times(camera, range_ns, bounce_start_ns):
-    """When the camera has a picture, for the table: "the whole video", or the times in the
-    recording (as every time in the prompts), then where it stutters."""
+    """When the camera has a picture, and where it stutters, for the camera table.
+
+    When the camera has a picture, for the table: "the whole video", or the times in the recording
+    (as every time in the prompts), then where it stutters.
+    """
     start, end = range_ns
+
     def times(sections):
         return ", ".join("%s-%s" % (clock((a - bounce_start_ns) / 1e9), clock((b - bounce_start_ns) / 1e9))
                          for a, b in sections)
@@ -278,10 +286,12 @@ def validated_extra(text):
 
 
 def prompts(settings, values, extra=""):
-    """{"listen": ..., "edit": ...}: the full prompts as sent. extra: the note for this
-    cut (user, 2026-11-28: "like a film editor would", "an even spread over the cameras"), after
-    the settings' edit direction and before the hub's fixed part. Only the edit step gets it,
-    so an earlier listening can still be reused."""
+    """{"listen": ..., "edit": ...}: the full prompts as sent.
+
+    extra: the note for this cut (user, 2026-11-28: "like a film editor would", "an even spread over
+    the cameras"), after the settings' edit direction and before the hub's fixed part. Only the edit
+    step gets it, so an earlier listening can still be reused.
+    """
     edit = settings["edit_direction"] + (EXTRA_HEADING + extra if extra else "") + EDIT_FIXED
     return {"listen": fill(settings["listen_direction"] + LISTEN_FIXED, values), "edit": fill(edit, values)}
 

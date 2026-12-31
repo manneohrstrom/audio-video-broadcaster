@@ -54,11 +54,6 @@ export function notIngested(take) {
   return camerasOf(take).every(([, camera]) => !(camera.done || []).length && !camera.step && !camera.error);
 }
 
-export function isIngested(take) {
-  const cameras = camerasOf(take);
-  return take.complete || (cameras.length > 0 && cameras.every(([, camera]) => (camera.done || []).includes("marked")));
-}
-
 /** Is every recording that can still come on the drive, so that a new edit has all its cameras
  *  (user, 2026-12-31)? A camera ingest gave up on, and a phone that is gone or has lost its
  *  recording, aren't waited for: one dead phone would keep the take from being edited. */

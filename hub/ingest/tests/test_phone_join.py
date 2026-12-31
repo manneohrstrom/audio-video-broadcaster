@@ -1,6 +1,7 @@
-"""A phone's uploaded pieces joined by ingest (phone_join.py): the video, the frame times and
-the timing that lines the phone up with the Pis. (These were hubd's join tests until
-2026-11-28, when the join moved into ingest.)"""
+"""A phone's uploaded pieces joined by ingest (phone_join.py).
+
+The video, the frame times and the timing that lines the phone up with the Pis.
+"""
 import json
 import os
 import shutil
@@ -23,7 +24,9 @@ def clock_samples(n=10, rtt=8.0, t0=T0):
 def stage_pieces(d, n=3, per=60, drop_at=None, cam_offset_ms=-800_000.0, delivery_ms=4.0, delay_ms=40.0, t0=T0,
                  label=None, take_id=None):
     """A part folder as hubd leaves it at finish: the pieces, finish.json and the staged manifest.
-    Frame i is captured at perf 6000 + i*33.333 ms, which is hub time t0 + 6 s."""
+
+    Frame i is captured at perf 6000 + i*33.333 ms, which is hub time t0 + 6 s.
+    """
     os.makedirs(os.path.join(d, "chunks"))
     i = 0
     for s in range(n):
@@ -32,16 +35,19 @@ def stage_pieces(d, n=3, per=60, drop_at=None, cam_offset_ms=-800_000.0, deliver
             if drop_at is not None and i == drop_at:
                 i += 2                                   # two frames lost
             capture = 6000 + i * 1000 / 30
-            frames.append({"ts_us": round((capture + cam_offset_ms) * 1000), "arr_ms": capture + delivery_ms, "key": not frames})
+            frames.append({"ts_us": round((capture + cam_offset_ms) * 1000), "arr_ms": capture + delivery_ms,
+                           "key": not frames})
             i += 1
         with open(os.path.join(d, "chunks", "%06d.h264" % s), "wb") as f:
             f.write(b"\x00\x00\x00\x01" + bytes([s]) * 50)
         with open(os.path.join(d, "chunks", "%06d.json" % s), "w") as f:
             json.dump({"frames": frames}, f)
-    phone_join.write_json(os.path.join(d, "finish.json"), {"clock": clock_samples(t0=t0), "chunks": n, "capture_delay_ms": delay_ms})
-    phone_join.write_json(os.path.join(d, "manifest.json"), {"source": "phone", "camera": os.path.basename(d), "complete": True,
-                                                             "joined": False, "chunks": n, "frames": n * per, "mount": "tripod",
-                                                             "label": label, "take_id": take_id})
+    phone_join.write_json(os.path.join(d, "finish.json"), {"clock": clock_samples(t0=t0), "chunks": n,
+                                                           "capture_delay_ms": delay_ms})
+    phone_join.write_json(os.path.join(d, "manifest.json"),
+                          {"source": "phone", "camera": os.path.basename(d), "complete": True,
+                           "joined": False, "chunks": n, "frames": n * per, "mount": "tripod",
+                           "label": label, "take_id": take_id})
 
 
 class PhoneJoinTest(unittest.TestCase):
@@ -70,7 +76,8 @@ class PhoneJoinTest(unittest.TestCase):
         self.assertEqual(man["gaps"][0]["after_frame"], 99)
         # first frame captured at perf 6000 ms; the earliest arrival is 4 ms later, and the
         # fixed 40 ms capture delay (stamped by hubd in finish.json) is subtracted on top of that.
-        self.assertAlmostEqual(man["first_frame_wallclock_raw_ns"], T0 + 6_004_000_000, delta=1000)   # µs-rounded test frames
+        # µs-rounded test frames
+        self.assertAlmostEqual(man["first_frame_wallclock_raw_ns"], T0 + 6_004_000_000, delta=1000)
         self.assertEqual(man["first_frame_wallclock_raw_ns"] - man["first_frame_wallclock_ns"], 40_000_000)
         self.assertEqual(man["mount"], "tripod")                              # the staged fields are kept
         self.assertEqual(sorted(os.listdir(self.d)), ["finish.json", "manifest.json", "video.h264", "video.pts"])

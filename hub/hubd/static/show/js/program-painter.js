@@ -124,6 +124,7 @@ export class ProgramPainter {
   }
 }
 
+/** Has the video a picture to draw? */
 export function ready(video) { return !!video && video.readyState >= 2 && video.videoWidth > 0; }
 
 function fills(video, { width, height }) { return Math.abs(video.videoWidth / video.videoHeight - width / height) < 0.01; }

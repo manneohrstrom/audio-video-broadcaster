@@ -16,7 +16,8 @@ class NotifierTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.topic_path = os.path.join(self.tmp, "ntfy_topic")
         self.posts = []
-        self.notifier = notify.Notifier(self.topic_path, post=lambda url, body: self.posts.append((url, json.loads(body))),
+        self.notifier = notify.Notifier(self.topic_path, post=lambda url,
+                                        body: self.posts.append((url, json.loads(body))),
                                         background=False, log=lambda text: None)
 
     def set_topic(self, text):

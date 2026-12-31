@@ -30,7 +30,7 @@ def take_document():
         "cameras": {
             "cam1": {"timing": "real", "rough": []},
             "cam2": {"timing": "real", "rough": [{"start_wallclock_ns": FIRST_FRAME + 10 * SECOND,
-                                                    "end_wallclock_ns": FIRST_FRAME + 11 * SECOND}]},
+                                                  "end_wallclock_ns": FIRST_FRAME + 11 * SECOND}]},
             "pixel-9a": {"timing": "real", "rough": []},
         },
     }
@@ -51,7 +51,8 @@ class FakeAudio:
 
     def list(self, take):
         return {"songs": [{"id": "track-1", "name": "Track 1", "versions": [
-            {"version": v, "complete": True, "duration_s": 120.0, "filename": "mix.wav"} for v in range(1, self.uploaded + 1)]}]}
+            {"version": v, "complete": True, "duration_s": 120.0, "filename": "mix.wav"}
+            for v in range(1, self.uploaded + 1)]}]}
 
     def upload(self, start_ns=None):
         """One more file for the edit; start_ns: where the automatic sync puts it, or None (it isn't sure)."""
@@ -60,7 +61,8 @@ class FakeAudio:
         os.makedirs(d)
         if start_ns is not None:
             with open(os.path.join(d, "sync.json"), "w") as f:
-                json.dump({"bounce_start_ns": start_ns, "anchor": "hub mic: music", "confidence": "high", "drift_ppm": 0}, f)
+                json.dump({"bounce_start_ns": start_ns, "anchor": "hub mic: music", "confidence": "high",
+                           "drift_ppm": 0}, f)
         return self.uploaded
 
 
@@ -111,7 +113,6 @@ class HelpersTest(unittest.TestCase):
             with self.assertRaises(ep.ProjectError):
                 ep.validate_cuts(bad, {"cam1", "cam2"}, 60 * SECOND)
 
-
     def test_validate_cuts_keeps_camera_moves(self):
         cuts = ep.validate_cuts([{"at_ns": 0, "camera": "cam1", "move": {"kind": "in", "amount": 0.3}},
                                  {"at_ns": 5 * SECOND, "camera": "cam2", "move": {"kind": "sideways"}},
@@ -147,7 +148,8 @@ class RebaseTest(unittest.TestCase):
         self.assertEqual(moved, [5 * SECOND, 65 * SECOND])                 # the end clamped to the new range
         self.assertIsNone(ep.rebase_trim(None, [0, SECOND], [0, SECOND]))
         self.assertIsNone(ep.rebase_trim([0, 100 * SECOND], [100 * SECOND, 200 * SECOND], [100 * SECOND, 200 * SECOND]))
-        self.assertIsNone(ep.rebase_trim([2 * SECOND, 3 * SECOND], [100 * SECOND, 200 * SECOND], [150 * SECOND, 200 * SECOND]))
+        self.assertIsNone(ep.rebase_trim([2 * SECOND, 3 * SECOND], [100 * SECOND, 200 * SECOND],
+                                         [150 * SECOND, 200 * SECOND]))
 
 
 class ProjectTest(unittest.TestCase):
@@ -203,7 +205,7 @@ class ProjectTest(unittest.TestCase):
     def test_save_then_load(self):
         saved = self.projects.save_edit(TAKE, "track-1", 1, {"cuts": [{"at_ns": 0, "camera": "cam2"},
                                                                       {"at_ns": 2 * SECOND, "camera": "pixel-9a"}],
-                                                            "dissolve_s": 0.25})
+                                                             "dissolve_s": 0.25})
         self.assertEqual(saved["made_by"], "user")
         p = self.projects.project(TAKE, "track-1")
         self.assertEqual(p["edit_source"], "saved")
@@ -223,24 +225,29 @@ class ProjectTest(unittest.TestCase):
         cut = {"cuts": [{"at_ns": 0, "camera": "cam2"}]}
         self.assertNotIn("thumbnail", self.projects.save_edit(TAKE, "track-1", 1, cut))
         self.projects.save_edit(TAKE, "track-1", 1, dict(cut, thumbnail={"at_ns": 3 * SECOND, "darken": 0.25}))
-        self.assertEqual(self.projects.project(TAKE, "track-1")["edit"]["thumbnail"], {"at_ns": 3 * SECOND, "darken": 0.25})
+        self.assertEqual(self.projects.project(TAKE, "track-1")["edit"]["thumbnail"],
+                         {"at_ns": 3 * SECOND, "darken": 0.25})
         for bad in ({"at_ns": -1}, {"at_ns": 10**15}, {"at_ns": 1.5}, {"at_ns": SECOND, "darken": 0.9},
                     {"at_ns": SECOND, "darken": True}, "3 s"):
             with self.assertRaises(ep.ProjectError, msg=bad):
                 self.projects.save_edit(TAKE, "track-1", 1, dict(cut, thumbnail=bad))
 
     def test_the_thumbnail_moves_with_the_range(self):
-        moved = ep.rebase_thumbnail({"at_ns": 10 * SECOND, "darken": 0.3}, [100 * SECOND, 200 * SECOND], [105 * SECOND, 170 * SECOND])
+        moved = ep.rebase_thumbnail({"at_ns": 10 * SECOND, "darken": 0.3}, [100 * SECOND, 200 * SECOND],
+                                    [105 * SECOND, 170 * SECOND])
         self.assertEqual(moved, {"at_ns": 5 * SECOND, "darken": 0.3})
-        self.assertIsNone(ep.rebase_thumbnail({"at_ns": 2 * SECOND}, [100 * SECOND, 200 * SECOND], [150 * SECOND, 200 * SECOND]))
+        self.assertIsNone(ep.rebase_thumbnail({"at_ns": 2 * SECOND}, [100 * SECOND, 200 * SECOND],
+                                              [150 * SECOND, 200 * SECOND]))
         self.assertIsNone(ep.rebase_thumbnail(None, [0, SECOND], [0, SECOND]))
 
     def test_the_songs_youtube_channel_is_kept_with_it(self):
         cut = {"cuts": [{"at_ns": 0, "camera": "cam2"}]}
-        self.assertNotIn("youtube_channel", self.projects.save_edit(TAKE, "track-1", 1, cut))   # a page from before channels
+        # a page from before channels
+        self.assertNotIn("youtube_channel", self.projects.save_edit(TAKE, "track-1", 1, cut))
         self.projects.save_edit(TAKE, "track-1", 1, dict(cut, youtube_channel="yonks"))
         self.assertEqual(self.projects.project(TAKE, "track-1")["edit"]["youtube_channel"], "yonks")
-        self.assertIsNone(self.projects.save_edit(TAKE, "track-1", 1, dict(cut, youtube_channel=None))["youtube_channel"])
+        self.assertIsNone(self.projects.save_edit(TAKE, "track-1", 1,
+                                                  dict(cut, youtube_channel=None))["youtube_channel"])
         for bad in ("../x", "YONKS", 3, ""):
             with self.assertRaises(ep.ProjectError, msg=bad):
                 self.projects.save_edit(TAKE, "track-1", 1, dict(cut, youtube_channel=bad))
@@ -254,7 +261,8 @@ class ProjectTest(unittest.TestCase):
         self.assertEqual(saved, {"range_ns": [2 * SECOND, 20 * SECOND], "framing": {"cam2": 0.25}})
         self.projects.save_edit(TAKE, "track-1", 1, dict(cut, story={"range_ns": None, "framing": {}}))
         self.assertIsNone(self.projects.project(TAKE, "track-1")["edit"]["story"]["range_ns"])
-        cuts = {"cuts": [{"at_ns": 0, "camera": "cam2"}, {"at_ns": 5 * SECOND, "camera": "pixel-9a", "story_glide": True}]}
+        cuts = {"cuts": [{"at_ns": 0, "camera": "cam2"}, {"at_ns": 5 * SECOND, "camera": "pixel-9a",
+                                                          "story_glide": True}]}
         self.projects.save_edit(TAKE, "track-1", 1, cuts)
         saved_cuts = self.projects.project(TAKE, "track-1")["edit"]["cuts"]
         self.assertEqual([cut.get("story_glide") for cut in saved_cuts], [None, True])
@@ -271,7 +279,8 @@ class ProjectTest(unittest.TestCase):
         with self.assertRaises(ep.ProjectError):
             self.projects.save_edit(TAKE, "track-1", 1, dict(cut, branding="yes"))
         self.assertEqual(self.projects.project(TAKE, "track-1")["edit"]["branding_colour"], "#ffffff")
-        self.assertEqual(self.projects.save_edit(TAKE, "track-1", 1, dict(cut, branding_colour="#C0182A"))["branding_colour"],
+        self.assertEqual(self.projects.save_edit(TAKE, "track-1", 1,
+                                                 dict(cut, branding_colour="#C0182A"))["branding_colour"],
                          "#c0182a")
         with self.assertRaises(ep.ProjectError):
             self.projects.save_edit(TAKE, "track-1", 1, dict(cut, branding_colour="red"))
@@ -284,7 +293,8 @@ class ProjectTest(unittest.TestCase):
         saved = self.projects.save_edit(TAKE, "track-1", 1, dict(cut, title=title))["title"]
         self.assertEqual(saved, dict(title, strip_title="", colour="#f4e7cc", start_s=2.0))
         self.assertEqual(self.projects.project(TAKE, "track-1")["edit"]["title"]["text"], "Brockley Live")
-        for bad in ({"on": "yes"}, {"text": "two\nlines"}, {"strip_title": "two\nlines"}, {"strip_title": "x" * 81}, {"text": "x" * 81}, {"lines": ["a"] * 9},
+        for bad in ({"on": "yes"}, {"text": "two\nlines"}, {"strip_title": "two\nlines"}, {"strip_title": "x" * 81},
+                    {"text": "x" * 81}, {"lines": ["a"] * 9},
                     {"lines": "Anna"}, {"colour": "white"}, {"start_s": -1}, {"start_s": 10 ** 6},
                     {"duration_s": 0.5}, {"duration_s": 61}, {"duration_s": True}):
             with self.assertRaises(ep.ProjectError, msg=bad):
@@ -338,7 +348,8 @@ class AudioPositionTest(unittest.TestCase):
     def test_a_sync_by_hand_from_before_still_counts(self):
         with open(os.path.join(self.version_dir, "sync.json"), "w") as f:
             json.dump({"bounce_start_ns": FIRST_FRAME - 4 * SECOND, "anchor": "by hand", "drift_ppm": 0}, f)
-        self.assertEqual((self.bounce()["start_ns"], self.bounce()["sync"]["source"]), (FIRST_FRAME - 4 * SECOND, "by hand"))
+        self.assertEqual((self.bounce()["start_ns"], self.bounce()["sync"]["source"]),
+                         (FIRST_FRAME - 4 * SECOND, "by hand"))
 
     def test_audio_the_hub_couldnt_align_opens_all_the_same(self):
         self.make(synced=False)
@@ -365,7 +376,7 @@ class AudioPositionTest(unittest.TestCase):
 
 
 class DriveEditTest(unittest.TestCase):
-    """The working cut kept on the drive (docs/stick-db-plan.md, S4)."""
+    """The working cut kept on the drive (docs/design.md, "The drive is the record")."""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -395,7 +406,6 @@ class DriveEditTest(unittest.TestCase):
         self.assertEqual(self.first_camera(), "cam1")
         self.on_drive = self.drive_copy("cam2", saved_at=150.0)
         self.assertEqual(self.first_camera(), "cam2")
-
 
 
 class WaveformTest(unittest.TestCase):

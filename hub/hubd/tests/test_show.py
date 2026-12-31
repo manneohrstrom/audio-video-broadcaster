@@ -52,7 +52,8 @@ class ShowTest(unittest.TestCase):
         self.go(1)
         state = self.show.state()
         self.assertEqual(state["program"], "cam1")
-        self.assertEqual([(c["id"], c["name"]) for c in state["cameras"]], [("cam1", "Piano"), ("cam2", "cam2"), ("cam3", "cam3")])
+        self.assertEqual([(c["id"], c["name"]) for c in state["cameras"]],
+                         [("cam1", "Piano"), ("cam2", "cam2"), ("cam3", "cam3")])
 
     def test_auto_cut_says_the_next_camera_ahead_and_keeps_to_the_lengths(self):
         self.show.change({"shortest": 5, "longest": 9})
@@ -172,7 +173,8 @@ class ShowTest(unittest.TestCase):
         self.on_air = {camera: False for camera in self.on_air}
         self.go(6)
         state = self.show.state()
-        self.assertEqual((state["program"], state["next"], state["cameras"], state["black"], state["live"]), (None, None, [], False, False))
+        self.assertEqual((state["program"], state["next"], state["cameras"], state["black"], state["live"]),
+                         (None, None, [], False, False))
 
     def test_settings_survive_a_restart(self):
         look = {"filter": "golden", "strength": 0.5, "effects": {"grain": 0.3}}
@@ -209,7 +211,8 @@ class ShowTest(unittest.TestCase):
         self.assertNotIn("delay", self.show.wait(None, timeout=0))          # the control page has no turn
         planned = self.show.state()["next"]
         self.go(planned["at"] - self.now + 1)
-        self.assertEqual(self.show.state()["since"], planned["at"])          # what was announced, not when the hub got to it
+        # what was announced, not when the hub got to it
+        self.assertEqual(self.show.state()["since"], planned["at"])
 
     def test_turns_are_shared_when_there_are_more_screens_than_time(self):
         delays = [show.turn_delay(i, 10, 5, 1.2) for i in range(10)]
@@ -313,8 +316,10 @@ class RelayTest(unittest.TestCase):
         self.assertEqual(ask("/api/show/still/phone-zzzz.jpg")[0], 404)
         self.assertIn(b"Click to fill", ask("/screen")[1])
         self.assertIn(b"/hub/js/main.js", ask("/show/")[1])          # forwarded to the hub page
-        piece = urllib.request.Request(base + "/api/phone/chunk/20261229-000000/phone-aaaa-part2/0.h264", data=b"x" * 1000000, method="PUT")
-        with urllib.request.urlopen(piece, timeout=5) as response:   # a phone's recording counts as that phone's traffic
+        piece = urllib.request.Request(base + "/api/phone/chunk/20261229-000000/phone-aaaa-part2/0.h264",
+                                       data=b"x" * 1000000, method="PUT")
+        # a phone's recording counts as that phone's traffic
+        with urllib.request.urlopen(piece, timeout=5) as response:
             self.assertEqual(json.loads(response.read())["bytes"], 1000000)
         self.assertEqual(hub.traffic.pieces_rate("phone-aaaa"), 1.0)
 

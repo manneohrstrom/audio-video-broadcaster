@@ -1,5 +1,8 @@
-"""Automatic sync on synthetic takes, harder than the real test take of 2026-11-16 on
-purpose (user: real sessions are fuller, the room louder, the balance different)."""
+"""Automatic sync on synthetic takes.
+
+Harder than the real test take of 2026-11-16 on purpose (user: real sessions are fuller, the
+room louder, the balance different).
+"""
 import os
 import sys
 import tempfile
@@ -24,8 +27,10 @@ def burst(rng, n, lo, hi):
 
 
 def music(seed, seconds, density=8.0, loop_s=None):
-    """Dense 'music': random hits in three bands plus held chords. loop_s: repeat the
-    first loop_s seconds exactly (a looped part, the hard case)."""
+    """Dense 'music': random hits in three bands plus held chords.
+
+    loop_s: repeat the first loop_s seconds exactly (a looped part, the hard case).
+    """
     rng = np.random.default_rng(seed)
     n = int(seconds * SR)
     part_a, part_b = np.zeros(n), np.zeros(n)     # a: acoustic (room hears it), b: DI (it doesn't)
@@ -48,8 +53,11 @@ def music(seed, seconds, density=8.0, loop_s=None):
 
 
 def room(acoustic, rng, take_s, start_s, ppm=-1920.0, noise=0.5, reverb_s=0.4):
-    """What the hub mic hears: the acoustic part only, with reverb, from start_s into the
-    take, plus loud room noise; recorded on a clock running ppm off (A2: the mic is slow)."""
+    """What the hub mic hears of the take from start_s on.
+
+    The acoustic part only, with reverb, plus loud room noise; recorded on a clock running ppm off
+    (A2: the mic is slow).
+    """
     ir = rng.standard_normal(int(reverb_s * SR)) * np.exp(-np.arange(int(reverb_s * SR)) / (reverb_s * SR / 5))
     ir[0] = 4.0
     wet = np.convolve(acoustic, ir / np.abs(ir).sum() * 3)[:len(acoustic)]

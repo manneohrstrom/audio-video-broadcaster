@@ -51,6 +51,7 @@ def read_cube(path):
 
 
 def load_table(table_id):
+    """The colour table from its .cube file, read once; raises TableMissing without one."""
     if not re.match(TABLE_ID_PATTERN, str(table_id)):
         raise TableMissing("bad colour table id: %r" % (table_id,))
     key = (TABLES_DIR, table_id)
@@ -83,6 +84,7 @@ def sample_table(colour, table_id):
 
 
 def clamp01(value):
+    """The value kept within 0..1."""
     return 0.0 if value < 0 else 1.0 if value > 1 else value
 
 
@@ -93,6 +95,7 @@ def _matrix(c, m):
 
 
 def css_filter(c, name, amount):
+    """One CSS filter (brightness, contrast, ...) on a colour, as the browser does it."""
     if name == "brightness":
         return [clamp01(v * amount) for v in c]
     if name == "contrast":
@@ -115,9 +118,12 @@ def css_filter(c, name, amount):
     if name == "hue-rotate":
         a = math.radians(amount)
         cs, sn = math.cos(a), math.sin(a)
-        return _matrix(c, [[0.213 + cs * 0.787 - sn * 0.213, 0.715 - cs * 0.715 - sn * 0.715, 0.072 - cs * 0.072 + sn * 0.928],
-                           [0.213 - cs * 0.213 + sn * 0.143, 0.715 + cs * 0.285 + sn * 0.140, 0.072 - cs * 0.072 - sn * 0.283],
-                           [0.213 - cs * 0.213 - sn * 0.787, 0.715 - cs * 0.715 + sn * 0.715, 0.072 + cs * 0.928 + sn * 0.072]])
+        return _matrix(c, [[0.213 + cs * 0.787 - sn * 0.213, 0.715 - cs * 0.715 - sn * 0.715, 0.072 - cs * 0.072 + sn
+                            * 0.928],
+                           [0.213 - cs * 0.213 + sn * 0.143, 0.715 + cs * 0.285 + sn * 0.140, 0.072 - cs * 0.072 - sn
+                            * 0.283],
+                           [0.213 - cs * 0.213 - sn * 0.787, 0.715 - cs * 0.715 + sn * 0.715, 0.072 + cs * 0.928 + sn
+                            * 0.072]])
     raise ValueError("unknown CSS filter %r" % name)
 
 
@@ -176,6 +182,7 @@ def blend_layer(backdrop, layer):
 
 
 def css_look(colour, settings):
+    """A filter made of CSS filters and blended layers, on a colour."""
     for name, amount in settings.get("css") or []:
         colour = css_filter(colour, name, amount)
     for layer in settings.get("layers") or []:
@@ -184,6 +191,7 @@ def css_look(colour, settings):
 
 
 def grade_colour(colour, settings):
+    """The whole look at full strength, on one colour."""
     if settings.get("table"):                       # a colour table: the whole filter
         return [clamp01(v) for v in sample_table(colour, settings["table"])]
     if settings.get("css") or settings.get("layers"):
@@ -227,6 +235,7 @@ def grade_colour(colour, settings):
 
 
 def grade_with_strength(colour, settings, strength):
+    """The look on one colour, mixed with the original by its strength."""
     graded = grade_colour(colour, settings)
     return [c + (d - c) * strength for c, d in zip(colour, graded)]
 
@@ -246,8 +255,10 @@ POP_KEY = (1.0, 0.62, 0.25)     # colour pop keeps colours near this warm orange
 
 
 def colour_pop(colour, amount):
-    """The Colour pop effect: colours far from POP_KEY lose their colour, by `amount` (0..1);
-    near it (within 0.25, fading out over the next 0.3) they keep it."""
+    """The Colour pop effect: colours far from POP_KEY lose their colour, by `amount` (0..1).
+
+    Near it (within 0.25, fading out over the next 0.3) they keep it.
+    """
     if not amount:
         return list(colour)
     distance = math.sqrt(sum((c - k) ** 2 for c, k in zip(colour, POP_KEY)) / 3)
@@ -267,7 +278,8 @@ def write_cube(path, settings, strength, size=LUT_SIZE, adjust=None, pop=0):
     for bi in range(size):
         for gi in range(size):
             for ri in range(size):
-                r, g, b = look_colour([ri / (size - 1), gi / (size - 1), bi / (size - 1)], adjust or {}, settings, strength, pop)
+                r, g, b = look_colour([ri / (size - 1), gi / (size - 1), bi / (size - 1)], adjust or {}, settings,
+                                      strength, pop)
                 lines.append("%.6f %.6f %.6f" % (r, g, b))
     with open(path, "w") as f:
         f.write("\n".join(lines) + "\n")

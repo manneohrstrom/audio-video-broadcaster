@@ -1,3 +1,4 @@
+"""The hub (hubd.py): REC, STOP and LIVE with fake cameras, the API and the served files."""
 import json
 import os
 import shutil
@@ -141,11 +142,14 @@ class HubTest(unittest.TestCase):
         class Fake:
             def start(f, take_id):
                 calls.append(("start", take_id, self.hub.state))
+
             def stop(f):
                 calls.append(("stop", self.hub.state))
                 return {"device": "hw:1", "rate": 48000, "channels": 1, "samples": 4800, "problems": [], "command": []}
+
             def device(f):
                 return "hw:1"
+
             def status(f):
                 return {"state": "recording", "error": None}
         self.hub.scratch = Fake()
@@ -461,9 +465,9 @@ class HubTest(unittest.TestCase):
         get = self._media_server()
         d = os.path.join(self.cfg["drive_mount"], "takes", "2026-11-15_20261115-171313", "edits", "song")
         os.makedirs(d)
-        with open(os.path.join(d, "song-v1-quick.mp4"), "wb") as f:
+        with open(os.path.join(d, "song-video1.mp4"), "wb") as f:
             f.write(b"mp4data")
-        self.assertEqual(get("/media/20261115-171313/edits/song/song-v1-quick.mp4")[2], b"mp4data")
+        self.assertEqual(get("/media/20261115-171313/edits/song/song-video1.mp4")[2], b"mp4data")
         self.assertEqual(get("/media/20261115-171313/edits/../cam1.mov")[0], 404)
         self.assertEqual(get("/media/20261115-171313/take.json")[0], 404)
         self.assertEqual(get("/media/20261115-171313/edits/song/x.json")[0], 404)
@@ -497,38 +501,6 @@ class HubTest(unittest.TestCase):
         code, h, body = get("/media/20261115-171313/edits/song/song-video1-thumbnail.jpg")
         self.assertEqual((code, h["Content-Type"], body), (200, "image/jpeg", b"jpegdata"))
         self.assertEqual(get("/media/20261115-171313/edits/song/other.jpg")[0], 404)    # thumbnails only
-
-    def test_render_request_needs_a_synced_finished_version(self):
-        import io
-        self.cfg["ingest_dir"] = os.path.join(self.cfg["state_dir"], "ingest")
-        t = self.hub.rec()
-        self.hub.stop()
-        tid = t["take_id"]
-        s = self.hub.audio.new_song(tid, "Song")
-        v = self.hub.audio.new_version(tid, s["id"], "mix.wav", 4)
-        with self.assertRaises(ValueError):
-            self.hub.request_render(tid, "song", 1)                      # not uploaded yet
-        self.hub.audio.put(tid, "song", 1, 0, io.BytesIO(b"abcd").read, 4)
-        import audio as A
-        orig = A.probe
-        A.probe = lambda p, ff="ffprobe": {"duration_s": 1.0, "sample_rate": 48000, "channels": 2, "codec": "pcm"}
-        try:
-            self.hub.audio.finish(tid, "song", v["version"])
-        finally:
-            A.probe = orig
-        with self.assertRaises(ValueError) as e:
-            self.hub.request_render(tid, "song", 1)                      # no sync.json yet
-        self.assertIn("synced", str(e.exception))
-        with open(os.path.join(self.hub.audio.root, tid, "song", "v1", "sync.json"), "w") as f:
-            f.write("{}")
-        r = self.hub.request_render(tid, "song", 1)
-        self.assertEqual(r["queued"], "render")
-        cmd = os.listdir(os.path.join(self.cfg["ingest_dir"], "commands"))[0]
-        with open(os.path.join(self.cfg["ingest_dir"], "commands", cmd)) as f:
-            self.assertEqual(json.load(f), {"cmd": "render", "take": tid, "song": "song", "version": 1})
-        songs = self.hub.ingest_state()["takes"][tid]["audio"]["songs"]
-        self.assertTrue(songs[0]["versions"][0]["synced"])
-        self.assertEqual(songs[0]["versions"][0]["render"]["status"], "queued")   # not read by ingest yet
 
     def test_the_archive_shows_requests_ingest_hasnt_read_yet(self):
         # A story asked for while ingest renders the song's video (user, 2026-11-29: it showed nowhere).
@@ -714,7 +686,7 @@ class SnapshotTest(unittest.TestCase):
         self.hub.still("cam1")                     # free again afterwards
 
     def test_the_picture_is_the_same_for_every_pi(self):
-        """One gain and colour gains for all the Pis, set by eye (docs/colour-plan.md); focus stays each camera's."""
+        """One gain and colour gains for all the Pis, set by eye (docs/colour.md); focus stays each camera's."""
         self.hub.set_camera_settings("cam2", {"lens_position": 1.5, "gain": 3.0})
         self.hub.set_picture({"gain": 8.0, "awb_gains": [1.4, 2.9]})
         for cam in self.cfg["nodes"]:
@@ -737,7 +709,7 @@ class SnapshotTest(unittest.TestCase):
             self.hub.set_picture({"gain": 4.0})
 
     def test_phones_get_the_rigs_shutter(self):
-        """A tripod phone locks its exposure for a take at the Pis' shutter (docs/colour-plan.md)."""
+        """A tripod phone locks its exposure for a take at the Pis' shutter (docs/colour.md)."""
         body = {"device": "phone-pp01", "page": "abcdefgh1", "state": "ready"}
         self.assertEqual(self.hub.phone_poll(body)["shutter_us"], 30000)      # the default
         self.cfg["phone_shutter_us"] = 20000
@@ -774,8 +746,10 @@ class SyncRequestTest(unittest.TestCase):
 
 
 class YouTubeTest(unittest.TestCase):
-    """The editor's YouTube channel for the song: only a channel the hub is signed in to; the
-    upload's progress (and its channel) comes back with the render's."""
+    """The editor's YouTube channel for the song: only a channel the hub is signed in to.
+
+    The upload's progress (and its channel) comes back with the render's.
+    """
 
     def setUp(self):
         cfg = hubd.load_config(None)
@@ -872,7 +846,8 @@ class YouTubeTest(unittest.TestCase):
         with open(os.path.join(self.tmp, "ingest", "state.json"), "w") as f:      # ingest has read the first
             json.dump({"renders": {"%s/%s:edit:%s" % (take, song, asked[0]): {
                 "status": "rendering", "progress": 0.5, "checkpoint": asked[0], "queued_at": 1.0}},
-                "videos": {take: {song: [{"number": 1, "format": "video", "file": "a.mp4", "checkpoint": asked[1]}]}}}, f)
+                "videos": {take: {song: [{"number": 1, "format": "video", "file": "a.mp4", "checkpoint": asked[1]}]}}},
+                      f)
         status = self.hub.edit_render_status(take, song)
         self.assertEqual((status["status"], status["progress"], status["waiting"]), ("rendering", 0.5, 2))
         listed = {c["id"]: c for c in self.hub.checkpoint_list(take, song)["checkpoints"]}
@@ -913,7 +888,8 @@ class YouTubeTest(unittest.TestCase):
         self.hub.add_youtube("20261117-201741", song, {"status": "done", "youtube": True, "youtube_channel": "yonks",
                                                        "upload": "20261117-201741_track-1_video2"})
         self.assertTrue(song["render"]["youtube"])
-        self.assertEqual((song["render"]["youtube_channel"], song["videos"][0]["youtube"]["channel"]), ("YONKS", "YONKS"))
+        self.assertEqual((song["render"]["youtube_channel"], song["videos"][0]["youtube"]["channel"]),
+                         ("YONKS", "YONKS"))
         self.assertEqual((song["render"]["upload"]["status"], song["render"]["upload"]["progress"]), ("uploading", 0.5))
         self.assertEqual(song["videos"][0]["youtube"]["studio_url"], "https://studio.youtube.com/video/abc/edit")
         self.assertNotIn("session_uri", song["videos"][1]["youtube"])
@@ -924,7 +900,7 @@ class YouTubeTest(unittest.TestCase):
 
 
 class DriveViewTest(unittest.TestCase):
-    """The take list fitted to the STUDIO drive (docs/stick-db-plan.md, S3)."""
+    """The take list fitted to the STUDIO drive (docs/design.md, "The drive is the record")."""
 
     def takes(self):
         return {"20261117-010000": {"complete": True, "drive_id": "STICK"},
@@ -1003,7 +979,8 @@ class DeleteTakeTest(unittest.TestCase):
         self.assertEqual(cm.exception.reasons, ["a video is being made"])
         self.hub.request_delete_song(self.TAKE, "track-1-2")                    # the other one's render is no reason
         self.assertEqual([s["id"] for s in self.hub.audio.list(self.TAKE)["songs"]], ["track-1"])
-        self.assertEqual(self.hub.audio.new_song(self.TAKE, "Track 1 2")["id"], "track-1-2-2")   # its id is never used again
+        # its id is never used again
+        self.assertEqual(self.hub.audio.new_song(self.TAKE, "Track 1 2")["id"], "track-1-2-2")
         self.state["renders"], self.state["drive_index"]["present"] = {}, False
         self.write_state()
         with self.assertRaises(hubd.Refused) as cm:
@@ -1024,8 +1001,10 @@ class DeleteTakeTest(unittest.TestCase):
             self.hub.request_delete_take("../etc")
 
     def test_a_failed_take_can_be_deleted_without_the_drive(self):
-        """Ingest gave up on every camera (20261117-193321): nothing on the drive, so the drive
-        isn't needed; hub-ingest also deletes the copies on the cameras."""
+        """Ingest gave up on every camera (20261117-193321): the drive isn't needed.
+
+        There is nothing on it; hub-ingest also deletes the copies on the cameras.
+        """
         self.state = {"takes": {self.TAKE: {"cam1": {"done": ["pulled", "checked", "conformed"], "step": None,
                                                      "gave_up": True, "error": "gave up after 3 tries"}}},
                       "drive_index": {"drive_id": "SSD", "present": False, "takes": {}}}
@@ -1036,11 +1015,13 @@ class DeleteTakeTest(unittest.TestCase):
         self.assertEqual(self.refused(), ["its drive isn't plugged in"])
 
 
-
 class StaticTypesTest(unittest.TestCase):
     def test_every_shared_vendor_file_has_a_type(self):
-        """The hub serves only the types it knows: a font of a new kind (2026-11-21: .otf) was
-        a 404, and the editor's preview fell back to Times."""
+        """The hub serves only the types it knows.
+
+        A font of a new kind (2026-11-21: .otf) was a 404, and the editor's preview fell back to
+        Times.
+        """
         folder = os.path.join(os.path.dirname(HERE), "static", "shared", "vendor")
         for root, _, files in os.walk(folder):
             for name in files:

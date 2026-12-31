@@ -19,7 +19,7 @@
     mode: "0755"
   notify: Restart hub-ingest
 
-- name: hub-ingest quick mix renderer
+- name: hub-ingest what the renders share
   ansible.builtin.copy:
     src: "{{ playbook_dir }}/../hub/ingest/render.py"
     dest: /opt/hub-ingest/render.py
@@ -70,7 +70,7 @@
   loop: [hubd/notify.py, hubd/checkpoint_files.py, ingest/notices.py]
   notify: [Restart hub-ingest, Restart hub-upload]
 
-- name: hub-ingest analysis for the automatic cut (beats of each bounce, movement per camera)
+- name: hub-ingest beats of each bounce (for the smart cut and the beat pulse), movement per camera
   ansible.builtin.copy:
     src: "{{ playbook_dir }}/../hub/ingest/{{ item }}"
     dest: "/opt/hub-ingest/{{ item }}"
@@ -85,7 +85,7 @@
     mode: "0644"
   notify: Restart hub-ingest
 
-- name: hub-ingest drive records (the STUDIO drive as the record of every take, docs/stick-db-plan.md)
+- name: hub-ingest drive records (the STUDIO drive as the record of every take, docs/design.md, "The drive is the record")
   ansible.builtin.copy:
     src: "{{ playbook_dir }}/../hub/ingest/drive_records.py"
     dest: /opt/hub-ingest/drive_records.py
@@ -177,7 +177,7 @@
     daemon_reload: true
   ignore_errors: "{{ ansible_check_mode }}"
 
-# YouTube (docs/youtube-plan.md): hub-upload sends the finished videos the editor marks for
+# YouTube (docs/youtube.md): hub-upload sends the finished videos the editor marks for
 # a channel to that channel, private. Each channel's login is made once on the Mac with
 # mac/youtube_login.py --channel <id>; they live outside the repo
 # (~/.config/studio-multicam/youtube/<id>.json) and every one found is copied here.

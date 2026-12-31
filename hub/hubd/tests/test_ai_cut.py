@@ -1,5 +1,8 @@
-"""The AI cut (ai_cut*.py, gemini.py): placing the model's cuts, the prompts and settings,
-Gemini's errors in words, and a whole run against a fake Gemini."""
+"""The smart cut (ai_cut*.py, gemini.py).
+
+Placing the model's cuts, the prompts and settings, Gemini's errors in words, and a whole run
+against a fake Gemini.
+"""
 import json
 import os
 import shutil
@@ -30,7 +33,8 @@ class PlaceCutsTest(unittest.TestCase):
         self.to_song = ai_cut_place.bounce_to_song(START - 2 * S, 0.0, START)     # the bounce starts 2 s earlier
         self.beats = {"beats_s": [i * 0.5 for i in range(300)], "downbeats_s": [i * 2.0 for i in range(75)]}
         self.cameras = [camera("cam1", shot="wide", shows=["whole band"]), camera("cam2"),
-                        camera("phone-a", first=START + 30 * S), camera("phone-b", rough=[(START + 60 * S, START + 61 * S)])]
+                        camera("phone-a", first=START + 30 * S),
+                        camera("phone-b", rough=[(START + 60 * S, START + 61 * S)])]
 
     def place(self, decisions):
         return ai_cut_place.place_cuts(decisions, self.cameras, self.range_ns, self.to_song, self.beats)
@@ -38,7 +42,8 @@ class PlaceCutsTest(unittest.TestCase):
     def test_times_go_onto_bars_and_the_first_shot_starts_the_song(self):
         cuts, left_out = self.place([{"time_s": 6.4, "camera": "cam2", "why": "head"},       # song 4.4 s: bar at 4
                                      {"time_s": 12.3, "camera": "cam1", "why": "solo starts"}])
-        self.assertEqual([(c["at_ns"], c["camera"], c["by"]) for c in cuts], [(0, "cam2", "ai"), (10 * S, "cam1", "ai")])
+        self.assertEqual([(c["at_ns"], c["camera"], c["by"]) for c in cuts],
+                         [(0, "cam2", "ai"), (10 * S, "cam1", "ai")])
         self.assertEqual(cuts[0]["note"], "moved -0.4 s onto the bar; starts at the song's start (asked for 4.0 s in)")
         self.assertIn("moved -0.3 s onto the bar", cuts[1]["note"])
         self.assertEqual(cuts[1]["reason"], "solo starts")
@@ -126,11 +131,13 @@ class PlaceCutsTest(unittest.TestCase):
         cuts, _ = self.place([{"time_s": 2.0, "camera": "cam1", "why": "a", "move": "in", "strength": "strong"},
                               {"time_s": 12.0, "camera": "cam2", "why": "b", "move": "left", "strength": "subtle"},
                               {"time_s": 22.0, "camera": "cam1", "why": "c", "move": "none", "strength": "strong"}])
-        self.assertEqual([c.get("move") for c in cuts], [{"kind": "in", "amount": 1.0}, {"kind": "left", "amount": 0.35}, None])
+        self.assertEqual([c.get("move") for c in cuts], [{"kind": "in", "amount": 1.0},
+                                                         {"kind": "left", "amount": 0.35}, None])
 
     def test_a_cut_on_a_hit_goes_to_the_beat_not_the_bar(self):
         cuts, _ = self.place([{"time_s": 2.0, "camera": "cam1", "why": "a"},
-                              {"time_s": 13.1, "land": "hit", "camera": "cam2", "why": "stab"},     # song 11.1; bars at 10, 12
+                              # song 11.1; bars at 10, 12
+                              {"time_s": 13.1, "land": "hit", "camera": "cam2", "why": "stab"},
                               {"time_s": 23.1, "land": "bar", "camera": "cam1", "why": "phrase"}])
         self.assertEqual([c["at_ns"] / S for c in cuts], [0, 11, 22])
 
@@ -145,7 +152,8 @@ class PlaceCutsTest(unittest.TestCase):
 
 class PromptsTest(unittest.TestCase):
     def test_placeholders_are_filled_and_unknown_ones_refused(self):
-        settings = ai_cut_prompts.validated_settings({"listen_direction": "Listen to {{song_name}} ({{ song_length }})."})
+        settings = ai_cut_prompts.validated_settings(
+            {"listen_direction": "Listen to {{song_name}} ({{ song_length }})."})
         prompts = ai_cut_prompts.prompts(settings, {"song_name": "First Light", "song_length": "12:00",
                                                     "bars": "1=0:00.2", "cameras": "| cam1 |"})
         self.assertTrue(prompts["listen"].startswith("Listen to First Light (12:00)."))
@@ -158,7 +166,8 @@ class PromptsTest(unittest.TestCase):
         level = ai_cut_prompts.generation_config(ai_cut_prompts.validated_settings({"thinking": "low"}), {})
         self.assertEqual(level["thinkingConfig"], {"thinkingLevel": "low"})
         budget = ai_cut_prompts.generation_config(
-            ai_cut_prompts.validated_settings({"model": "gemini-2.5-pro", "thinking": "minimal", "temperature": 0.4}), {})
+            ai_cut_prompts.validated_settings({"model": "gemini-2.5-pro", "thinking": "minimal", "temperature": 0.4}),
+            {})
         self.assertEqual((budget["thinkingConfig"], budget["temperature"]), ({"thinkingBudget": 128}, 0.4))
         plain = ai_cut_prompts.generation_config(ai_cut_prompts.validated_settings({}), {"type": "object"})
         self.assertNotIn("thinkingConfig", plain)
@@ -186,7 +195,8 @@ class PromptsTest(unittest.TestCase):
         def times(**camera_like):                          # the bounce starts 5 s before the video
             return ai_cut_prompts.picture_times(camera("x", **camera_like), [START, START + 120 * S], START - 5 * S)
         self.assertEqual(times(last=START + 60 * S), "only 0:05.0-1:05.0")
-        self.assertEqual(times(holes=[(START + 60 * S, START + 119 * S + S // 2)]), "only 0:05.0-1:05.0")   # a last frame
+        # a last frame
+        self.assertEqual(times(holes=[(START + 60 * S, START + 119 * S + S // 2)]), "only 0:05.0-1:05.0")
         self.assertEqual(times(holes=[(START + 20 * S, START + 40 * S)]), "only 0:05.0-0:25.0, 0:45.0-2:05.0")
         self.assertEqual(times(rough=[(START + 10 * S, START + 11 * S), (START + 14 * S, START + 15 * S)]),
                          "the whole video; stutters 0:15.0-0:20.0")
@@ -197,7 +207,8 @@ class ErrorsTest(unittest.TestCase):
     def test_credit_rate_and_key_are_told_apart(self):
         self.assertEqual(gemini.classify(429, "Your prepayment credits are depleted. Please go to AI Studio"), "credit")
         self.assertEqual(gemini.classify(429, "You exceeded your current quota, please check your plan and billing "
-                                              "details. Quota exceeded for metric: x, limit: 5. Please retry in 31s."), "rate")
+                                              "details. Quota exceeded for metric: x, limit: 5. Please retry in 31s."),
+                         "rate")
         self.assertEqual(gemini.classify(400, "API key not valid. Please pass a valid API key."), "key")
         self.assertEqual(gemini.classify(404, "models/gemini-9 is not found"), "model")
         self.assertEqual(gemini.classify(503, "The model is overloaded."), "busy")
@@ -244,12 +255,17 @@ class PricesTest(unittest.TestCase):
     def test_cached_input_is_cheaper(self):
         # The usage of a real run (20261209-080042, its listening).
         tokens = ai_cut.token_counts({
-            "promptTokenCount": 21550, "candidatesTokenCount": 5793, "cachedContentTokenCount": 19493, "thoughtsTokenCount": 7782,
-            "promptTokensDetails": [{"modality": "TEXT", "tokenCount": 4532}, {"modality": "AUDIO", "tokenCount": 17018}],
-            "cacheTokensDetails": [{"modality": "TEXT", "tokenCount": 4101}, {"modality": "AUDIO", "tokenCount": 15392}]})
-        self.assertEqual(tokens, {"text": 4532, "audio": 17018, "cached_text": 4101, "cached_audio": 15392, "output": 13575})
+            "promptTokenCount": 21550, "candidatesTokenCount": 5793, "cachedContentTokenCount": 19493,
+            "thoughtsTokenCount": 7782,
+            "promptTokensDetails": [{"modality": "TEXT", "tokenCount": 4532},
+                                    {"modality": "AUDIO", "tokenCount": 17018}],
+            "cacheTokensDetails": [{"modality": "TEXT", "tokenCount": 4101},
+                                   {"modality": "AUDIO", "tokenCount": 15392}]})
+        self.assertEqual(tokens, {"text": 4532, "audio": 17018, "cached_text": 4101, "cached_audio": 15392,
+                                  "output": 13575})
         # (2057 fresh + 19493 cached at 5 %) x 3 + 13575 output x 15, per million
-        self.assertAlmostEqual(ai_cut.cost_of(ai_cut.price_for(self.prices, "gemini-4-neon", "2026-12-25"), tokens), 0.21272, places=5)
+        self.assertAlmostEqual(ai_cut.cost_of(ai_cut.price_for(self.prices, "gemini-4-neon", "2026-12-25"), tokens),
+                               0.21272, places=5)
 
 
 class FakeGemini:
@@ -270,7 +286,8 @@ class FakeGemini:
         if isinstance(answer, Exception):
             raise answer
         usage = {"promptTokenCount": 25000, "candidatesTokenCount": 1000, "thoughtsTokenCount": 3000,
-                 "promptTokensDetails": [{"modality": "AUDIO", "tokenCount": 23000}, {"modality": "TEXT", "tokenCount": 2000}]}
+                 "promptTokensDetails": [{"modality": "AUDIO", "tokenCount": 23000},
+                                         {"modality": "TEXT", "tokenCount": 2000}]}
         return json.dumps(answer), usage, "STOP", model
 
 
@@ -284,7 +301,8 @@ class FakeEditor:
         return {"version": 1, "song": {"name": "First Light"}, "take_name": None, "range_ns": [START, START + 120 * S],
                 "edit": {"trim_ns": [10 * S, 110 * S], "dissolve_s": 0.3},
                 "bounce": {"start_ns": START, "duration_s": 120.0, "sync": {"drift_ppm": 0.0}},
-                "cameras": [camera("cam1", shot="wide", shows=["whole band"]), camera("cam2", shot="close", shows=["drums"])]}
+                "cameras": [camera("cam1", shot="wide", shows=["whole band"]),
+                            camera("cam2", shot="close", shows=["drums"])]}
 
     def bounce_files(self, take, song, version):
         return self.bounce, {"beats_s": [i * 0.5 for i in range(240)], "downbeats_s": [i * 2.0 for i in range(60)]}
@@ -356,22 +374,27 @@ class RunTest(unittest.TestCase):
         started = self.ai.start("20261127-192905", "track-1")
         again = ai_cut.AiCut(self.tmp, self.client, self.ai.editor, self.ai.prices_path)
         run = again.run_document("20261127-192905", "track-1", started["id"])
-        self.assertEqual((run["status"], run["error"]["message"]), ("error", "cut off: the hub restarted during the run"))
+        self.assertEqual((run["status"], run["error"]["message"]),
+                         ("error", "cut off: the hub restarted during the run"))
 
     def test_a_runs_own_direction_goes_into_the_edit_prompt_only(self):
         self.ai.start("20261127-192905", "track-1")
         self.ai.clock = lambda: 1_795_870_100.0
-        second = self.ai.start("20261127-192905", "track-1", extra="An even spread over the cameras, for {{song_name}}.")
+        second = self.ai.start("20261127-192905", "track-1",
+                               extra="An even spread over the cameras, for {{song_name}}.")
         run = self.ai.run_document("20261127-192905", "track-1", second["id"])
-        self.assertIn("THE NOTE FOR THIS CUT:\nAn even spread over the cameras, for First Light.", run["prompts"]["edit"])
+        self.assertIn("THE NOTE FOR THIS CUT:\nAn even spread over the cameras, for First Light.",
+                      run["prompts"]["edit"])
         self.assertLess(run["prompts"]["edit"].index("THE NOTE FOR THIS CUT:"), run["prompts"]["edit"].index("---"))
         self.assertNotIn("even spread", run["prompts"]["listen"])
         self.assertTrue(run["listening"]["reused_from"])               # the listening still fits
-        self.assertEqual(self.ai.runs("20261127-192905", "track-1")[0]["extra"], "An even spread over the cameras, for {{song_name}}.")
+        self.assertEqual(self.ai.runs("20261127-192905", "track-1")[0]["extra"],
+                         "An even spread over the cameras, for {{song_name}}.")
 
     def test_the_phone_hears_when_a_run_is_done_or_failed(self):
         sent = []
-        self.ai.notifier = type("FakeNotifier", (), {"send": lambda _, title, message, **kw: sent.append((title, message))})()
+        self.ai.notifier = type("FakeNotifier", (), {"send": lambda _, title, message,
+                                                     **kw: sent.append((title, message))})()
         self.ai.start("20261127-192905", "track-1")
         self.assertEqual(sent[0][0], "Smart cut done: First Light")
         self.assertIn("2 cuts", sent[0][1])

@@ -1,5 +1,7 @@
-"""The hub mic's recording as an edit's first audio (user, 2026-12-31): a new edit starts
-with it as version 1, so it can be edited, and even rendered, before there is a mix.
+"""The hub mic's recording as an edit's first audio (user, 2026-12-31).
+
+A new edit starts with it as version 1, so it can be edited, and even rendered, before there
+is a mix.
 
 The mic runs on its own clock (hundreds of ppm off: 0.3 s over an 8-minute take), so the
 recording can't be used as it is: the sound would drift away from the picture. This makes a
@@ -20,8 +22,11 @@ RATE = 48000
 
 
 def mic_clock(times_path, rate, block=BLOCK_SAMPLES):
-    """(t0_ns, a, b): hub seconds after t0_ns = a + b * mic seconds; the same straight line as
-    hub/ingest/audiosync.py's mic_clock. None when the recording is too short to tell."""
+    """How the mic's clock runs against the hub's: (t0_ns, a, b).
+
+    Hub seconds after t0_ns = a + b * mic seconds; the same straight line as
+    hub/ingest/audiosync.py's mic_clock. None when the recording is too short to tell.
+    """
     with open(times_path) as f:
         lines = [[int(value) for value in line.split()[:2]] for line in f if line.strip()]
     lines = lines[:-1]                                  # the last block is usually short
@@ -37,8 +42,10 @@ def mic_clock(times_path, rate, block=BLOCK_SAMPLES):
 
 
 def make(scratch_dir, target, ffmpeg="ffmpeg"):
-    """Write the recording at the hub clock's speed to `target` (a WAV). Returns its sync.json,
-    or None when the take has no (finished, long enough) hub mic recording."""
+    """Write the recording at the hub clock's speed to `target` (a WAV).
+
+    Returns its sync.json, or None when the take has no (finished, long enough) hub mic recording.
+    """
     recording = os.path.join(scratch_dir, "scratch.wav")
     try:
         with open(os.path.join(scratch_dir, "scratch.json")) as f:
@@ -50,7 +57,8 @@ def make(scratch_dir, target, ffmpeg="ffmpeg"):
         return None
     t0_ns, a, b = clock
     subprocess.run(["nice", "-n", "10", ffmpeg, "-nostdin", "-v", "error", "-y", "-i", recording,
-                    "-af", "asetrate=%d,aresample=%d" % (round(rate / b), RATE), "-c:a", "pcm_s16le", "-f", "wav", target],
+                    "-af", "asetrate=%d,aresample=%d" % (round(rate / b), RATE),
+                    "-c:a", "pcm_s16le", "-f", "wav", target],
                    check=True, capture_output=True, timeout=600)
     return {"bounce_start_ns": t0_ns + int(round((a - MIC_LATENCY_S) * NS_PER_SECOND)), "drift_ppm": 0,
             "anchor": SOURCE, "confidence": "high", "mic_ppm": round((b - 1) * 1e6, 1)}

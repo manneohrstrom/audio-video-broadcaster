@@ -1,5 +1,7 @@
-"""When everything queued on the hub should be done if the rig is left alone: the archive's
-"all done by" (user, 2026-12-08: one time at the top of the page, nothing more on the cards).
+"""When everything queued on the hub should be done if the rig is left alone.
+
+The archive's "all done by" (user, 2026-12-08: one time at the top of the page, nothing more on
+the cards).
 
 Pure arithmetic on what hub-ingest knows; ingest.py gathers the inputs. Everything hub-ingest
 does runs one thing at a time, in the order its tick takes them (syncs and beats, YouTube
@@ -17,7 +19,7 @@ edit renders 8.4 and 12 (two 11-minute YouTube videos), a story 11.4; uploads ~2
 import statistics
 
 DEFAULT_CACHE_RATES = {"thumbnails": 0.07, "proxy": 0.28, "motion": 0.03}
-DEFAULT_RENDER_RATES = {"edit": 10.0, "story": 11.0, "quick": 2.0}
+DEFAULT_RENDER_RATES = {"edit": 10.0, "story": 11.0}
 ITEM_OVERHEAD_S = 2.0          # starting ffmpeg, reading the file's start: per camera, per cache
 SYNC_S = 15.0                  # a bounce's sync: 3-11 s on the rig
 BEATS_S = 60.0                 # a bounce's beat analysis
@@ -35,6 +37,7 @@ def learn(rates, kind, seconds, video_s):
 
 
 def cache_seconds(rates, kind, video_s):
+    """How long making one camera's thumbnails, preview copy or movement readings should take."""
     return rates.get(kind, DEFAULT_CACHE_RATES[kind]) * (video_s or 0) + ITEM_OVERHEAD_S
 
 
@@ -43,7 +46,7 @@ def render_rates(jobs):
     seen = {}
     for job in jobs:
         if job.get("status") == "done" and job.get("render_s") and (job.get("length_s") or 0) > 0:
-            seen.setdefault(job.get("kind") or "quick", []).append(job["render_s"] / job["length_s"])
+            seen.setdefault(job.get("kind"), []).append(job["render_s"] / job["length_s"])
     return {kind: statistics.median(seen[kind][-5:]) if kind in seen else rate
             for kind, rate in DEFAULT_RENDER_RATES.items()}
 
@@ -79,7 +82,7 @@ def seconds_left(wait_s=0.0, syncs=0, beats=0, takes=(), renders=(), caches_s=0.
                 t += job["seconds"]
                 uploads_at.append((t, job["upload_bytes"]))
     waiting_for = {take_id for take_id, _ in takes}
-    for job in renders:                    # the rest: stories, quick mixes, videos for no channel
+    for job in renders:                    # the rest: stories, videos for no channel
         if job["youtube"] and (job["ready"] or job["take"] in waiting_for):
             continue
         t += job["seconds"]

@@ -23,12 +23,12 @@ export function stateFromProject(project) {
     cuts: cutsFromFile(edit.cuts),
     dissolveSeconds: edit.dissolve_s ?? 0.3,
     // One filter with a strength and any number of effects with a strength each, for the
-    // whole song (docs/editor-plan.md section 5). Definitions: looks.json.
+    // whole song (docs/editor.md, "Look"). Definitions: looks.json.
     look: { filter: "normal", filter_strength: 1, effects: {}, adjust: {}, ...(edit.look || {}) },
     // The border and logo on top of everything (brand/brand-border.png and brand-logo.png; the logo fades in): in the preview and the video.
     branding: edit.branding === true,
     brandingColour: edit.branding_colour || "#ffffff",
-    // The title sequence (docs/editor-plan.md section 5b; title/title-layout.js): the title,
+    // The title sequence (docs/editor.md, "Title sequence"; title/title-layout.js): the title,
     // its colour, the strip's title and the names under it, how long they stay (duration_s).
     // It runs from the video's start; start_s is kept in the file but no longer used.
     title: { on: false, text: songName, strip_title: "", lines: [], colour: "#f3ead8", start_s: 0, duration_s: 6, ...(edit.title || {}) },
@@ -47,7 +47,7 @@ export function stateFromProject(project) {
     // The song's YouTube channel (user, 2026-12-01): a channel id, null for no upload, or
     // undefined for a song from before channels (MakeVideo.js decides).
     youtubeChannel: "youtube_channel" in edit ? edit.youtube_channel : undefined,
-    // The smart cut run whose cut was last put in (docs/ai-cut-plan.md).
+    // The smart cut run whose cut was last put in (docs/smart-cut.md).
     aiRunId: edit.ai_run || null,
   };
 }
@@ -60,6 +60,7 @@ export function stateOf(store) {
   return Object.fromEntries(KEYS.map(key => [key, store[key]]));
 }
 
+/** Are the two states the same edit? */
 export function sameState(a, b) {
   return KEYS.every(key => a[key] === b[key] || JSON.stringify(a[key]) === JSON.stringify(b[key]));
 }

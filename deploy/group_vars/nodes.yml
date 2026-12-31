@@ -8,5 +8,5 @@ camnode_port: 8080
 # 1.5x the light of 1/50 s and still three whole 10 ms flicker periods (user, 2026-11-21).
 cam_shutter_us: 30000
 camnode_bitrate: 16000000
-# From spike S2 (docs/progress.md).
+# From spike S2 (docs/measurements.md).
 camnode_stop_signal: SIGINT

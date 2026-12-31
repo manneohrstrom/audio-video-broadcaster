@@ -1,4 +1,4 @@
-"""Hub mic scratch recording (Phase 4 Track A, docs/phase4-plan.md).
+"""Hub mic scratch recording (docs/design.md, "Time").
 
 During every take the hub records its USB mic, so the DAW bounce can later be placed
 in the take by matching audio against audio. The recording must be stamped against
@@ -54,6 +54,7 @@ def find_usb_mic(proc="/proc/asound"):
 
 
 def wav_header(data_bytes, rate, channels, bits=16):
+    """The 44 bytes that start a WAV file of this size and format."""
     block = channels * bits // 8
     return (b"RIFF" + struct.pack("<I", 36 + data_bytes) + b"WAVE" +
             b"fmt " + struct.pack("<IHHIIHH", 16, 1, channels, rate, rate * block, block, bits) +
@@ -75,6 +76,8 @@ def finish_wav(part, final, rate, channels):
 
 
 class Scratch:
+    """The hub mic: records each take's sound, with the times its blocks were read."""
+
     def __init__(self, cfg, root, log, clock_ns=time.time_ns, popen=subprocess.Popen, find_device=find_usb_mic,
                  run=subprocess.run):
         self.cfg = dict(DEFAULT_SCRATCH, **(cfg or {}))
@@ -89,6 +92,7 @@ class Scratch:
         self.recover()
 
     def device(self):
+        """The mic's ALSA device: the configured one, else the one found; None without a mic."""
         return self.cfg["device"] or self.find_device()
 
     def set_mixer(self, dev):
@@ -105,9 +109,11 @@ class Scratch:
         return problems
 
     def dir(self, take_id):
+        """The take's folder for the recording."""
         return os.path.join(self.root, take_id, "scratch")
 
     def status(self):
+        """Whether there is a mic and whether it records, for the hub page."""
         with self.lock:
             rec = self.thread is not None
             dev = self.device() if self.cfg["enabled"] else None
@@ -117,8 +123,11 @@ class Scratch:
                     "seconds": round(self.samples / self.cfg["rate"], 1) if rec else None, "error": self.error}
 
     def start(self, take_id):
-        """Start recording for a take. Never raises: hubd refuses REC without a mic, and stops
-        a start whose mic isn't recording; LIVE goes on without it."""
+        """Start recording for a take.
+
+        Never raises: hubd refuses REC without a mic, and stops a start whose mic isn't recording;
+        LIVE goes on without it.
+        """
         try:
             with self.lock:
                 if self.thread is not None or not self.cfg["enabled"]:

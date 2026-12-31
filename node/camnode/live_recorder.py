@@ -42,19 +42,23 @@ FRAME_MS = 1000 / 30
 CONNECT_FOR_S = 30
 MARK_EVERY = 30                 # frames
 USUAL_DELAY_MS = 70             # sensor to here, measured on cam1 and cam3 (2026-12-27)
-NAL_SLICE_IDR, NAL_SPS, NAL_PPS, NAL_STAP_A, NAL_FU_A = 5, 7, 8, 24, 28
+NAL_SLICE_IDR, NAL_SPS, NAL_STAP_A, NAL_FU_A = 5, 7, 24, 28
 
 
 class StreamEnded(Exception):
+    """The live server closed the stream, or stopped answering."""
+
     pass
 
 
 # ---------------------------------------------------------------- RTP: packets -> frames
 
 class Depacketizer:
-    """H.264 RTP payloads (RFC 6184) to whole frames. feed() returns (rtp time, is keyframe,
-    [NAL units]) when a frame is complete, else None. After a lost packet nothing comes out
-    until the next keyframe."""
+    """H.264 RTP payloads (RFC 6184) to whole frames.
+
+    feed() returns (rtp time, is keyframe, [NAL units]) when a frame is complete, else None. After a
+    lost packet nothing comes out until the next keyframe.
+    """
 
     def __init__(self):
         self.seq = None
@@ -63,9 +67,11 @@ class Depacketizer:
         self.lost_packets = 0
 
     def skip_to_key(self):
+        """Drop what is there and wait for the next key frame."""
         self.nals, self.fragment, self.waiting_for_key = [], None, True
 
     def feed(self, packet):
+        """Take in one RTP packet; returns the picture it completes, if it does."""
         marker, seq, stamp = packet[1] & 0x80, (packet[2] << 8) | packet[3], struct.unpack_from(">I", packet, 4)[0]
         if self.seq is not None and seq != (self.seq + 1) & 0xffff:
             self.lost_packets += (seq - self.seq - 1) & 0xffff
@@ -117,6 +123,7 @@ class Clock:
         self.fastest_ns = None              # the same, from the quickest frame to arrive
 
     def ms(self, stamp):
+        """The RTP timestamp in ms since the first one, its wrap-around undone."""
         if self.last is None:
             self.first = self.last = stamp
         else:
@@ -125,10 +132,12 @@ class Clock:
         return (self.last - self.first) * 1000 / CLOCK_HZ
 
     def arrived(self, ms, now_ns):
+        """Note when a picture came in: the fastest one bounds the clock until a report comes."""
         base = now_ns - int(ms * 1e6)
         self.fastest_ns = base if self.fastest_ns is None else min(self.fastest_ns, base)
 
     def report(self, ntp_seconds, ntp_fraction, stamp):
+        """Take in an RTCP sender report: the wall clock time of an RTP timestamp."""
         if self.last is None:
             return
         step = (stamp - self.last) & 0xffffffff
@@ -150,6 +159,8 @@ class Clock:
 # ---------------------------------------------------------------- RTSP (TCP, one H.264 track)
 
 class Rtsp:
+    """A small RTSP client that receives over the same TCP connection."""
+
     def __init__(self, url, timeout=5):
         self.url = url
         host = urllib.parse.urlsplit(url)
@@ -159,6 +170,7 @@ class Rtsp:
         self.cseq, self.session = 0, None
 
     def request(self, method, url=None, **headers):
+        """Send a request; returns its number."""
         self.cseq += 1
         lines = ["%s %s RTSP/1.0" % (method, url or self.url), "CSeq: %d" % self.cseq]
         if self.session:
@@ -168,6 +180,7 @@ class Rtsp:
         return self.cseq
 
     def answer(self):
+        """Read the answer to a request."""
         status = self.file.readline().split()
         head = {}
         while (line := self.file.readline().strip()):
@@ -226,6 +239,8 @@ class Rtsp:
 # ---------------------------------------------------------------- recording
 
 class Recorder:
+    """Writes the live stream to a take's files, as a viewer of the stream."""
+
     def __init__(self, out, url, reserve_gb):
         self.out, self.url, self.reserve_b = out, url, reserve_gb * 1e9
         self.frames = self.dropped = self.gaps = self.bytes = 0
@@ -237,6 +252,7 @@ class Recorder:
         self.stopping = threading.Event()
 
     def end(self, why, detail=None):
+        """End the recording; the first reason given is the one kept."""
         if self.ended is None:
             self.ended, self.detail = why, detail
         self.stopping.set()
@@ -266,6 +282,7 @@ class Recorder:
                 pass
 
     def count(self, ms, size):
+        """Count a picture, and the ones missing before it."""
         if self.last_ms is not None and ms - self.last_ms > 1.5 * FRAME_MS:
             self.gaps += 1
             self.dropped += round((ms - self.last_ms) / FRAME_MS) - 1
@@ -274,17 +291,20 @@ class Recorder:
         self.bytes += size
 
     def report(self):
+        """How the recording is going, for camnode."""
         return {"frames": self.frames, "dropped": self.dropped, "gaps": self.gaps, "bytes": self.bytes,
                 "first_frame_wallclock_ns": self.first_wallclock_ns(), "delay_ms": self.clock.delay_ms(),
                 "ended": self.ended, "detail": self.detail}
 
     def first_wallclock_ns(self):
+        """When the first picture was taken, as well as is known by now; or None."""
         known = self.clock.first_wallclock_ns()
         if known is not None or self.clock.fastest_ns is None:
             return known
         return self.clock.fastest_ns - int(USUAL_DELAY_MS * 1e6)    # stopped before the first report
 
     def save(self):
+        """Write recorder.json, from which camnode makes the manifest."""
         path = os.path.join(self.out, "recorder.json")
         with open(path + ".tmp", "w") as f:
             json.dump(dict(self.report(), reports_ns=self.clock.offsets_ns[:200]), f)
@@ -313,8 +333,11 @@ class Recorder:
             pass
 
     def connect(self):
-        """LIVE may only just be starting: the live server answers a moment before the camera's
-        stream is there (cam1 and cam4 recorded nothing, 2026-12-27), so keep asking."""
+        """Connect to the live server's stream, asking again until it is there.
+
+        LIVE may only just be starting: the live server answers a moment before the camera's stream
+        is there (cam1 and cam4 recorded nothing, 2026-12-27), so keep asking.
+        """
         until = time.monotonic() + CONNECT_FOR_S
         while not self.stopping.is_set():
             try:
@@ -327,6 +350,7 @@ class Recorder:
         return None, None
 
     def run(self):
+        """Record until the stream ends, the card is full or camnode says stop."""
         rtsp, params = self.connect()
         if rtsp is None:
             print(json.dumps(self.report()), flush=True)
@@ -367,6 +391,7 @@ class Recorder:
 
 
 def main():
+    """Record the stream named on the command line."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", required=True)
     parser.add_argument("--url", default="rtsp://127.0.0.1:8554/cam")

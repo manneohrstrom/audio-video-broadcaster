@@ -11,7 +11,8 @@ is as before: LIVE isn't recorded, and REC ends LIVE.
 An on-air take is an ordinary take with "on_air": the cameras record their live stream
 (camnode's /live/record/start), the phones their own full-quality capture beside the
 stream, the hub mic listens along. The cameras start up to a second apart (each at a
-keyframe) without the software sync; their clocks place every frame, as for the phones."""
+keyframe) without the software sync; their clocks place every frame, as for the phones.
+"""
 import json
 import os
 import time
@@ -21,8 +22,11 @@ SETTLE_S = 10            # after the start, before a camera without a recording 
 
 
 class Switch:
-    """The deck's "save live sessions to disk", kept in a file. On unless switched off, and
-    switched off only for one live session (user, 2026-12-27: "checked by default always")."""
+    """The deck's "save live sessions to disk", kept in a file.
+
+    On unless switched off, and switched off only for one live session (user, 2026-12-27: "checked
+    by default always").
+    """
 
     def __init__(self, path):
         self.path = path
@@ -33,6 +37,7 @@ class Switch:
             self.on = True
 
     def set(self, on):
+        """Turn it on or off, and remember it."""
         with open(self.path + ".tmp", "w") as f:
             json.dump({"on": bool(on)}, f)
         os.replace(self.path + ".tmp", self.path)
@@ -64,8 +69,10 @@ def why_stopped(status, take_id):
 
 
 def start(hub, take_id_of=lambda t: time.strftime("%Y%m%d-%H%M%S", time.localtime(t))):
-    """Start a take of what is on air now (hub.op_lock held). Raises ValueError when there is
-    nothing to record or no room; LIVE isn't touched either way."""
+    """Start a take of what is on air now (hub.op_lock held).
+
+    Raises ValueError when there is nothing to record or no room; LIVE isn't touched either way.
+    """
     hub.poll_once()
     with hub.lock:
         if hub.state != "idle":
@@ -113,7 +120,9 @@ def message(take):
 
 def check(hub):
     """Every poll during an on-air take: notice cameras whose recording ended by itself.
-    Returns True when nothing records any more, so the take should end."""
+
+    Returns True when nothing records any more, so the take should end.
+    """
     with hub.lock:
         take = hub.take
         if hub.state != "recording" or not (take or {}).get("on_air") or hub.clock() - take["recording_at"] < SETTLE_S:
@@ -129,7 +138,10 @@ def check(hub):
 
 
 def out_of_room(budget, elapsed_s):
-    """The hub's card is what every camera of the take needs; a camera's own full card only
-    ends that camera's recording (camnode does it)."""
+    """Is there too little room left on the hub's card to go on recording LIVE?
+
+    The hub's card is what every camera of the take needs; a camera's own full card only ends that
+    camera's recording (camnode does it).
+    """
     room = (budget.get("per") or {}).get("hub")
     return room is not None and room <= elapsed_s

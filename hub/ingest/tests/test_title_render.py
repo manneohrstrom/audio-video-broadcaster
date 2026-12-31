@@ -1,5 +1,7 @@
 """The title sequence in the render (title_render.py) through the real encoder command.
-Needs Pillow (python3-pil on the hub; skipped where it's missing)."""
+
+Needs Pillow (python3-pil on the hub; skipped where it's missing).
+"""
 import os
 import shutil
 import subprocess
@@ -22,17 +24,21 @@ try:
 except ImportError:
     HAS_PILLOW = False
 
-TITLE = {"on": True, "text": "Blue in Green", "strip_title": "Live at Brockley", "lines": ["Anna Berg: piano", "100% Ben's bass, \"live\""],
+TITLE = {"on": True, "text": "Blue in Green", "strip_title": "Live at Brockley",
+         "lines": ["Anna Berg: piano", "100% Ben's bass, \"live\""],
          "colour": "#e8b15a", "start_s": 0, "duration_s": 3.0}
 FPS = 30
 
 
 def render_frames(seconds, title, folder, wanted_s):
-    """A grey picture through the encoder with this title (no look); the frames at the times
-    in `wanted_s` back as uint8 RGB (only those: the hub has 1 GB)."""
+    """A grey picture through the encoder with this title (no look).
+
+    The frames at the times in `wanted_s` back as uint8 RGB (only those: the hub has 1 GB).
+    """
     count = int(seconds * FPS)
     bounce = os.path.join(folder, "bounce.wav")
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", str(seconds), bounce],
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t",
+                    str(seconds), bounce],
                    check=True)
     out = os.path.join(folder, "title.mp4")
     command = edit_render.encoder_command(bounce, 0.0, count, out, {}, folder, preset="ultrafast", crf="8",
@@ -103,8 +109,10 @@ class TitleSequenceTest(unittest.TestCase):
 @unittest.skipUnless(HAS_PILLOW, "no Pillow here")
 class StripTest(unittest.TestCase):
     def test_the_people_are_lighter_than_the_strip_title(self):
-        """The same words as the strip's title (Outfit Bold) and as a person (Outfit Regular):
-        the person's row has clearly less ink, and sits a line plus the gap lower."""
+        """The person's row has clearly less ink than the title's, and sits a line plus the gap lower.
+
+        The same words as the strip's title (Outfit Bold) and as a person (Outfit Regular).
+        """
         bold = title_render.Letters(FONTS)
         people = title_render.Letters(FONTS, title_render.PEOPLE_FONT)
         rows = [("Anna Berg piano", True), ("Anna Berg piano", False)]
@@ -127,15 +135,20 @@ def has_raqm():
 @unittest.skipUnless(has_raqm(), "no raqm (HarfBuzz) in this Pillow: the hub has it")
 class ElasticShapingTest(unittest.TestCase):
     def test_brockley_live_uses_the_alternates(self):
-        """Elastic's look is its contextual alternates: shaped, "Brockley Live" is wider than
-        the plain letters (627 against 561 px at 83 px) and its card is drawn shaped."""
+        """Elastic's look is its contextual alternates.
+
+        Shaped, "Brockley Live" is wider than the plain letters (627 against 561 px at 83 px) and
+        its card is drawn shaped.
+        """
         shaped = title_render.Letters(FONTS, title_render.BRAND_FONT, shaped=True)
         plain = title_render.Letters(FONTS, title_render.BRAND_FONT)
         self.assertTrue(shaped.shaped)
         width = shaped.text_width(title_render.BRAND_TEXT, title_render.CARD_SIZE)
-        plain_width = title_render.letter_positions(title_render.BRAND_TEXT, title_render.CARD_SIZE, 0, plain.advance)[1]
+        plain_width = title_render.letter_positions(title_render.BRAND_TEXT, title_render.CARD_SIZE, 0,
+                                                    plain.advance)[1]
         self.assertGreater(width, plain_width + 30)
-        image, x, _ = title_render.card_image(shaped, title_render.BRAND_TEXT, title_render.CREAM, 0, title_render.BRAND_CAP_HEIGHT)
+        image, x, _ = title_render.card_image(shaped, title_render.BRAND_TEXT, title_render.CREAM, 0,
+                                              title_render.BRAND_CAP_HEIGHT)
         columns = np.where(np.asarray(image)[:, :, 3].max(axis=0) > 128)[0]
         self.assertAlmostEqual(columns[-1] - columns[0], width, delta=12)
         self.assertAlmostEqual(x + (columns[0] + columns[-1]) / 2, W / 2, delta=8)

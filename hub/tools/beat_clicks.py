@@ -1,5 +1,9 @@
-"""Hear the beat finder: the song with a click on every beat it found (higher on the first
-beat of each bar), to judge by ear whether beats.py follows the band.
+"""Hear the beat finder: the song with a click on every beat it found.
+
+Run on the Mac: python3 beat_clicks.py <song> <beats.json> <out.wav> [from_s] [to_s]
+
+The click is higher on the first beat of each bar; to judge by ear whether beats.py follows the
+band.
 
 Run on the Mac: python3 beat_clicks.py <song> <beats.json> <out.wav> [from_s] [to_s]
 
@@ -21,6 +25,7 @@ def click(freq_hz, seconds=0.03, level=0.5):
 
 
 def main(song, beats_path, out_path, start_s=0.0, end_s=None):
+    """Write the song with a click on each beat to out_path."""
     beats = json.load(open(beats_path))
     command = ["ffmpeg", "-nostdin", "-v", "error", "-ss", str(start_s)]
     if end_s is not None:

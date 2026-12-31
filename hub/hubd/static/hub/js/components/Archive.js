@@ -4,7 +4,7 @@
 // the edit as it is now and everything that happened to it, newest first (SongHistory.js;
 // user, 2026-12-31).
 //
-// The list follows the STUDIO drive (docs/stick-db-plan.md): takes on another drive are
+// The list follows the STUDIO drive (docs/design.md, "The drive is the record"): takes on another drive are
 // only counted; while the drive is out, its takes stay listed, greyed.
 import { useState } from "preact/hooks";
 import { html } from "shared/html.js";

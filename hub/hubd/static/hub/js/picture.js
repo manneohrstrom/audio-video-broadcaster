@@ -1,4 +1,4 @@
-// The Pis' picture (docs/colour-plan.md, user 2026-11-28): one gain and one pair of colour
+// The Pis' picture (docs/colour.md, user 2026-11-28): one gain and one pair of colour
 // gains for all four, set by eye on the cameras view against the phones. The sliders work in
 // stops (powers of two), so a step looks the same size wherever the slider is:
 //

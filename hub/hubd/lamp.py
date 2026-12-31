@@ -1,4 +1,4 @@
-"""Recording light (Phase 4 C1, docs/phase4-plan.md): a smart bulb that shows the rig state.
+"""Recording light (docs/runbook.md): a smart bulb that shows the rig state.
 
 hubd owns it. A background thread works out the "look" from the rig state about once a
 second and sends it to the bulb when it changes, and again every refresh_s anyway, so the
@@ -55,6 +55,7 @@ DEFAULT_LAMP = {
 
 
 def merge_config(user):
+    """The defaults with the user's lamp settings over them, look by look."""
     cfg = json.loads(json.dumps(DEFAULT_LAMP))
     user = dict(user or {})
     looks = user.pop("looks", {})
@@ -67,8 +68,11 @@ def merge_config(user):
 # ------------------------------------------------------------------ deciding the look
 
 class RigLight:
-    """Turns rig inputs into a look name and a reason. Pure apart from the memory it
-    needs: when ingest finished, the dropped-frame count, and one-off alerts."""
+    """Turns rig inputs into a look name and a reason.
+
+    Pure apart from the memory it needs: when ingest finished, the dropped-frame count, and one-off
+    alerts.
+    """
 
     def __init__(self, cfg, clock=time.monotonic):
         self.cfg, self.clock = cfg, clock
@@ -80,15 +84,20 @@ class RigLight:
         self.take_id, self.dropped = None, 0
 
     def alert(self, why, seconds=None):
+        """Show the alert look for a while."""
         self.alert_until = self.clock() + (seconds or self.cfg["alert_s"])
         self.alert_why = why
 
     def preview(self, look, seconds):
+        """Show this look for some seconds, whatever the rig is doing."""
         self.preview_look, self.preview_until = look, self.clock() + seconds
 
     def decide(self, rig, ingest):
-        """rig: {"state", "nodes": {name: status-or-None}, "take_id"}; ingest: hub-ingest's
-        state.json (or {}). Returns (look, reason)."""
+        """What the lamp should show: (look, reason).
+
+        rig: {"state", "nodes": {name: status-or-None}, "take_id"}; ingest: hub-ingest's state.json
+        (or {}).
+        """
         now = self.clock()
         if now < self.preview_until:
             return self.preview_look, "preview"
@@ -146,7 +155,9 @@ class RigLight:
 
 def frame(look, now):
     """What the bulb should show at this moment for a look: (rgb, dim, fade_s).
-    Flashing and pulsing alternate between two frames every period_s."""
+
+    Flashing and pulsing alternate between two frames every period_s.
+    """
     rgb, dim = list(look.get("rgb", [0, 0, 0])), int(look.get("dim", 0))
     period = float(look.get("period_s", 1.0))
     phase = int(now / period) % 2 if (look.get("flash") or look.get("pulse")) else 0
@@ -165,15 +176,18 @@ def _open(req, timeout):
 
 
 class Tasmota:
-    """Tasmota HTTP API. Backlog0 runs the commands without the 200 ms gap between them.
-    Color2 sets the colour without touching the dimmer; Dimmer 0 switches the bulb off and
-    any Dimmer > 0 switches it back on. Fade/Speed make the pulse smooth (Speed is in
-    half-seconds: Speed 4 = about 2 s)."""
+    """Tasmota HTTP API.
+
+    Backlog0 runs the commands without the 200 ms gap between them. Color2 sets the colour without
+    touching the dimmer; Dimmer 0 switches the bulb off and any Dimmer > 0 switches it back on.
+    Fade/Speed make the pulse smooth (Speed is in half-seconds: Speed 4 = about 2 s).
+    """
 
     def __init__(self, cfg, opener=_open):
         self.cfg, self.opener = cfg, opener
 
     def url(self, rgb, dim, fade_s):
+        """The request that sets the lamp's colour, brightness and fade."""
         if fade_s > 0:
             fade = "Fade 1; Speed %d" % max(1, min(40, round(fade_s * 2)))
         else:
@@ -185,6 +199,7 @@ class Tasmota:
         return "http://%s/cm?%s" % (self.cfg["address"], urllib.parse.urlencode(q))
 
     def send(self, rgb, dim, fade_s):
+        """Set the lamp; raises OSError when it doesn't answer as a Tasmota does."""
         out = self.opener(self.url(rgb, dim, fade_s), self.cfg["timeout_s"])
         try:
             reply = json.loads(out or b"{}")
@@ -195,8 +210,10 @@ class Tasmota:
 
 
 class ESPHome:
-    """ESPHome web_server REST API (needs `web_server:` in the bulb's YAML; LocalBytes
-    images normally have it). brightness is 0-255, transition in seconds."""
+    """ESPHome web_server REST API (needs `web_server:` in the bulb's YAML; LocalBytes images normally have it).
+
+    brightness is 0-255, transition in seconds.
+    """
 
     def __init__(self, cfg, opener=_open):
         if not cfg.get("light_id"):
@@ -204,6 +221,7 @@ class ESPHome:
         self.cfg, self.opener = cfg, opener
 
     def request(self, rgb, dim, fade_s):
+        """The request that sets the lamp's colour, brightness and fade."""
         base = "http://%s/light/%s/" % (self.cfg["address"], urllib.parse.quote(self.cfg["light_id"]))
         if dim <= 0:
             url = base + "turn_off?" + urllib.parse.urlencode({"transition": fade_s})
@@ -214,18 +232,23 @@ class ESPHome:
         return urllib.request.Request(url, method="POST", data=b"")
 
     def send(self, rgb, dim, fade_s):
+        """Set the lamp."""
         self.opener(self.request(rgb, dim, fade_s), self.cfg["timeout_s"])
 
 
 class LogOnly:
+    """A lamp that isn't there: what it would show goes to the log."""
+
     def __init__(self, cfg, log):
         self.log = log
 
     def send(self, rgb, dim, fade_s):
+        """Log what the lamp would show."""
         self.log("lamp (dry run): rgb %s dim %d fade %.1fs" % (rgb, dim, fade_s))
 
 
 def make_driver(cfg, log, opener=_open):
+    """The driver for the configured lamp type; None without one."""
     t = cfg.get("type")
     if t == "tasmota":
         return Tasmota(cfg, opener)
@@ -256,6 +279,7 @@ class Lamp:
 
     @property
     def enabled(self):
+        """Is a lamp configured?"""
         return self.driver is not None
 
     def poke(self):
@@ -263,11 +287,13 @@ class Lamp:
         self.wake.set()
 
     def alert(self, why):
+        """Show the alert look now."""
         with self.lock:
             self.light.alert(why)
         self.wake.set()
 
     def preview(self, look, seconds=5.0):
+        """Show a look for some seconds (at most 60); returns the status."""
         if look not in self.cfg["looks"]:
             raise ValueError("unknown look %r; one of %s" % (look, ", ".join(sorted(self.cfg["looks"]))))
         with self.lock:
@@ -276,6 +302,7 @@ class Lamp:
         return self.status()
 
     def status(self):
+        """What the lamp shows, why, and whether it can be reached."""
         return {"enabled": self.enabled, "type": self.cfg.get("type"), "address": self.cfg.get("address"),
                 "look": self.look, "reason": self.reason, "reachable": self.enabled and self.error is None,
                 "error": self.error}
@@ -307,6 +334,7 @@ class Lamp:
         self.error, self.sent, self.sent_at = None, fr, now
 
     def run(self, stop):
+        """Keep the lamp as the rig is, until stop is set."""
         if not self.enabled:
             return
         self.log("lamp: %s at %s" % (self.cfg["type"], self.cfg.get("address")))

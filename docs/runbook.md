@@ -25,7 +25,7 @@ For a new camera spot, or after moving one. Steps 1-4 show on the camera's card 
 - **The look:** the editor's filters and effects, each with a strength. (Not Beat pulse and Denoise: they need the song or the final render.)
 - **The hub runs the show:** the show view can be closed. A camera that stops sending is replaced after 5-10 s. STOP ends LIVE and the screens go black, with the logo.
 - **Phones as cameras:** LIVE starts every ready phone too, tripod and handheld. Use 5 GHz Wi-Fi. The monitor shows what each sends and whether Wi-Fi or the phone holds it back; a broken connection is made again by itself. A tripod phone locks its exposure for LIVE as for a take.
-- **Save live sessions to disk** (2026-12-27): on by default, under the big keys on the deck. Untick it before going live to skip one session; it's on again after that. LIVE is then also a take: the Pis keep what they send (at 7.5 Mbit/s instead of 5), the phones record in full quality beside their stream, and the hub mic listens along. STOP ends LIVE and the take, and the take then comes in like any other. The LIVE key says whether it's saving. LIVE comes first: a camera that runs out of space, or a phone that can't do both, stops recording and stays on air (the page says which), and when the hub's card is full the take ends and LIVE goes on. A phone sends nothing but its stream while on air (uploading beside it ruined the picture), so its recording stays on the phone until LIVE is off: about 7 GB an hour; when the phone can't store any more it stops recording and stays live. (Chrome doesn't tell the page how much room is really left: it always says about 10.7 GB, so check the phone's own storage before a long session.) After LIVE, the upload arrow with a bar (deck, monitor, archive and the phone's own screen) shows each phone sending: leave them on, with the camera page open, until it's gone.
+- **Save live sessions to disk:** on by default, under the big keys on the deck. Untick it before going live to skip one session; it's on again after that. LIVE is then also a take: the Pis keep what they send (at 7.5 Mbit/s instead of 5), the phones record in full quality beside their stream, and the hub mic listens along. STOP ends LIVE and the take, and the take then comes in like any other. The LIVE key says whether it's saving. LIVE comes first: a camera that runs out of space, or a phone that can't do both, stops recording and stays on air (the page says which), and when the hub's card is full the take ends and LIVE goes on. A phone sends nothing but its stream while on air (uploading beside it ruined the picture), so its recording stays on the phone until LIVE is off: about 7 GB an hour; when the phone can't store any more it stops recording and stays live. (Chrome doesn't tell the page how much room is really left: it always says about 10.7 GB, so check the phone's own storage before a long session.) After LIVE, the upload arrow with a bar (deck, monitor, archive and the phone's own screen) shows each phone sending: leave them on, with the camera page open, until it's gone.
   - "phone gone": open its camera page again and it sends the rest, also after a crash or a restart.
   - "the rest is no longer on the phone": it's lost. A nearly full phone can do that: Chrome cleared three takes from a Pixel 9a at 98 % full. The page now asks Chrome to protect them, and the hub page warns when Chrome refuses, but keep some space free on the phones.
 - No picture on any screen, or from any phone: on the hub, `systemctl status mediamtx` and `journalctl -u mediamtx -n 30`.
@@ -36,7 +36,7 @@ For a new camera spot, or after moving one. Steps 1-4 show on the camera's card 
 - **Eject before unplugging:** "eject drive" in the archive, then wait for "Drive ejected: safe to unplug". The hub only mounts the drive while it reads or writes, but Eject also flushes and powers the port down.
 - **On the Mac:** eject it in Finder before unplugging.
 - **"drive needs repair (fsck)" on the hub page** (after it was pulled out mid-write, or not ejected on the Mac): plug it into the Mac, Disk Utility → select the STUDIO volume → **First Aid**, then eject and plug it back into the hub. Ingest redoes whatever it was writing; a leftover `*.part` file is an unfinished copy and can be ignored.
-- **The drive is the record** (`docs/stick-db-plan.md`): to delete a take, press **delete take** in the archive, or delete its folder on the drive on the Mac. Within about 10 minutes of the drive being back in the hub, the take is gone from the page and the hub's caches. The hub page lists what's on the plugged-in drive; "N takes on another drive" counts takes ingested to a different drive; with the drive on the Mac, its takes are greyed out. The editor's working cut is saved to `edits/<song>/working-edit.json` about 2 minutes after the last change.
+- **The drive is the record** ([design](design.md#the-drive-is-the-record)): to delete a take, press **delete take** in the archive, or delete its folder on the drive on the Mac. Within about 10 minutes of the drive being back in the hub, the take is gone from the page and the hub's caches. The hub page lists what's on the plugged-in drive; "N takes on another drive" counts takes ingested to a different drive; with the drive on the Mac, its takes are greyed out. The editor's working cut is saved to `edits/<song>/working-edit.json` about 2 minutes after the last change.
 - **Delete an edit** with the bin under its table: its audio, cut, checkpoints and videos go from the hub and the drive (refused while something is being made for it); the take and its other edits stay.
 - The hub deletes from the drive only on **delete take** and **delete edit**. Free space is shown on the hub page (last reading while plugged in) with how many hours of takes still fit.
 
@@ -72,7 +72,7 @@ Once per phone, on top of the steps above:
 1. Android Settings → Developer options → **Stay awake** (screen never sleeps while charging). Developer options: Settings → About phone → tap Build number 7 times.
 2. Pixel: Settings → Battery → **Adaptive charging / charging optimisation** on (keeps it from sitting at 100 % for hours).
 3. Scan the **Tripod** QR code on the hub page (📱 Use a phone as a camera), or open `http://studio-hub.local/phone/tripod`. Tap the screen and allow the camera (**Allow while using the app**, not only this time).
-4. Chrome menu ⋮ → **Add to Home screen** / **Install app** (works, user 2026-11-21). Opened from that icon, the page is full screen and landscape by itself: no touch at all.
+4. Chrome menu ⋮ → **Add to Home screen** / **Install app**. Opened from that icon, the page is full screen and landscape by itself: no touch at all.
 
 Then on the hub page, Monitor: give it a name with the pencil ("Left wide"). If you can't tell the phones apart, **identify** flashes that phone's screen white with its name for a few seconds.
 
@@ -106,9 +106,18 @@ The editor opens with **open** on "Latest changes", the first row of an edit in 
 
 Without it the video window shows enlarged strip thumbnails and says so.
 
+## Updating the software
+
+From the Mac, with the rig idle: [deploy/README.md](../deploy/README.md) has the commands. The playbook refuses while a take or LIVE is running; don't force it.
+
+- Restarting `hub-ingest` in the middle of a step counts as one failure of that step (after three, it gives up on that camera's recording), and an interrupted video starts over. So wait for a quiet moment.
+- After an update, ingest waits its 30 quiet minutes again. Press **ingest now** to carry on.
+- Updates copy files but rarely delete old ones, so a removed page can linger in `/opt/hubd/static`.
+- `/tmp` on the hub is memory, about 500 MB. Clean up after tests there.
+
 ## Recording light (smart bulb)
 
-hubd drives a LocalBytes RGB bulb from the rig state (`hub/hubd/lamp.py`, Phase 4 C1): off when nothing is happening (ready; user, 2026-11-16), amber arming, red recording (at 85 %, breathing slowly; user, 2026-11-20), blue live, pulsing purple ingest running (user, 2026-11-16), off again when ingest is done (the purple "safe to eject" look is switched off; user, 2026-11-16), flashing red error (camera offline, REC failed, new dropped frames, drive full or needing repair). The bulb is only ever told what to show; if it's off or unreachable, hubd logs it once and carries on.
+hubd drives a LocalBytes RGB bulb from the rig state (`hub/hubd/lamp.py`): off when nothing is happening, amber arming, red recording (at 85 %, breathing slowly), blue live, pulsing purple ingest running, off again when ingest is done, flashing red error (camera offline, REC failed, new dropped frames, drive full or needing repair). The bulb is only ever told what to show; if it's off or unreachable, hubd logs it once and carries on.
 
 Setting it up (once):
 1. Join the bulb to the studio Wi-Fi (its own setup AP: Tasmota `tasmota-XXXX`, ESPHome a captive portal), then open `http://<bulb-ip>/` to see which firmware it runs.
@@ -121,10 +130,10 @@ Dry run without a bulb: `type: log` writes what it would send to the hubd journa
 
 ## Phone notifications (ntfy)
 
-The hub sends a notification to your phone through [ntfy](https://ntfy.sh) (user, 2026-12-09; `hub/hubd/notify.py`, texts in `hub/ingest/notices.py`):
+The hub sends a notification to your phone through [ntfy](https://ntfy.sh) (`hub/hubd/notify.py`, texts in `hub/ingest/notices.py`):
 
 - **Session ready:** one message when a round of ingest has done all it can: the takes now ready to edit (cameras, length, rough sections), cameras whose ingest failed, and phones still holding part of a take. A failure is said once, not every round.
-- **Video, story or quick mix ready** (or failed), and whether it goes on to YouTube.
+- **Video or story ready** (or failed), and whether it goes on to YouTube.
 - **On YouTube** (tap: opens it in YouTube Studio), **YouTube upload failed**, and **YouTube needs a new sign-in** (once). Retries and quota waits stay quiet.
 - **Smart cut done** (cuts, cost) or **failed**.
 - **STUDIO drive nearly full:** below 30 GB free (`notify_drive_free_gb` in `/etc/hubd/ingest.json`), once until it's above 35 GB again.

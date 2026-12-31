@@ -1,4 +1,4 @@
-# One-time per host: passwordless sudo for `studio` (Phase 2 decision 1).
+# One-time per host: passwordless sudo for `studio`.
 # Run once with the studio password:  .venv/bin/ansible-playbook bootstrap.yml -K
 # After this, site.yml runs unattended.
 - name: Passwordless sudo for studio

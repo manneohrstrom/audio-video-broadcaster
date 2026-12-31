@@ -1,4 +1,6 @@
-"""When a camera has a picture (docs/ai-cut-plan.md, "Cameras with gaps"). Standard library only.
+"""When a camera has a picture (docs/smart-cut.md, "Cameras with gaps").
+
+Standard library only.
 
 A camera can have two kinds of gaps in its frames, and they are treated differently:
 
@@ -22,8 +24,10 @@ def holes_ns(gaps, first_frame_ns):
 
 
 def without(sections, holes):
-    """The sections less the holes (both [[start, end], ...], the holes in order): what is left
-    of a rough section that has a hole in it. Pieces of a few frames are dropped."""
+    """The sections less the holes: what is left of a rough section that has a hole in it.
+
+    Both are [[start, end], ...], the holes in order. Pieces of a few frames are dropped.
+    """
     left = []
     for start, end in sections:
         for hole_start, hole_end in holes:
@@ -38,8 +42,11 @@ def without(sections, holes):
 
 
 def spans_ns(camera):
-    """[[start, end], ...]: where the camera has a picture. A last frame or two on the far side of
-    a hole is no use to a shot, so anything shorter than HOLE_S is left out."""
+    """[[start, end], ...]: where the camera has a picture.
+
+    A last frame or two on the far side of a hole is no use to a shot, so anything shorter than
+    HOLE_S is left out.
+    """
     spans, start = [], camera["first_frame_ns"]
     for hole_start, hole_end in camera.get("holes_ns") or []:
         spans.append([start, hole_start])

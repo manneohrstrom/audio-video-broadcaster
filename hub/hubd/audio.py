@@ -1,4 +1,4 @@
-"""Bounce uploads: songs and versions per take (Phase 4 Track A, docs/phase4-plan.md).
+"""Bounce uploads: songs and versions per take (docs/design.md, "Time").
 
 On the pages a song is called an edit (user, 2026-12-31); here, in files and in URLs it is
 still a song.
@@ -47,19 +47,25 @@ MAX_PIECE = 16 << 20
 
 
 class AudioError(ValueError):
+    """A request about songs or bounces that can't be done, said so the page can show it."""
+
     pass
 
 
 class Busy(Exception):
+    """A take or live session is running, so the upload has to wait."""
+
     pass
 
 
 def slug(name):
+    """The name as an id for files and URLs: lower case, a-z, 0-9 and hyphens, at most 40 long."""
     s = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
     return s[:40] or "track"
 
 
 def safe_filename(name):
+    """The uploaded file's name made safe for the drive; refuses anything that isn't audio."""
     base = os.path.basename(name or "")
     stem, ext = os.path.splitext(base)
     if ext.lower() not in AUDIO_EXT:
@@ -69,6 +75,7 @@ def safe_filename(name):
 
 
 def write_json(path, obj):
+    """Write the file in one step, on the card before it replaces the old one."""
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
         json.dump(obj, f, indent=1)
@@ -95,7 +102,10 @@ def probe(path, ffprobe="ffprobe"):
 
 
 class Audio:
-    def __init__(self, root, takes, busy, clock=time.time, ffprobe="ffprobe", free_bytes=None, ffmpeg="ffmpeg", log=None):
+    """The songs (edits) of each take and their bounces: uploads in pieces, versions, the chosen one."""
+
+    def __init__(self, root, takes, busy, clock=time.time, ffprobe="ffprobe", free_bytes=None, ffmpeg="ffmpeg",
+                 log=None):
         """takes(): take ids that exist; busy(): True while a take or live session runs."""
         self.root, self.takes, self.busy, self.clock, self.ffprobe = root, takes, busy, clock, ffprobe
         self.free_bytes = free_bytes or (lambda: os.statvfs(root).f_bavail * os.statvfs(root).f_frsize)
@@ -105,6 +115,7 @@ class Audio:
 
     # -- paths and the song list
     def take_dir(self, take):
+        """The take's audio folder; refuses a take the hub doesn't know."""
         if not TAKE.match(take or ""):
             raise AudioError("bad take id")
         if take not in self.takes():
@@ -153,6 +164,7 @@ class Audio:
         return doc
 
     def new_song(self, take, name=None):
+        """Add a song (an edit on the pages) to the take; without a name it's the next free "Edit N"."""
         with self.lock:
             doc = self._load(take)
             taken = {s["name"].lower() for s in doc["songs"]}
@@ -200,7 +212,8 @@ class Audio:
                 h.update(b)
         os.replace(path + ".part", path)
         v = dict(info, version=1, filename=hub_mic.FILE_NAME, original_name=hub_mic.FILE_NAME, source=hub_mic.SOURCE,
-                 bytes=os.path.getsize(path), started=started, finished=self.clock(), sha256=h.hexdigest(), complete=True)
+                 bytes=os.path.getsize(path), started=started, finished=self.clock(), sha256=h.hexdigest(),
+                 complete=True)
         write_json(os.path.join(folder, "sync.json"), sync)
         write_json(os.path.join(folder, "version.json"), dict(v, take_id=take, song=song))
         with self.lock:
@@ -223,9 +236,12 @@ class Audio:
             return found
 
     def delete_song(self, take, song):
-        """Take a song (an edit on the pages) off the list, for good (user, 2026-12-31). hub-ingest reads "deleted"
-        and removes its files from the hub and the drive (ingest.clean_deleted_songs); the id
-        stays there, so that no later song finds this one's files, videos or uploads."""
+        """Take a song (an edit on the pages) off the list, for good (user, 2026-12-31).
+
+        hub-ingest reads "deleted" and removes its files from the hub and the drive
+        (ingest.clean_deleted_songs); the id stays there, so that no later song finds this one's
+        files, videos or uploads.
+        """
         with self.lock:
             doc = self._load(take)
             found = self._song(doc, song)
@@ -237,6 +253,7 @@ class Audio:
         return {"take": take, "deleted": song}
 
     def new_version(self, take, song, filename, size):
+        """Start the upload of a bounce: a new version of the song, not complete yet."""
         if not isinstance(size, int) or not 0 < size <= MAX_BYTES:
             raise AudioError("file size missing or over %d GB" % (MAX_BYTES >> 30))
         fn = safe_filename(filename)
@@ -264,6 +281,7 @@ class Audio:
         raise AudioError("no version %d" % version)
 
     def put(self, take, song, version, offset, read, length):
+        """Store one piece of an upload at its offset; says how much has arrived."""
         if self.busy():
             raise Busy("a take or live session is running: upload waits")
         if not 0 < length <= MAX_PIECE:
@@ -290,6 +308,7 @@ class Audio:
         return {"received": have + length}
 
     def finish(self, take, song, version):
+        """Check the uploaded file and make the version complete."""
         d = self._vdir(take, song, version)
         with self.lock:
             doc = self._load(take)
@@ -315,6 +334,7 @@ class Audio:
             return v
 
     def choose(self, take, song, version):
+        """Make this version (or None) the song's chosen one."""
         with self.lock:
             doc = self._load(take)
             s = self._song(doc, song)
@@ -325,6 +345,7 @@ class Audio:
             return s
 
     def version_info(self, take, song, version):
+        """The version's record, plus whether it has been synced."""
         v = dict(self._version(self._load(take), song, version))
         v["synced"] = os.path.exists(os.path.join(self._vdir(take, song, version), "sync.json"))
         return v
@@ -347,10 +368,12 @@ class Audio:
         return {"state": None}
 
     def summary(self, take, on_drive=(), renders=None, syncs=None, videos=None):
-        """Short form for the take list. on_drive: relative paths hub-ingest has copied;
-        renders, syncs: hub-ingest's render and sync jobs of this take, keyed "<song>/v<N>"
-        (the editor's video renders: "<song>:edit", its stories: "<song>:story");
-        videos: {song: [video versions and stories]}."""
+        """Short form for the take list.
+
+        on_drive: relative paths hub-ingest has copied; renders: hub-ingest's render to show for each
+        song, keyed "<song>:edit" (its video) and "<song>:story"; syncs: its sync jobs, keyed
+        "<song>/v<N>"; videos: {song: [video versions and stories]}.
+        """
         renders, syncs, videos = renders or {}, syncs or {}, videos or {}
         out = {}
         if os.path.exists(os.path.join(self.root, take, "songs.json")):
@@ -359,15 +382,13 @@ class Audio:
             except AudioError:
                 doc = {"songs": []}
             out["songs"] = [{"id": s["id"], "name": s["name"], "current": s["current"], "versions": [
-                {"version": v["version"], "filename": v["filename"], "original_name": v.get("original_name") or v["filename"], "complete": bool(v.get("complete")),
+                {"version": v["version"], "filename": v["filename"], "original_name": v.get("original_name")
+                 or v["filename"], "complete": bool(v.get("complete")),
                  "bytes": v["bytes"], "received": v.get("received", v["bytes"]), "duration_s": v.get("duration_s"),
                  "at": v.get("finished") or v.get("started"), "hub_mic": v.get("source") == hub_mic.SOURCE,
                  "on_drive": "%s/v%d/%s" % (s["id"], v["version"], v["filename"]) in on_drive,
                  "synced": os.path.exists(os.path.join(self.root, take, s["id"], "v%d" % v["version"], "sync.json")),
-                 "sync": self.sync_state(take, s["id"], v["version"], syncs.get("%s/v%d" % (s["id"], v["version"]))),
-                 "render": {k: (renders.get("%s/v%d" % (s["id"], v["version"])) or {}).get(k)
-                            for k in ("status", "progress", "eta_s", "error", "file", "status_note")}
-                 if renders.get("%s/v%d" % (s["id"], v["version"])) else None}
+                 "sync": self.sync_state(take, s["id"], v["version"], syncs.get("%s/v%d" % (s["id"], v["version"])))}
                 for v in s["versions"]],
                 # The editor's videos of this song: the render in progress and every version made.
                 "render": {k: (renders.get("%s:edit" % s["id"]) or {}).get(k)

@@ -13,7 +13,7 @@ hubd_sync_server: cam1
 mediamtx_config: "{{ playbook_dir }}/../hub/mediamtx/mediamtx.yml"
 mediamtx_unit: "{{ playbook_dir }}/../hub/systemd/mediamtx.service"
 mediamtx_always_on: true
-# Recording light (Phase 4 C1, hub/hubd/lamp.py). type: tasmota | esphome | log | null.
+# Recording light (hub/hubd/lamp.py). type: tasmota | esphome | log | null.
 # Fill in when the bulb is set up: firmware type and its reserved IP (esphome also needs light_id).
 hubd_lamp:
   type: tasmota        # LocalBytes bulb, Tasmota 11.1.0 (checked 2026-11-16)
@@ -29,11 +29,11 @@ hubd_scratch:
   mixer:
     Mic: 6
     "Auto Gain Control": "off"
-# Ingest (docs/phase3-plan.md): starts after this long idle, or "Ingest now".
+# Ingest (docs/design.md, "Ingest"): starts after this long idle, or "Ingest now".
 ingest_idle_minutes: 30
 ingest_x264_preset: veryfast
 ingest_x264_crf: "16"
-# "real": -c copy at real frame times (editor plan M-E1, since 2026-11-16); "conform": re-encode to 30 fps
+# "real": -c copy at real frame times (since 2026-11-16); "conform": re-encode to 30 fps
 ingest_video_timing: real
 
 # YouTube logins, one per channel, made by mac/youtube_login.py --channel <id> (outside the

@@ -1,6 +1,7 @@
-"""The AI cut (user, 2026-11-28; docs/ai-cut-plan.md): Gemini listens to a song's bounce, is
-told what each camera shows, and decides the cut. Runs only when the user presses Smart cut (the name on
-screen: the user's children dislike "AI", 2026-11-28).
+"""The smart cut: Gemini listens to a song's bounce and decides the cut (docs/smart-cut.md).
+
+It is told what each camera shows. Runs only when the user presses Smart cut (the name on
+screen, 2026-11-28; in the code it is the AI cut).
 
 One run, in a background thread (one at a time on the hub):
   1. the bounce made small for upload (mono MP3; Gemini mixes to mono at 16 kbit/s anyway)
@@ -43,6 +44,8 @@ STEPS = {"audio": "preparing the bounce", "upload": "uploading the bounce", "lis
 
 
 class AiCut:
+    """The smart cut's runs, one at a time on the hub, with their settings and prices."""
+
     def __init__(self, state_dir, client, editor, prices_path, clock=time.time, ffmpeg="ffmpeg",
                  spawn=lambda fn: threading.Thread(target=fn, daemon=True).start(), notifier=None):
         self.folder = os.path.join(state_dir, "ai_cut")
@@ -70,9 +73,11 @@ class AiCut:
     # ---------------------------------------------------------------- settings
 
     def settings_path(self):
+        """Where the settings shared by every song are kept."""
         return os.path.join(self.folder, "settings.json")
 
     def settings(self):
+        """The saved settings, or the defaults when there are none or they can't be read."""
         try:
             with open(self.settings_path()) as f:
                 return ai_cut_prompts.validated_settings(json.load(f))
@@ -80,13 +85,17 @@ class AiCut:
             return ai_cut_prompts.validated_settings({})
 
     def save_settings(self, settings):
+        """Check and save the settings; returns them as saved."""
         clean = ai_cut_prompts.validated_settings(settings)
         write_json(self.settings_path(), clean)
         return clean
 
     def settings_page(self):
-        """What the settings window needs: the settings, the defaults, the fixed parts of the
-        prompts, the placeholders, whether there is a key, and the price table's date."""
+        """Everything the settings window shows.
+
+        What the settings window needs: the settings, the defaults, the fixed parts of the prompts,
+        the placeholders, whether there is a key, and the price table's date.
+        """
         prices = self.prices()
         return {"settings": self.settings(), "defaults": ai_cut_prompts.validated_settings({}),
                 "fixed": {"listen": ai_cut_prompts.LISTEN_FIXED.strip(), "edit": ai_cut_prompts.EDIT_FIXED.strip()},
@@ -106,6 +115,7 @@ class AiCut:
         return [dict(model, price=self.price(model["id"])) for model in cached]
 
     def prices(self):
+        """The price table (ai_prices.json), or {} when it can't be read."""
         try:
             with open(self.prices_path) as f:
                 return json.load(f)
@@ -119,8 +129,10 @@ class AiCut:
     # ---------------------------------------------------------------- one song's inputs
 
     def inputs(self, take_id, song_id, extra=""):
-        """Everything a run of this song needs, from the editor's project of it. extra: the
-        note for this cut (ai_cut_prompts.prompts)."""
+        """Everything a run of this song needs, from the editor's project of it.
+
+        extra: the note for this cut (ai_cut_prompts.prompts).
+        """
         project = self.editor.project(take_id, song_id)            # with the audio the edit uses
         bounce_path, beats = self.editor.bounce_files(take_id, song_id, project["version"])
         settings = self.settings()
@@ -136,7 +148,8 @@ class AiCut:
             "video_kept": ai_cut_prompts.video_kept(project["edit"].get("trim_ns"), project["range_ns"],
                                                     project["bounce"]["start_ns"]),
             "dissolve": ai_cut_prompts.dissolve_text(project["edit"].get("dissolve_s", 0.3)),
-            "cameras": ai_cut_prompts.camera_table(project["cameras"], project["range_ns"], project["bounce"]["start_ns"]),
+            "cameras": ai_cut_prompts.camera_table(project["cameras"], project["range_ns"],
+                                                   project["bounce"]["start_ns"]),
         }
         return {"project": project, "bounce_path": bounce_path, "beats": beats, "settings": settings,
                 "prompts": ai_cut_prompts.prompts(settings, values, extra), "duration_s": duration_s}
@@ -150,8 +163,11 @@ class AiCut:
                 "reusable_from": earlier["id"] if earlier else None}
 
     def configs(self, found):
-        """What goes to Gemini with each prompt besides its text: the generationConfig, with the
-        answer's JSON schema (structured output) and the thinking and length settings."""
+        """The generationConfig sent with each of the two prompts.
+
+        What goes to Gemini with each prompt besides its text: the generationConfig, with the
+        answer's JSON schema (structured output) and the thinking and length settings.
+        """
         camera_ids = [camera["id"] for camera in found["project"]["cameras"]]
         return {"listen": ai_cut_prompts.generation_config(found["settings"], ai_cut_prompts.LISTEN_SCHEMA),
                 "edit": ai_cut_prompts.generation_config(found["settings"], ai_cut_prompts.edit_schema(camera_ids))}
@@ -171,9 +187,12 @@ class AiCut:
         return path
 
     def estimate(self, found):
-        """About what a run costs: both calls carry the audio and the listen prompt, the edit
-        call also the listening's answer. edit_cost_usd: the edit call alone, which is all that
-        is paid when an earlier listening is reused."""
+        """About what a run costs.
+
+        Both calls carry the audio and the listen prompt, the edit call also the listening's answer.
+        edit_cost_usd: the edit call alone, which is all that is paid when an earlier listening is
+        reused.
+        """
         audio = int(found["duration_s"] * AUDIO_TOKENS_PER_S)
         listen_text = int(len(found["prompts"]["listen"]) / CHARS_PER_TOKEN_LISTEN)
         edit_text = listen_text + LISTENING_ANSWER_TOKENS + len(found["prompts"]["edit"]) // CHARS_PER_TOKEN
@@ -187,6 +206,7 @@ class AiCut:
     # ---------------------------------------------------------------- runs
 
     def runs_dir(self, take_id, song_id):
+        """The folder with this song's runs."""
         return os.path.join(self.folder, "runs", take_id, song_id)
 
     def runs(self, take_id, song_id):
@@ -207,6 +227,7 @@ class AiCut:
         return out
 
     def run_document(self, take_id, song_id, run_id):
+        """One run with everything that made it: the one going on now, or a saved one."""
         if not RUN_ID.match(run_id or ""):
             raise ValueError("bad run id")
         with self.lock:
@@ -220,19 +241,23 @@ class AiCut:
 
     def start(self, take_id, song_id, listen_again=False, extra=""):
         """Start a run of this song in the background; returns its summary at once.
-        listen_again: listen even when an earlier run's listening could be reused (the same
-        model and settings can hear a song differently from run to run)."""
+
+        listen_again: listen even when an earlier run's listening could be reused (the same model
+        and settings can hear a song differently from run to run).
+        """
         extra = ai_cut_prompts.validated_extra(extra)
         found = self.inputs(take_id, song_id, extra)  # fails early: no audio, no drive, ...
         if not self.client.has_key():
             raise gemini.GeminiError("no_key")
         with self.lock:
             if self.running:
-                raise ValueError("a smart cut is already running (%s, %s)" % (self.running["take"], self.running["song"]))
+                raise ValueError("a smart cut is already running (%s, %s)"
+                                 % (self.running["take"], self.running["song"]))
             run_id = time.strftime("%Y%m%d-%H%M%S", time.localtime(self.clock()))
             while os.path.exists(os.path.join(self.runs_dir(take_id, song_id), run_id + ".json")):
                 run_id += "-2"
-            run = {"id": run_id, "take": take_id, "song": song_id, "version": found["project"]["version"], "status": "running",
+            run = {"id": run_id, "take": take_id, "song": song_id, "version": found["project"]["version"],
+                   "status": "running",
                    "step": "audio", "step_text": STEPS["audio"], "started_at": self.clock(),
                    "settings": found["settings"], "prompts": found["prompts"], "estimate": self.estimate(found),
                    "cost_usd": 0.0, "listen_again": bool(listen_again), "extra": extra}
@@ -266,13 +291,16 @@ class AiCut:
         song = (project.get("song") or {}).get("name") or run["song"]
         take = project.get("take_name") or run["take"]
         if run["status"] == "done":
-            self.notifier.send("Smart cut done: %s" % song, "%s · %d cuts · $%.2f. Open the song in the editor to see it."
+            self.notifier.send("Smart cut done: %s" % song,
+                               "%s · %d cuts · $%.2f. Open the song in the editor to see it."
                                % (take, len(run.get("cuts") or []), run.get("cost_usd") or 0), tags=["scissors"])
         else:
-            self.notifier.send("Smart cut failed: %s" % song, "%s\n%s" % (take, (run.get("error") or {}).get("message") or ""),
+            self.notifier.send("Smart cut failed: %s" % song,
+                               "%s\n%s" % (take, (run.get("error") or {}).get("message") or ""),
                                priority=notify.HIGH, tags=["warning"])
 
     def save_run(self, run):
+        """Write the run to its file."""
         write_json(os.path.join(self.runs_dir(run["take"], run["song"]), run["id"] + ".json"), run)
 
     def _step(self, run, step):
@@ -320,7 +348,8 @@ class AiCut:
         text, usage, finish, version = self.client.generate(settings["model"], contents, config)
         tokens = token_counts(usage)
         price = self.price(version) or self.price(settings["model"])     # the model that answered, if known
-        call = {"text": text, "config": config, "usage": usage, "tokens": tokens, "finish": finish, "model_version": version,
+        call = {"text": text, "config": config, "usage": usage, "tokens": tokens, "finish": finish,
+                "model_version": version,
                 "seconds": round(time.monotonic() - started, 1),
                 "cost_usd": cost_of(price, tokens)}
         try:
@@ -383,8 +412,11 @@ def listening_key(found):
 
 
 def token_counts(usage):
-    """Tokens from Gemini's usageMetadata: "text" and "audio" in, "output" (thinking included),
-    and how much of the text and audio Google had cached ("cached_text", "cached_audio")."""
+    """A call's tokens by kind, from Gemini's usageMetadata.
+
+    Tokens from Gemini's usageMetadata: "text" and "audio" in, "output" (thinking included), and how
+    much of the text and audio Google had cached ("cached_text", "cached_audio").
+    """
     def split(total_key, details_key):
         audio = sum(d.get("tokenCount", 0) for d in usage.get(details_key) or [] if d.get("modality") == "AUDIO")
         return max(0, usage.get(total_key, 0) - audio), audio
@@ -395,9 +427,12 @@ def token_counts(usage):
 
 
 def price_for(prices, model, day):
-    """ai_prices.json's entry for the model on that day ("2027-01-01"), or None if not known:
-    a retired model has the price of the one that answers for it, and the price changes
-    that have come into force by then are in it."""
+    """The model's price on that day, or None if not known.
+
+    ai_prices.json's entry for the model on that day ("2027-01-01"), or None if not known: a retired
+    model has the price of the one that answers for it, and the price changes that have come into
+    force by then are in it.
+    """
     price = (prices.get("models") or {}).get((prices.get("routed") or {}).get(model, model))
     if not price:
         return None
@@ -435,6 +470,7 @@ def summary(run):
 
 
 def read_json(path):
+    """The file's JSON, or None when it's missing or damaged."""
     try:
         with open(path) as f:
             return json.load(f)
@@ -443,6 +479,7 @@ def read_json(path):
 
 
 def write_json(path, document):
+    """Write the document in one step (a temporary file, then a rename), making its folder."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     temporary = path + ".tmp"
     with open(temporary, "w") as f:

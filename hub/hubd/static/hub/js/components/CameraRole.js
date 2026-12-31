@@ -1,4 +1,4 @@
-// A camera's role on the hub page (docs/ai-cut-plan.md): what it shows, the shot size and a
+// A camera's role on the hub page (docs/smart-cut.md): what it shows, the shot size and a
 // note, for Pis and phones alike. The button on a camera tile says the role in a few words;
 // it opens a dialog to change it. Saved as the camera's current role: each take copies it at REC.
 import { useState } from "preact/hooks";

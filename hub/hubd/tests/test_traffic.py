@@ -27,7 +27,8 @@ class TrafficTest(unittest.TestCase):
         return {"items": self.answers[what.split("/")[0]]}
 
     def cameras(self):
-        return [{"id": "cam1", "on_air": self.on_air, "starting": False}, {"id": "phone-aaaa", "on_air": self.on_air, "starting": False}]
+        return [{"id": "cam1", "on_air": self.on_air, "starting": False},
+                {"id": "phone-aaaa", "on_air": self.on_air, "starting": False}]
 
     def set_port(self, received, sent):
         for name, value in (("speed", 1000), ("statistics/rx_bytes", received), ("statistics/tx_bytes", sent)):
@@ -36,11 +37,13 @@ class TrafficTest(unittest.TestCase):
 
     def test_rates_per_camera_and_in_total(self):
         def counters(n):
-            self.answers["paths"] = [{"name": "cam1", "ready": True, "bytesReceived": n * 1250000}, {"name": "phone-aaaa", "ready": False}]
+            self.answers["paths"] = [{"name": "cam1", "ready": True, "bytesReceived": n * 1250000},
+                                     {"name": "phone-aaaa", "ready": False}]
             self.answers["webrtcsessions"] = [
                 {"id": "a", "state": "read", "path": "cam1", "bytesSent": n * 1250000},
                 {"id": "b", "state": "read", "path": "cam1", "bytesSent": n * 1250000},
-                {"id": "c", "state": "publish", "path": "phone-aaaa", "rtpPacketsReceived": n * 95, "rtpPacketsLost": n * 5}]
+                {"id": "c", "state": "publish", "path": "phone-aaaa", "rtpPacketsReceived": n * 95,
+                 "rtpPacketsLost": n * 5}]
             self.set_port(n * 2500000, n * 5000000)
         counters(1)
         self.traffic.sample()
@@ -49,7 +52,8 @@ class TrafficTest(unittest.TestCase):
         self.now += 2
         self.traffic.sample()
         seen = self.traffic.snapshot()
-        self.assertEqual(seen["cameras"]["cam1"], {"on_air": True, "mbps": 5.0, "sent_mbps": None, "recording_mbps": 0.0, "lost_percent": 0.0})
+        self.assertEqual(seen["cameras"]["cam1"], {"on_air": True, "mbps": 5.0, "sent_mbps": None,
+                                                   "recording_mbps": 0.0, "lost_percent": 0.0})
         self.assertEqual(seen["cameras"]["phone-aaaa"]["lost_percent"], 5.0)
         self.assertEqual((seen["in_mbps"], seen["out_mbps"], seen["link_mbps"]), (10.0, 20.0, 1000))
         self.assertEqual((seen["video_in_mbps"], seen["video_out_mbps"]), (5.0, 10.0))
@@ -65,15 +69,18 @@ class TrafficTest(unittest.TestCase):
         self.assertEqual(self.asked, [])
 
     def test_screens_report_and_go(self):
-        report = {"screen": "a", "device": "Fire TV", "camera": "cam1", "mbps": 5.1, "sent_fps": 30, "shown_fps": 18, "lost_percent": 0}
+        report = {"screen": "a", "device": "Fire TV", "camera": "cam1", "mbps": 5.1, "sent_fps": 30, "shown_fps": 18,
+                  "lost_percent": 0}
         self.traffic.report(report)
-        self.assertEqual(self.traffic.snapshot()["screens"], [{"id": "a", "device": "Fire TV", "camera": "cam1", "mbps": 5.1, "sent_fps": 30,
-                                                               "shown_fps": 18, "lost_percent": 0, "height": None, "hidden": False, "silent": False}])
+        self.assertEqual(self.traffic.snapshot()["screens"],
+                         [{"id": "a", "device": "Fire TV", "camera": "cam1", "mbps": 5.1, "sent_fps": 30,
+                           "shown_fps": 18, "lost_percent": 0, "height": None, "hidden": False, "silent": False}])
         self.now += traffic.REPORT_SEEN_S + 1
         self.assertTrue(self.traffic.snapshot()["screens"][0]["silent"])
         self.now += traffic.REPORT_KEPT_S
         self.assertEqual(self.traffic.snapshot()["screens"], [])
-        for bad in ({}, {"screen": ""}, dict(report, mbps="x"), dict(report, shown_fps=-1), dict(report, mbps=float("nan"))):
+        for bad in ({}, {"screen": ""}, dict(report, mbps="x"), dict(report, shown_fps=-1),
+                    dict(report, mbps=float("nan"))):
             with self.assertRaises(ValueError):
                 self.traffic.report(bad)
         for i in range(100):

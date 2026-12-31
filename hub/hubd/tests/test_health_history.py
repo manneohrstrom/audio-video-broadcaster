@@ -1,3 +1,4 @@
+"""The measurements behind the monitor's graphs (health_history.py)."""
 import os
 import sys
 import tempfile
@@ -16,7 +17,8 @@ class HistoryTest(unittest.TestCase):
         now[0] = 5
         self.assertFalse(h.maybe_record({"temp_c": 51}, {}))                    # too soon
         now[0] = 10
-        self.assertTrue(h.maybe_record({"temp_c": 52, "mem_available_mb": 590}, {"cam1": {"temp_c": 41}, "cam2": {"temp_c": 39}}))
+        self.assertTrue(h.maybe_record({"temp_c": 52, "mem_available_mb": 590},
+                                       {"cam1": {"temp_c": 41}, "cam2": {"temp_c": 39}}))
         d = h.as_dict()
         self.assertEqual(d["hub"]["temp_c"], [50, 52])
         self.assertEqual(d["hub"]["mem_available_mb"], [600, 590])
@@ -36,7 +38,8 @@ class MemoryTest(unittest.TestCase):
     def test_reads_meminfo(self):
         path = os.path.join(tempfile.mkdtemp(), "meminfo")
         with open(path, "w") as f:
-            f.write("MemTotal:        1014272 kB\nMemAvailable:     491216 kB\nSwapTotal:       1013744 kB\nSwapFree:          10560 kB\n")
+            f.write("MemTotal:        1014272 kB\nMemAvailable:     491216 kB\n"
+                    "SwapTotal:       1013744 kB\nSwapFree:          10560 kB\n")
         self.assertEqual(hubd.memory_mb(path), (990, 479, 979))
         self.assertEqual(hubd.memory_mb("/nonexistent"), (None, None, None))
 

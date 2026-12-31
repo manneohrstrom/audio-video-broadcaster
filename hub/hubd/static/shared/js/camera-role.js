@@ -1,4 +1,4 @@
-// What a camera shows (hub/hubd/camera_tags.py; docs/ai-cut-plan.md): one or more of the band's
+// What a camera shows (hub/hubd/camera_tags.py; docs/smart-cut.md): one or more of the band's
 // instruments or the whole band, a shot size and a note. Shared by the hub page (the camera's
 // current role) and the editor (one take's), so both look and behave the same.
 // Styles: shared/styles/camera-role.css.

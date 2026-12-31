@@ -18,7 +18,8 @@ class ProxyTest(unittest.TestCase):
                         "-c:v", "libx264", "-preset", "ultrafast", "-g", "60", "-output_ts_offset", "0.0015",
                         "-video_track_timescale", "90000", "-y", source], check=True)
         seen, checked = [], []
-        result = proxies.make_proxy(source, os.path.join(tmp, "out", "cam.mp4"), poll_s=0.05, frames=len(proxies.frame_times(source)),
+        result = proxies.make_proxy(source, os.path.join(tmp, "out", "cam.mp4"), poll_s=0.05,
+                                    frames=len(proxies.frame_times(source)),
                                     progress=seen.append, checking=lambda: checked.append(len(seen)))
         self.assertEqual(result["frames"], len(proxies.frame_times(source)))
         self.assertTrue(seen and all(0 <= f <= 1 for f in seen) and seen == sorted(seen))   # the encode, as it goes
@@ -26,7 +27,8 @@ class ProxyTest(unittest.TestCase):
         self.assertEqual(checked, [len(seen)])                                            # then the check, once
         self.assertLess(result["max_time_error_ms"], 0.5)
         keys = subprocess.run(["ffprobe", "-v", "error", "-skip_frame", "nokey", "-show_entries", "frame=pts_time",
-                               "-of", "csv=p=0", os.path.join(tmp, "out", "cam.mp4")], capture_output=True, text=True).stdout.split()
+                               "-of", "csv=p=0", os.path.join(tmp, "out", "cam.mp4")], capture_output=True,
+                              text=True).stdout.split()
         self.assertGreaterEqual(len(keys), 6)
 
     def test_stop_removes_the_part_file(self):

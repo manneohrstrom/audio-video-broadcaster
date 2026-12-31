@@ -3,6 +3,7 @@ import { withLookTables } from "/editor/js/look/look-tables.js";
 
 const NO_FILTER = {}, NONE = [];
 
+/** The editor's looks, without the effects that can't be shown live. */
 export async function loadLooks() {
   const looks = await withLookTables(await (await fetch("/editor/looks.json")).json());
   // Beat pulse needs the song's bars, and some effects only exist in the final render.

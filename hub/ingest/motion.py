@@ -1,5 +1,4 @@
-"""Movement per camera, for the automatic cut (docs/editor-plan.md section 3: "prefer
-cameras with movement").
+"""Movement per camera, for the automatic cut ("prefer cameras with movement"; docs/editor.md, "Beats and movement").
 
 From each camera's editing proxy (proxies.py), not the original: the proxy has a keyframe
 every 0.5 s and its frames carry the original's times, so decoding only the keyframes, at
@@ -57,6 +56,7 @@ def measure(video_path, ffmpeg="ffmpeg", ffprobe="ffprobe"):
 
 
 def write_json(path, document):
+    """Write the file in one step, on the card before it replaces the old one."""
     temporary = path + ".tmp"
     with open(temporary, "w") as f:
         json.dump(document, f)
@@ -66,6 +66,7 @@ def write_json(path, document):
 
 
 def motion_path(proxies_dir, take_id, camera_id):
+    """Where a camera's movement readings are kept: beside its preview copy."""
     return os.path.join(proxies_dir, take_id, camera_id + ".motion.json")
 
 

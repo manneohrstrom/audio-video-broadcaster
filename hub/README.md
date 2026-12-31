@@ -14,71 +14,16 @@ The hub is also the **clock** for the whole rig (chrony, `chrony/studio-hub.conf
 
 ## What's here
 
-### `hubd/`: control and web pages
-
-| Path | What it is |
+| Folder | What it is |
 |---|---|
-| `hubd.py` | Control service, port 80 (IPv4 and IPv6) |
-| `request_guard.py` | Refuses requests from other websites (Host and Origin checks) |
-| `phones.py` | Phone cameras: who's ready, chunk uploads during a take, checking every piece arrived |
-| `sharpness.py` | Focus help: how sharp the middle of a still is (OpenCV) |
-| `budget.py` | Record-time estimate; stops a take that runs out of space |
-| `show.py`, `relay.py`, `traffic.py` | The show: which camera the screens are on, the auto-cut and the look; LIVE's video through the hub's MediaMTX; what each camera sends and each screen gets (the signal map) |
-| `live_record.py` | LIVE saved as a take |
-| `audio.py` | Audio uploads: edits (songs in the code) and their audio files per take, resumable |
-| `scratch.py` | The hub mic: records every take, stamped with the hub's clock |
-| `hub_mic.py` | The hub mic's recording as a new edit's first audio |
-| `editor_projects.py` | What the editor loads and saves for each edit |
-| `audio_position.py` | Where an edit's audio sits: placed by hand, by the automatic sync, or the best guess |
-| `checkpoints.py`, `checkpoint_files.py` | Checkpoints: making, restoring, "Update with latest audio"; the files (shared with `ingest/`) |
-| `footage.py` | When a camera has a picture: holes (it stopped) told apart from dropped frames |
-| `ai_cut.py`, `ai_cut_prompts.py`, `ai_cut_place.py`, `gemini.py` | The smart cut: Gemini listens to the bounce and cuts the song; the prompts and schemas; its cuts placed on bars and beats; the AI Studio client |
-| `camera_tags.py` | What each camera shows (instruments, shot, note), now and per take |
-| `names.py` | Names given to cameras, phones and takes |
-| `health_history.py` | Recent health readings for the monitor's charts |
-| `lamp.py` | The recording light (Tasmota or ESPHome bulb) |
-| `notify.py` | Notifications to a phone through ntfy |
-| `static/hub/` | The hub page (Preact + htm): deck, show, monitor, cameras and archive views (each take's card has a moment from its own video behind it, `moments.js`) |
-| `static/show/` | The screens in the room (`/screen`) |
-| `static/editor/` | The editor (Preact + htm): Cut, Look, Video and Story steps, and Sync |
-| `static/shared/` | What the two share: design tokens, icons, vendored libraries and fonts |
-| `static/phone.html` | The phone page (plain JS): `/phone` for handheld, `/phone/tripod` for phones in brackets |
-| `tests/` | Unit tests with fake cameras, phones and mic; `tests/editor/` and `tests/hub/` test the editor's and the hub page's JavaScript |
-
-### `ingest/`: the slow work
-
-| Path | What it is |
-|---|---|
-| `ingest.py` | The worker: ingest, drive handling and the job queue |
-| `phone_join.py` | A phone's first ingest step: its uploaded pieces joined into one recording, with the timing that lines it up with the Pis |
-| `audiosync.py` | Places a bounce on the take by matching it to the hub mic's recording |
-| `beats.py`, `motion.py` | Beats and bars of each bounce (the smart cut places its cuts on them); movement per camera (still made with ingest; nothing reads it since the rule-based cut was removed) |
-| `thumbnails.py`, `proxies.py` | Timeline thumbnails and 540p editing copies, kept on the hub's SD card |
-| `edit_render.py` | Renders the editor's edit |
-| `camera_move.py` | Camera moves: a shot's slow push in, pull out or drift, in the render |
-| `story_render.py` | Its Instagram story: the same render, a 9:16 slice per camera, 1080x1920 |
-| `look_render.py`, `grade.py`, `title_render.py` | The look and the title in the render, matching the editor's preview |
-| `render.py` | The older quick mix: a new camera every 10 s |
-| `video_thumbnail.py` | A video's YouTube thumbnail |
-| `drive_records.py` | The drive as the record of every take |
-| `forecast.py` | The archive's "all done by" |
-| `notices.py` | What the notifications say |
-| `youtube_upload.py` | The `hub-upload` service |
-| `tests/` | Unit tests (some run real ffmpeg) |
-
-### The rest
-
-| Path | What it is |
-|---|---|
-| `brand/` | The source logo for the video border |
-| `tools/clap_check.py`, `tools/sync_check.py` | Sync checks from claps |
-| `tools/beat_clicks.py` | Hear what the beat finder found |
-| `tools/add_overlay.py` | Add a film overlay (grain, dust, light leak) for the editor; none ship with the repo |
-| `tools/make_brand_frame.py` | Rebuild the border and logo images |
-| `systemd/` | The three services |
-| `mediamtx/mediamtx.yml` | MediaMTX on the hub: passes LIVE's video on to the screens, no re-encoding |
-| `chrony/studio-hub.conf` | Time server config. Its `allow` line must match your network. |
-| `spike/` | Experiments kept for reference, not deployed |
+| [`hubd/`](hubd/README.md) | The control service: REC, STOP and LIVE, the API and everything the pages ask for |
+| [`hubd/static/`](hubd/static/README.md) | The web pages: the hub page, the editor, the screens and the phone page |
+| [`ingest/`](ingest/README.md) | The slow work: ingest, sync, renders, and the YouTube uploads |
+| [`tools/`](tools/README.md) | Scripts run by hand on the Mac |
+| [`brand/`](brand/README.md) | The logo's source, and the phone icon's |
+| `systemd/` | The units of the three services, and of MediaMTX |
+| `mediamtx/` | MediaMTX's config on the hub: it passes LIVE's video on to the screens, without re-encoding |
+| `chrony/` | The time server's config. Its `allow` line must match your network. |
 
 ## hubd: what happens when you press REC
 
@@ -116,7 +61,6 @@ The routes are all in `hubd/hubd.py`. None need a login. A request is answered o
 | `POST /api/sync` | Run the automatic sync again (no button on the pages) |
 | `/api/editor/...` | The editor: load and save, checkpoints and restoring them, the latest audio, waveform, Generate video and Generate story video |
 | `/api/ai-cut/...` | The smart cut: settings, models, a song's prompt preview, runs |
-| `POST /api/render` | The older quick mix (no button on the hub page) |
 | `GET /api/youtube` | Whether the hub is signed in to YouTube |
 | `GET /api/lamp`, `POST /api/lamp/preview` | Recording light status; show a look for a few seconds |
 | `/api/phone/...` | The phone pages' own calls |
@@ -182,5 +126,5 @@ From the repo root. They need Python 3 with NumPy and Pillow, ffmpeg, and Node.j
 ```sh
 (cd hub/hubd   && python3 -m unittest discover -s tests)
 (cd hub/ingest && python3 -m unittest discover -s tests)
-(cd hub/hubd   && node --test tests/editor/*.test.mjs tests/hub/*.test.mjs)
+(cd hub/hubd   && node --test tests/*/*.test.mjs)
 ```

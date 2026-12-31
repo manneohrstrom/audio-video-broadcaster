@@ -1,3 +1,4 @@
+"""The hub mic's recording (scratch.py)."""
 import os
 import sys
 import tempfile
@@ -25,7 +26,8 @@ class MixerTest(unittest.TestCase):
         def run(cmd, **kw):
             calls.append(cmd)
             return R(1, "amixer: Unable to find simple control 'Nope',0") if "Nope" in cmd else R()
-        s = scratch.Scratch({"mixer": {"Mic": 6, "Auto Gain Control": "off", "Nope": 1}}, "/tmp", lambda m: None, run=run)
+        s = scratch.Scratch({"mixer": {"Mic": 6, "Auto Gain Control": "off", "Nope": 1}}, "/tmp", lambda m: None,
+                            run=run)
         problems = s.set_mixer("plughw:CARD=Device,DEV=0")
         self.assertIn(["amixer", "-q", "-c", "Device", "sset", "Mic", "6"], calls)
         self.assertIn(["amixer", "-q", "-c", "Device", "sset", "Auto Gain Control", "off"], calls)

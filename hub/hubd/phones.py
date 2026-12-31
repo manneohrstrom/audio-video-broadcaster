@@ -1,4 +1,6 @@
-"""Phone cameras for hubd (docs/phone-plan.md). Standard library only.
+"""Phone cameras for hubd (docs/design.md, "Phones as cameras").
+
+Standard library only.
 
 A phone is a browser page (/phone) that polls the hub about once a second with its
 status and gets back what it should be doing. Phones are driven by reconciling
@@ -18,7 +20,7 @@ for a phone left in a bracket, set up from the hub page: name, identify, reload)
 decides the mode (user, 2026-11-28): it's kept as the phone's mount, which goes into its
 take metadata (the smart cut's camera table says "handheld (it shakes)").
 
-Picture (docs/colour-plan.md, user 2026-11-28): every phone keeps its own automatic white
+Picture (docs/colour.md, user 2026-11-28): every phone keeps its own automatic white
 balance (the rig's look: the Pi cameras are set by eye to match it) and continuous
 autofocus; a tripod phone locks its exposure for each take at the rig's shutter
 (phone_shutter_us, the Pis' cam_shutter_us), a handheld one keeps automatic exposure. The
@@ -54,6 +56,8 @@ SNAP_WINDOW_S = 10.0           # a snapshot request stays open this long
 
 
 class PhoneError(ValueError):
+    """A phone's request that can't be done."""
+
     pass
 
 
@@ -79,6 +83,7 @@ def find_gaps(pts_ms, nominal=NOMINAL_MS):
 
 
 def write_json(path, obj):
+    """Write the file in one step, on the card before it replaces the old one."""
     with open(path + ".part", "w") as f:
         json.dump(obj, f, indent=1)
         f.flush()
@@ -94,10 +99,13 @@ def capture_delay_ms(table, model):
 
 
 def lost_chunks(meta):
-    """The chunk numbers the phone says are gone for good: it couldn't read them back from its
-    own storage, or never saved them there (2026-12-07: Chrome's blob storage ran out and the
-    rest of the take was stuck). The take finishes without them; the hole is a gap in the
-    frame times, so ingest treats it like dropped frames (a rough section)."""
+    """The chunk numbers the phone says are gone for good.
+
+    The chunk numbers the phone says are gone for good: it couldn't read them back from its own
+    storage, or never saved them there (2026-12-07: Chrome's blob storage ran out and the rest of
+    the take was stuck). The take finishes without them; the hole is a gap in the frame times, so
+    ingest treats it like dropped frames (a rough section).
+    """
     lost = meta.get("lost")
     if not isinstance(lost, list):
         return []
@@ -106,7 +114,9 @@ def lost_chunks(meta):
 
 def missing_chunks(d, meta):
     """(chunk numbers on the hub, chunk numbers still missing) for a phone's part folder.
-    Pieces the phone has given up on (lost_chunks) aren't missing."""
+
+    Pieces the phone has given up on (lost_chunks) aren't missing.
+    """
     cdir = os.path.join(d, "chunks")
     seqs = sorted(int(f[:-5]) for f in os.listdir(cdir) if f.endswith(".json")) if os.path.isdir(cdir) else []
     last = meta.get("chunks")
@@ -116,8 +126,10 @@ def missing_chunks(d, meta):
 
 
 def quick_summary(d, seqs):
-    """What the phone shows when the hub has every piece (frames, length, dropped), read
-    from the chunks' small frame lists without joining the video: ingest joins it."""
+    """What the phone shows when the hub has every piece: frames, length, dropped.
+
+    Read from the chunks' small frame lists without joining the video: ingest joins it.
+    """
     frames = []
     for s in seqs:
         with open(os.path.join(d, "chunks", "%06d.json" % s)) as f:
@@ -131,13 +143,16 @@ def quick_summary(d, seqs):
 
 
 def stage(d, meta):
-    """The staged manifest.json for a phone's part folder d, from what the phone sent at the
-    end (meta, also kept as finish.json). complete: every piece is on the hub; then frames,
-    length and dropped frames come from the pieces' frame lists, and ingest joins it
-    ("joined": false). Otherwise the pieces are kept so the phone can send the rest and
-    finish again."""
+    """Write the manifest.json that hands a phone's recording to hub-ingest.
+
+    The staged manifest.json for a phone's part folder d, from what the phone sent at the end (meta,
+    also kept as finish.json). complete: every piece is on the hub; then frames, length and dropped
+    frames come from the pieces' frame lists, and ingest joins it ("joined": false). Otherwise the
+    pieces are kept so the phone can send the rest and finish again.
+    """
     seqs, missing = missing_chunks(d, meta)
-    man = {"schema": 1, "camera": meta.get("phone"), "label": meta.get("label"), "take_id": meta.get("take_id"), "source": "phone",
+    man = {"schema": 1, "camera": meta.get("phone"), "label": meta.get("label"), "take_id": meta.get("take_id"),
+           "source": "phone",
            "phone_model": (meta.get("info") or {}).get("model"), "complete": not missing, "joined": False,
            "chunks": len(seqs), "missing_chunks": missing,
            "lost_chunks": [s for s in lost_chunks(meta) if s not in set(seqs)],
@@ -154,6 +169,8 @@ def stage(d, meta):
 
 
 class Phones:
+    """The phones that are cameras: who is there, what they recorded, and their uploads."""
+
     def __init__(self, cfg, clock=time.time):
         self.dir = cfg.get("phones_dir") or os.path.join(cfg["state_dir"], "phones")
         self.seen_s = cfg.get("phone_seen_s", 6.0)
@@ -182,8 +199,11 @@ class Phones:
         return now - p["seen"] < self.seen_s
 
     def poll(self, body, rig):
-        """One poll from a phone page. rig: {"state", "take_id"} from the hub.
-        Returns {"cmd": {...} or None, "rig": rig, "hub_ns": now}."""
+        """One poll from a phone page.
+
+        rig: {"state", "take_id"} from the hub. Returns {"cmd": {...} or None, "rig": rig, "hub_ns":
+        now}.
+        """
         name, page = body.get("device") or "", body.get("page", "")
         if not DEVICE.match(name):
             raise PhoneError("bad device id: reload the phone page")
@@ -245,8 +265,11 @@ class Phones:
         return {"ok": True, "seconds": IDENTIFY_S}
 
     def reload(self, name):
-        """Reload the phone's page on its next poll: only while it's ready with nothing to
-        upload, so a take is never cut short. The tripod page starts its camera by itself."""
+        """Reload the phone's page on its next poll.
+
+        Only while it's ready with nothing to upload, so a take is never cut short. The tripod page
+        starts its camera by itself.
+        """
         now = self.clock()
         with self.lock:
             p = self.phones.get(name)
@@ -254,7 +277,8 @@ class Phones:
                 raise PhoneError("that phone isn't connected")
             st = p["status"] or {}
             if st.get("state") not in ("ready", "off") or st.get("queue"):
-                raise PhoneError("not now: the phone is %s" % (st.get("state") if st.get("state") not in ("ready", "off") else "still uploading"))
+                raise PhoneError("not now: the phone is %s"
+                                 % (st.get("state") if st.get("state") not in ("ready", "off") else "still uploading"))
             p["reload"] = True
         return {"ok": True}
 
@@ -264,13 +288,14 @@ class Phones:
         with self.lock:
             return sorted(n for n, p in self.phones.items() if now - p["seen"] < 120)
 
-    # -- snapshot page (Track B)
+    # -- snapshot page
     def want_snaps(self):
         """Ask every phone for a fresh still on its next poll (for SNAP_WINDOW_S)."""
         with self.lock:
             self.snap_wanted = self.clock() + SNAP_WINDOW_S
 
     def put_snap(self, name, jpeg):
+        """Keep the still a phone sent for the cameras view."""
         if not PART.match(name or "") or not jpeg.startswith(b"\xff\xd8"):
             raise PhoneError("bad phone or not a JPEG")
         with self.lock:
@@ -278,13 +303,16 @@ class Phones:
         return {"ok": True}
 
     def get_snap(self, name):
+        """The phone's latest still and when it came, or None."""
         with self.lock:
             return self.snaps.get(name)
 
     def _new_part(self, take_id, name):
-        """Folder for a new recording of this phone in this take: phone1, then
-        phone1-2, phone1-3 … if it rejoins (page reload, Wi-Fi drop) mid-take.
-        Counted from disk so a hubd restart can't reuse a folder."""
+        """A folder for a new recording of this phone in this take.
+
+        phone1, then phone1-2, phone1-3 … if it rejoins (page reload, Wi-Fi drop) mid-take. Counted
+        from disk so a hubd restart can't reuse a folder.
+        """
         td = os.path.join(self.dir, take_id)
         os.makedirs(td, exist_ok=True)
         n = sum(1 for d in os.listdir(td) if d == name or re.match(re.escape(name) + r"-part\d+$", d))
@@ -318,10 +346,12 @@ class Phones:
                           and (p["status"] or {}).get("state") == "recording" and p["status"].get("take") == take_id)
 
     def phones_in(self, take_id):
+        """The phones that recorded in this take."""
         with self.lock:
             return sorted(self.recorded.get(take_id, ()))
 
     def snapshot(self, free_gb):
+        """Every phone seen in the last two minutes, for the hub page."""
         now = self.clock()
         with self.lock:
             live = {n: p for n, p in self.phones.items() if now - p["seen"] < 120}
@@ -364,6 +394,7 @@ class Phones:
 
     # -- storage
     def take_dir(self, take_id, phone):
+        """The folder for a phone's part of a take; refuses bad ids."""
         if not TAKE.match(take_id or "") or not PART.match(phone or ""):
             raise PhoneError("bad take or phone name")
         return os.path.join(self.dir, take_id, phone)
@@ -403,6 +434,7 @@ class Phones:
         return {"ok": True, "bytes": length}
 
     def have(self, take_id, phone):
+        """Which chunks have arrived, and whether the recording is complete."""
         d = self.take_dir(take_id, phone)
         cdir = os.path.join(d, "chunks")
         man = self.manifest(take_id, phone)
@@ -410,9 +442,12 @@ class Phones:
         return {"have": have, "complete": bool(man and man.get("complete"))}
 
     def sending(self, take_id, part):
-        """How far a recording still partly on the phone has come: {"sent": percent, "stuck": the
-        phone is gone, "held": it is on air and sends later, "lost": the phone looked, and
-        doesn't have it any more}."""
+        """How far a recording still partly on the phone has come.
+
+        How far a recording still partly on the phone has come: {"sent": percent, "stuck": the phone
+        is gone, "held": it is on air and sends later, "lost": the phone looked, and doesn't have it
+        any more}.
+        """
         man, here = self.manifest(take_id, part) or {}, len(self.have(take_id, part)["have"])
         chunks = (man.get("chunks") or 0) + len(man.get("missing_chunks") or [])   # there at the phone's STOP + not yet
         now = self.clock()
@@ -421,13 +456,17 @@ class Phones:
             online = bool(p) and self._online(p, now)
             st = (p["status"] or {}) if online else {}
             held = on_air(st)
-            lost = st.get("state") == "ready" and st.get("leftovers_checked") is True and not st.get("sending") and not held
+            lost = (st.get("state") == "ready" and st.get("leftovers_checked") is True
+                    and not st.get("sending") and not held)
         return {"sent": min(99, 100 * here // chunks) if chunks else 0, "stuck": not online, "held": held, "lost": lost}
 
     def finish(self, take_id, phone, meta):
-        """phone is the part folder (phone1, phone1-2 …). The answer is the staged manifest:
-        complete at once when every piece is on the hub (user, 2026-11-21: the phone should say
-        it's done as soon as it isn't needed); ingest joins the pieces later."""
+        """phone is the part folder (phone1, phone1-2 …).
+
+        The answer is the staged manifest: complete at once when every piece is on the hub (user,
+        2026-11-21: the phone should say it's done as soon as it isn't needed); ingest joins the
+        pieces later.
+        """
         d = self.take_dir(take_id, phone)
         old = self.manifest(take_id, phone)
         if old and old.get("complete"):
@@ -441,6 +480,7 @@ class Phones:
         return stage(d, meta)
 
     def manifest(self, take_id, phone):
+        """The staged manifest.json for a phone's part of a take, or None."""
         try:
             with open(os.path.join(self.take_dir(take_id, phone), "manifest.json")) as f:
                 return json.load(f)
@@ -455,6 +495,7 @@ class Phones:
         return {n: self.manifest(take_id, n) for n in sorted(os.listdir(d)) if PART.match(n)}
 
     def log(self, phone, body):
+        """Add what a phone reports to its log file."""
         if not PART.match(phone or ""):
             raise PhoneError("bad phone id")
         ldir = os.path.join(self.dir, "logs")

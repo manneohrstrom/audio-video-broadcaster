@@ -7,7 +7,7 @@ Studio Multicam turns Raspberry Pi cameras and Android phones into a synchronise
 There is no app to install and no cloud service in the middle (the YouTube upload and the smart cut, which uses Google's Gemini, are optional). You record your sound as usual in your DAW (Logic, Reaper, Ableton and so on); this system does the pictures.
 
 > [!NOTE]
-> **Version 1.0: the project is finished.** It was built for one studio and is shared in case it's useful. It is not a packaged product: setting it up takes some Linux, SSH and Ansible. See [Status and limits](#status-and-limits).
+> It was built for one studio and is shared in case it's useful. It is not a packaged product: setting it up takes some Linux, SSH and Ansible. See [Status and limits](#status-and-limits).
 
 **Contents:** [How it works](#how-it-works) · [Workflow](#the-workflow) · [What you need](#what-you-need) · [Assembly](#assembly) · [Installation](#installation) · [Security](#security) · [Status and limits](#status-and-limits) · [Find your way around](#find-your-way-around) · [License](#license)
 
@@ -214,8 +214,8 @@ Some things need a one-off step of their own:
 | Phones as cameras | A Chrome setting on each phone: [runbook](docs/runbook.md#phone-as-a-camera-offline-takes) |
 | Full-quality video in the editor | The same Chrome setting on the editing computer: [runbook](docs/runbook.md#editor-full-video) |
 | Recording light | Join the bulb to Wi-Fi and set its address: [runbook](docs/runbook.md#recording-light-smart-bulb) |
-| YouTube | A one-time sign-in: [YouTube setup](docs/youtube-plan.md#setting-it-up-once-about-15-minutes) |
-| Smart cut | A Google AI Studio API key in a file `ai_studio_key` at the repo root (ignored by git); the hub deploy copies it to the hub. See [the smart cut](docs/ai-cut-plan.md). |
+| YouTube | A one-time sign-in: [YouTube setup](docs/youtube.md#setting-it-up-once-about-15-minutes) |
+| Smart cut | A Google AI Studio API key in a file `ai_studio_key` at the repo root (ignored by git); the hub deploy copies it to the hub. See [the smart cut](docs/smart-cut.md). |
 
 ## Security
 
@@ -236,10 +236,10 @@ Some things need a one-off step of their own:
 | Phones as cameras | Working on the Pixels listed above |
 | Pi picture and focus on the cameras view, recording light | Working |
 | Editor and render | Working |
-| Automatic audio sync | Built and accurate on a test take; not proven on a full-band session |
+| Automatic audio sync | Working; it needs the room mic to hear the music, and says when it isn't sure |
 | Smart cut | Built and used on real takes; each run uses Gemini credit (about $0.03 to $0.25 so far) |
 | Camera moves, stories, checkpoints | Working |
-| YouTube upload | Built; see the [setup and limits](docs/youtube-plan.md) |
+| YouTube upload | Built; see the [setup and limits](docs/youtube.md) |
 
 Limits to know about before you buy anything:
 
@@ -250,7 +250,7 @@ Limits to know about before you buy anything:
 - **The branding is built in.** The original band's name and logo, "Brockley Live", appear on the hub page, in the title sequence and in the optional border. Changing them means [editing the source](hub/README.md#branding).
 - **A fresh install is untested.** The playbooks grew with one rig and have not been run end to end on blank cards.
 
-[Version 1.0](docs/release-1.0.md) lists the known issues, what wasn't verified, and what was deliberately left out.
+[Limits](docs/limits.md) lists the known issues, what hasn't been checked, and what was deliberately left out.
 
 ## Find your way around
 
@@ -260,7 +260,7 @@ Limits to know about before you buy anything:
 | [`node/`](node/README.md) | Software on each Pi camera |
 | [`hub/`](hub/README.md) | Software on the hub: web pages, ingest, sync, editor, render, upload |
 | `mac/` | The one-time YouTube sign-in script |
-| [`docs/`](docs/README.md) | Runbook, design, test results and project history |
+| [`docs/`](docs/README.md) | Runbook, design, measurements, limits and changes |
 
 The services are Python 3 using Raspberry Pi OS packages, and the web pages are HTML and JavaScript with no build step. [docs/design.md](docs/design.md) explains why it is built this way, and [CLAUDE.md](CLAUDE.md) records the decisions taken since.
 
@@ -270,7 +270,7 @@ To run the tests on your computer (no Pi needed) you need Python 3 with NumPy an
 (cd node/camnode && python3 -m unittest discover -s tests)
 (cd hub/hubd     && python3 -m unittest discover -s tests)
 (cd hub/ingest   && python3 -m unittest discover -s tests)
-(cd hub/hubd     && node --test tests/editor/*.test.mjs tests/hub/*.test.mjs)
+(cd hub/hubd     && node --test tests/*/*.test.mjs)
 ```
 
 ## License

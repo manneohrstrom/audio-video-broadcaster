@@ -1,10 +1,10 @@
-"""Renders the editor's edit: the finished video of one song (docs/editor-plan.md section 6).
+"""Renders the editor's edit: the finished video of one song (docs/editor.md, "Render").
 
 Input: the edit the user made in the editor (cuts, dissolve, look), the take (camera
 files on the STUDIO drive, take.json) and the synced bounce. Output: 1920x1080, exactly
 30 fps, H.264, the bounce as AAC 320 kbps, .mp4 with faststart.
 
-How (an extension of the quick mix's pipe, render.py / spike E3):
+How (one decoder after another keeps memory flat: docs/measurements.md, spike E3):
 
   - one ffmpeg decoder per shot, reading the full-quality original: input seek, then
     fps=30 (the source frame nearest each output frame's real time), scaled to 1080p,
@@ -51,7 +51,8 @@ class Shot:
     (it started late or stopped early) the shot is black, as in the editor's preview,
     and the decoder only runs for the frames it has: seeking before a file's first frame
     would hand over its first frames too early (out of sync), and asking past its last
-    frame would end the decoder short (2026-11-17, found with a synthetic take)."""
+    frame would end the decoder short (2026-11-17, found with a synthetic take).
+    """
 
     def __init__(self, camera_id, first_frame, end_frame, story_dissolve=False):
         self.camera_id = camera_id
@@ -72,9 +73,11 @@ class Shot:
 
 
 def plan_shots(edit, take_doc, dissolve_s):
-    """The shots of the edit, each widened by half the dissolve on both sides where the
-    camera has those frames. Returns (shots, total frames)."""
-    cameras = render.cameras(take_doc, include_phones=True)
+    """The shots of the edit, each widened by half the dissolve on both sides where the camera has those frames.
+
+    Returns (shots, total frames).
+    """
+    cameras = render.cameras(take_doc)
     range_start, range_end = edit["range_ns"]
     total = int(round((range_end - range_start) * FPS / NS))
     bounds = [int(round(cut["at_ns"] * FPS / NS)) for cut in edit["cuts"]] + [total]
@@ -108,14 +111,17 @@ def plan_shots(edit, take_doc, dissolve_s):
 
 
 def trimmed(edit):
-    """The edit cut down to the video's start and end (trim_ns, ns from the start of the
-    range; user, 2026-11-21): the range narrowed, the cuts moved to the new start (the camera
-    showing at the start becomes the first cut). The bounce and the beats follow from the
-    range; the title sequence runs from the video's start anyway. Without trim_ns, the edit as it is.
+    """The edit cut down to the video's start and end.
+
+    The edit cut down to the video's start and end (trim_ns, ns from the start of the range; user,
+    2026-11-21): the range narrowed, the cuts moved to the new start (the camera showing at the
+    start becomes the first cut). The bounce and the beats follow from the range; the title sequence
+    runs from the video's start anyway. Without trim_ns, the edit as it is.
 
     A shot with a camera move keeps its whole length for the move ("move_span_ns", from the new
-    start): a shot cut short by the start or the end moves exactly as in the preview, which
-    times the move over the whole shot."""
+    start): a shot cut short by the start or the end moves exactly as in the preview, which times
+    the move over the whole shot.
+    """
     trim = edit.get("trim_ns")
     if not trim:
         return edit
@@ -123,11 +129,12 @@ def trimmed(edit):
     range_start = edit["range_ns"][0]
     cuts = sorted(edit["cuts"], key=lambda cut: cut["at_ns"])
     length = edit["range_ns"][1] - range_start
-    cuts = [dict(cut, move_span_ns=[cut["at_ns"] - in_ns, (cuts[i + 1]["at_ns"] if i + 1 < len(cuts) else length) - in_ns])
+    cuts = [dict(cut, move_span_ns=[cut["at_ns"] - in_ns, (cuts[i + 1]["at_ns"] if i + 1 < len(cuts) else length)
+                                    - in_ns])
             if cut.get("move") else cut for i, cut in enumerate(cuts)]
     showing = ([cut for cut in cuts if cut["at_ns"] <= in_ns] or cuts)[-1]       # the camera on at the start
     moved = [dict(showing, at_ns=0)] + [dict(cut, at_ns=cut["at_ns"] - in_ns)
-                                         for cut in cuts if in_ns < cut["at_ns"] < out_ns]
+                                        for cut in cuts if in_ns < cut["at_ns"] < out_ns]
     return dict(edit, range_ns=[range_start + in_ns, range_start + out_ns], cuts=moved, trim_ns=None)
 
 
@@ -142,8 +149,11 @@ def dissolve_mix(frame_number, cut_frame, half_frames):
 
 
 def denoise_filter(strength):
-    """hqdn3d before the look (the Denoise effect): the dark room's high-gain noise, mostly
-    colour blotches, cleaned so the look's grain reads as film, not as camera noise."""
+    """hqdn3d before the look (the Denoise effect).
+
+    The dark room's high-gain noise, mostly colour blotches, cleaned so the look's grain reads as
+    film, not as camera noise.
+    """
     return "hqdn3d=%.2f:%.2f:%.2f:%.2f" % (2 + 4 * strength, 3 + 6 * strength, 3 + 6 * strength, 4 + 8 * strength)
 
 
@@ -177,8 +187,13 @@ def source_colour(path):
 
 def decoder_command(source, start_s, frames, lut_path, pixel_format, denoise=0, colour=("bt709", "tv"),
                     move_filter=None):
-    """colour: the source's (matrix, range), from source_colour(). The output is Rec. 709 limited.
-    move_filter: the shot's camera move (camera_move.perspective_filter), or None."""
+    """The ffmpeg command that hands over one shot's frames.
+
+    colour: the source's (matrix, range), from source_colour().
+
+    The output is Rec. 709 limited. move_filter: the shot's camera move
+    (camera_move.perspective_filter), or None.
+    """
     matrix, value_range = colour
     filters = "fps=%d:round=near,scale=%d:%d" % (FPS, WIDTH, HEIGHT)
     if move_filter:
@@ -192,8 +207,9 @@ def decoder_command(source, start_s, frames, lut_path, pixel_format, denoise=0, 
         # ffmpeg 7.1 (the hub's) still lost a couple of levels with them even on tagged frames.
         filters += (",scale=in_color_matrix=%s:in_range=%s,format=gbrp,lut3d=file='%s':interp=trilinear,"
                     "scale=out_color_matrix=bt709:out_range=tv" % (matrix, value_range, lut_path.replace("'", "")))
-    return ["ffmpeg", "-nostdin", "-v", "error", "-threads", DECODER_THREADS, "-ss", "%.6f" % max(0.0, start_s), "-i", source,
-            "-vf", filters, "-frames:v", str(frames), "-f", "rawvideo", "-pix_fmt", pixel_format, "-"]
+    return ["ffmpeg", "-nostdin", "-v", "error", "-threads", DECODER_THREADS,
+            "-ss", "%.6f" % max(0.0, start_s), "-i", source, "-vf", filters, "-frames:v", str(frames),
+            "-f", "rawvideo", "-pix_fmt", pixel_format, "-"]
 
 
 # The finished video is the one that goes to YouTube (user, 2026-11-16: "high quality,
@@ -215,7 +231,9 @@ AUDIO_EDGE_FADE_S = 0.02            # the fade in and out at the very start and 
 
 def brand_colour_filter(colour):
     """lutrgb turning the brand frame's white into `colour` ("#rrggbb"); alpha untouched.
-    The frame is pure white with transparency, so this is the colour exactly."""
+
+    The frame is pure white with transparency, so this is the colour exactly.
+    """
     red, green, blue = (int(colour[i:i + 2], 16) for i in (1, 3, 5))
     return "lutrgb=r=val*%d/255:g=val*%d/255:b=val*%d/255" % (red, green, blue)
 
@@ -233,21 +251,24 @@ BORDER_EDGES = ((0, 0, 1920, 40), (0, 1040, 1920, 40), (0, 40, 40, 1000), (1880,
 
 def brand_overlay(graph, extra_inputs, brand_dir, colour="#ffffff", logo_start_s=title_render.LOGO_WITHOUT_TITLE_S,
                   border_start_s=None):
-    """Put the brand frame on top of the finished picture, in `colour`: the border (from the
-    first frame, or with border_start_s fading in then) and the logo (fading in at
-    logo_start_s; seconds from the start of the video), two white 1920x1080 PNGs
-    with transparency in brand_dir (hub/tools/make_brand_frame.py). The last step, after the
-    look, its effects, the grain and the title, so nothing changes them. graph: the filter
-    graph so far, ending in [video], or None.
-    Each PNG is one frame, no -loop (a looping image input made ffmpeg decode copies ahead:
-    +250 MB, 2026-11-16). The border: overlay repeats a finished input's last frame. The logo:
-    the loop filter repeats its one frame (it holds just that one), timed at 30 fps for the fade;
-    only the logo's box goes through that (the full frame cost ~40 MB more on the hub). A fading
-    border goes the same way as its four edge strips (BORDER_EDGES), not the full frame."""
+    """The filters that put the border and the logo on top of the finished picture.
+
+    Put the brand frame on top of the finished picture, in `colour`: the border (from the first
+    frame, or with border_start_s fading in then) and the logo (fading in at logo_start_s; seconds
+    from the start of the video), two white 1920x1080 PNGs with transparency in brand_dir
+    (hub/tools/make_brand_frame.py). The last step, after the look, its effects, the grain and the
+    title, so nothing changes them. graph: the filter graph so far, ending in [video], or None. Each
+    PNG is one frame, no -loop (a looping image input made ffmpeg decode copies ahead: +250 MB,
+    2026-11-16). The border: overlay repeats a finished input's last frame. The logo: the loop
+    filter repeats its one frame (it holds just that one), timed at 30 fps for the fade; only the
+    logo's box goes through that (the full frame cost ~40 MB more on the hub). A fading border goes
+    the same way as its four edge strips (BORDER_EDGES), not the full frame.
+    """
     with open(os.path.join(brand_dir, BRAND_LOGO_BOX)) as f:
         box = json.load(f)
     first = 2 + sum(1 for part in extra_inputs if part == "-i")
-    extra_inputs = extra_inputs + ["-i", os.path.join(brand_dir, BRAND_BORDER), "-i", os.path.join(brand_dir, BRAND_LOGO)]
+    extra_inputs = extra_inputs + ["-i", os.path.join(brand_dir, BRAND_BORDER), "-i",
+                                   os.path.join(brand_dir, BRAND_LOGO)]
     tint = "" if colour.lower() == "#ffffff" else "," + brand_colour_filter(colour)
     fade_in = "loop=loop=-1:size=1,setpts=N/%d/TB,fade=t=in:st=%%.4f:d=%.4f:alpha=1" % (FPS, title_render.LOGO_FADE_S)
     chains = ["[%d:v]crop=%d:%d:%d:%d,format=rgba%s,%s[logo]"
@@ -263,7 +284,8 @@ def brand_overlay(graph, extra_inputs, brand_dir, colour="#ffffff", logo_start_s
         chains.append("%s[border]overlay=format=auto[bordered]" % picture)
     else:
         edges = len(BORDER_EDGES)
-        chains.append("[%d:v]format=rgba%s,split=%d%s" % (first, tint, edges, "".join("[edge%d]" % i for i in range(edges))))
+        chains.append("[%d:v]format=rgba%s,split=%d%s" % (first, tint, edges,
+                                                          "".join("[edge%d]" % i for i in range(edges))))
         for i, (x, y, w, h) in enumerate(BORDER_EDGES):
             chains.append("[edge%d]crop=%d:%d:%d:%d,%s[faded%d]" % (i, w, h, x, y, fade_in % border_start_s, i))
             source = picture if i == 0 else "[edged%d]" % (i - 1)
@@ -277,10 +299,15 @@ def encoder_command(bounce, audio_start_s, frames, out, effects=None, work_dir="
                     brand_dir=None, brand_colour="#ffffff", downbeats_s=(), title=None,
                     fonts_dir="/opt/hubd/static/shared/vendor/fonts", last_filters=None,
                     audio_fades_s=(AUDIO_EDGE_FADE_S, AUDIO_EDGE_FADE_S)):
-    """title: the edit's title (title_render): its sequence goes after the effects and under the brand frame.
-    brand_dir: the brand frame's folder (border and logo), or None for no brand frame.
-    last_filters: filters on the finished picture, after everything else (the story's slice), or None.
-    audio_fades_s: (fade in, fade out) of the sound at the video's start and end."""
+    """The ffmpeg command that turns the finished frames and the bounce into the video.
+
+    title: the edit's title (title_render): its sequence goes after the effects and under the brand
+    frame.
+
+    brand_dir: the brand frame's folder (border and logo), or None for no brand frame. last_filters:
+    filters on the finished picture, after everything else (the story's slice), or None.
+    audio_fades_s: (fade in, fade out) of the sound at the video's start and end.
+    """
     show_title = title_render.is_shown(title)
     command = render.encoder_cmd(bounce, audio_start_s, frames, out, preset=preset, crf=crf)
     pipe = command.index("-")                   # the raw video input: Rec. 709 (CAMERA_COLOUR)
@@ -319,9 +346,11 @@ def encoder_command(bounce, audio_start_s, frames, out, effects=None, work_dir="
 
 
 def why_stopped(process):
-    """Why an ffmpeg of the render stopped, for the editor's error line: killed by the kernel
-    (SIGKILL: the render's processes are the first to go when hub-ingest's memory limit is
-    reached), or ffmpeg's own last words."""
+    """Why an ffmpeg of the render stopped, for the editor's error line.
+
+    Killed by the kernel (SIGKILL: the render's processes are the first to go when hub-ingest's
+    memory limit is reached), or ffmpeg's own last words.
+    """
     if process.returncode == -signal.SIGKILL:
         return "out of memory (the look needs more than the hub has for a render)"
     message = process.stderr.read().decode(errors="replace")[-300:].strip()
@@ -329,8 +358,11 @@ def why_stopped(process):
 
 
 class EditRenderer:
-    """Runs the pipe for one edit. busy(): suspend everything while true (a take or live
-    session gets the hub). should_abort(): stop (raises render.Aborted)."""
+    """Runs the pipe for one edit.
+
+    busy(): suspend everything while true (a take or live session gets the hub). should_abort():
+    stop (raises render.Aborted).
+    """
 
     def __init__(self, edit, take_doc, video_dir, bounce, look, looks, work_dir,
                  busy=lambda: False, should_abort=lambda: False, progress=lambda done, total: None,
@@ -351,19 +383,22 @@ class EditRenderer:
         self.lut_path = look_render.write_look_lut(os.path.join(work_dir, "look.cube"), look, looks)
         self.pixel_format = "yuv420p"
         self.frame_bytes = WIDTH * HEIGHT * 3 // 2
-        self.cameras = render.cameras(take_doc, include_phones=True)
+        self.cameras = render.cameras(take_doc)
         self.processes = []
         self.suspended = False
         self.black = None                        # a black frame through the look (lazily)
 
     def audio_start_s(self):
+        """Where in the bounce the video starts, in seconds."""
         return (self.edit["range_ns"][0] - self.edit["bounce_start_ns"]) / NS
 
     def file_seconds(self, camera_id, output_frame):
+        """Where in the camera's file an output frame is, in seconds."""
         hub_ns = self.edit["range_ns"][0] + output_frame * NS // FPS
         return (hub_ns - self.cameras[camera_id]["origin_ns"]) / NS
 
     def start_decoder(self, shot):
+        """Start the shot's ffmpeg; none when the camera recorded none of it (black)."""
         shot.started = True
         first, count = shot.decoded_frames()
         if count <= 0:
@@ -380,8 +415,10 @@ class EditRenderer:
         shot.process = self.spawn(command, stdout=subprocess.PIPE)
 
     def black_frame(self):
-        """Where a camera didn't record: black, through the look's colour table (a faded
-        look lifts black in the preview too)."""
+        """The frame for where a camera didn't record.
+
+        Black, through the look's colour table (a faded look lifts black in the preview too).
+        """
         if self.black is None:
             command = ["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
                        "color=c=black:s=%dx%d:r=%d" % (WIDTH, HEIGHT, FPS), "-frames:v", "1"]
@@ -392,9 +429,11 @@ class EditRenderer:
         return self.black
 
     def spawn(self, command, **kwargs):
+        """Start a process of the render at the lowest priority, the first to go when memory runs out."""
         def lower_priority():
             try:
-                with open("/proc/self/oom_score_adj", "w") as f:       # if memory runs out, the render goes, not the hub
+                # if memory runs out, the render goes, not the hub
+                with open("/proc/self/oom_score_adj", "w") as f:
                     f.write("1000")
             except OSError:
                 pass
@@ -404,9 +443,11 @@ class EditRenderer:
         return process
 
     def read_frame(self, shot, frame_number):
-        """The shot's picture at this output frame: decoded, or black where its camera
-        didn't record. A decoder may come up a frame or two short at the very end of its
-        file (the last frame's rounding): the last picture is held then."""
+        """The shot's picture at this output frame: decoded, or black where its camera didn't record.
+
+        A decoder may come up a frame or two short at the very end of its file (the last frame's
+        rounding): the last picture is held then.
+        """
         first, count = shot.decoded_frames()
         if shot.process is None or not first <= frame_number < first + count:
             return self.black_frame()
@@ -420,6 +461,7 @@ class EditRenderer:
         raise RuntimeError("decoding %s ended early: %s" % (shot.camera_id, why_stopped(shot.process)))
 
     def as_array(self, data):
+        """A frame's bytes as an array, without copying."""
         return np.frombuffer(data, np.uint8)
 
     def wait_while_busy(self):
@@ -446,6 +488,7 @@ class EditRenderer:
                                title=self.title, fonts_dir=self.fonts_dir)
 
     def run(self, out_path):
+        """Render the whole video into out_path."""
         encoder = self.spawn(self.encoder_command(out_path), stdin=subprocess.PIPE)
         try:
             current = 0
@@ -484,9 +527,11 @@ class EditRenderer:
                 except BrokenPipeError:
                     # The encoder stopped taking pictures: say why (its own message), not "Broken pipe".
                     encoder.wait()
-                    raise RuntimeError("encoder stopped at frame %d: %s" % (frame_number, why_stopped(encoder))) from None
+                    raise RuntimeError("encoder stopped at frame %d: %s"
+                                       % (frame_number, why_stopped(encoder))) from None
                 # The outgoing shot's decoder is done once its overlap has been read.
-                if current > 0 and self.shots[current - 1].process is not None and frame_number + 1 >= self.shots[current - 1].decode_to:
+                if (current > 0 and self.shots[current - 1].process is not None
+                        and frame_number + 1 >= self.shots[current - 1].decode_to):
                     self.finish_decoder(self.shots[current - 1])
             for shot in self.shots:
                 self.finish_decoder(shot)
@@ -506,11 +551,14 @@ class EditRenderer:
             raise
 
     def dissolve(self, outgoing, incoming, mix, incoming_index):
-        """One frame of the dissolve into shots[incoming_index]: `mix` of the incoming picture
-        (the story's renderer lines the two slices up first: story_render.py)."""
+        """One frame of the dissolve into shots[incoming_index]: `mix` of the incoming picture.
+
+        (the story's renderer lines the two slices up first: story_render.py)
+        """
         return (outgoing.astype(np.float32) * (1 - mix) + incoming.astype(np.float32) * mix + 0.5).astype(np.uint8)
 
     def finish_decoder(self, shot):
+        """Close the shot's ffmpeg, if it has one."""
         if shot.process is None:
             return
         shot.process.stdout.close()

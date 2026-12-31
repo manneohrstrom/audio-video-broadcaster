@@ -1,4 +1,4 @@
-// Step 3, the video (docs/editor-plan.md section 5b): first where the video starts and ends
+// Step 3, the video (docs/editor.md, "Title sequence"): first where the video starts and ends
 // (user, 2026-11-21: the clap and the count-in stay in the edit but not in the video), then
 // the title sequence that opens the video (user, 2026-11-21): "Brockley Live" from black,
 // the song's title in its colour, then the video with a strip along the bottom for "Names stay

@@ -2,7 +2,7 @@
 
 Licenses of what is bundled: [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 
-These are the versions verified working in Phase 1 (2026-11-14). Provisioning (Ansible, Phase 2) should install exactly these and hold them (`apt-mark hold`), so an OS update can't change camera behaviour mid-project.
+The versions the rig is known to work with. Ansible installs exactly these and holds them (`apt-mark hold`), so an OS update can't change how the cameras behave.
 
 ## Camera nodes (cam1–cam4: identical package sets)
 
@@ -52,7 +52,7 @@ These are the versions verified working in Phase 1 (2026-11-14). Provisioning (A
 
 Setup: `cd deploy && /opt/homebrew/bin/python3.14 -m venv .venv && .venv/bin/pip install -r requirements.txt`.
 
-Checked 2026-11-16 (Phase 4 C2): every pinned package on the hub and on cam1 is installed at the version above and held (`apt-mark showhold`), MediaMTX v1.21.3, kernels 6.18.60.
+Checked 2026-11-16: every pinned package on the hub and on cam1 is installed at the version above and held (`apt-mark showhold`), MediaMTX v1.21.3, kernels 6.18.60.
 
 ## Holds
 
@@ -75,7 +75,6 @@ No software installed; the page runs in Chrome. Tested: Pixel 3 (Chrome 157) and
 | Library | Version | Where |
 |---|---|---|
 | qrcode-generator (Kazuhiko Arase, MIT) | 1.4.4, sha256 `18ae399f…1780` (from jsdelivr); modified 2026-11-22: UTF-8 helper replaced by TextEncoder (licensing) | `hub/hubd/static/qrcode.js`: the phone-page QR code on the hub page |
-| mp4box.js (GPAC, BSD-3-Clause) | 0.5.2, sha256 `07ccf31d…1391219` (from jsdelivr), unmodified | `hub/spike/e2/vendor/mp4box.all.min.js`: editor spike E2 (MP4/MOV sample tables for WebCodecs) |
 
 ## Editor (browser, served by the hub; no build step)
 
@@ -91,5 +90,5 @@ No software installed; the page runs in Chrome. Tested: Pixel 3 (Chrome 157) and
 | Hub page theme fonts (SIL OFL; `hub/styles/themes.css`) | @fontsource 5.3.0, from jsDelivr, in `hub/hubd/static/shared/vendor/fonts/`, licences `OFL-<name>.txt`: Shrikhand (`shrikhand-latin-400-normal.woff2`, `ae958e0d…`), Bungee (`bungee-latin-400-normal.woff2`, `126eec70…`), Oswald 600 (`oswald-latin-600-normal.woff2`, `f6cb541f…`), Archivo Black (`archivo-black-latin-400-normal.woff2`, `25f33e61…`), Caprasimo (`caprasimo-latin-400-normal.woff2`, `b1969861…`) |
 | Theme fonts with reserved names (SIL OFL) | github.com/google/fonts `main`, fetched 2026-11-22, unmodified (a subset or converted copy may not keep the name): Righteous (`Righteous-Regular.ttf`, `2ffb3fe5…`), Nixie One (`NixieOne-Regular.ttf`, `69030eb0…`), Orbitron (`Orbitron-Variable.ttf`, `f42db2dd…`); fetched 2026-12-27: Bowlby One (`BowlbyOne-Regular.ttf`, `c46a806d…`) |
 | htm (`htm.module.js`) | 3.1.1 (sha256 `ab33dd3f…e9e4`) |
-| mp4box.js (`mp4box.all.min.js`) | 0.5.2 (same file as spike E2) |
+| mp4box.js (`mp4box.all.min.js`) | 0.5.2, sha256 `07ccf31d…1391219` (GPAC, BSD-3-Clause; from jsdelivr), unmodified |
 | uPlot (`uPlot.iife.min.js`, `uPlot.min.css`) | 1.6.30, from jsDelivr, in `hub/hubd/static/` (hub page "Last hour" charts; sha256 `7f29cd14…`, `df630c6a…`) |

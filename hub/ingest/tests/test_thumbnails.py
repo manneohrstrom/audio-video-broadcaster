@@ -5,7 +5,8 @@ range (yuv420p) at its second keyframe. ffmpeg then rebuilt its filter chain and
 the sheet that held the first tile, so every tile after it sat one keyframe early against
 index.json, and with 501 keyframes it came out a sheet short ("5 sheets for 501 keyframes").
 The synthetic video here does the same: one full-range keyframe, then 100 limited-range
-ones, every frame a keyframe."""
+ones, every frame a keyframe.
+"""
 import json
 import os
 import shutil
@@ -20,8 +21,11 @@ import thumbnails  # noqa: E402
 
 
 def encode(path, frames, source, full_range, ts_offset_s=0):
-    """`frames` keyframes of a lavfi test source as H.264 in MPEG-TS, the range flag set in
-    the stream's own header (MPEG-TS keeps each part's headers when the parts are joined)."""
+    """`frames` keyframes of a lavfi test source as H.264 in MPEG-TS.
+
+    The range flag is set in the stream's own header (MPEG-TS keeps each part's headers when the
+    parts are joined).
+    """
     subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi",
                     "-i", "%s=size=64x36:rate=30" % source, "-frames:v", str(frames),
                     "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "ultrafast", "-g", "1",

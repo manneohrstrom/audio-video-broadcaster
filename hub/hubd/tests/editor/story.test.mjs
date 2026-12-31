@@ -2,7 +2,7 @@
 // (hub/ingest/story_render.py, tests/test_story_render.py). Run: node --test hub/hubd/tests/editor/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { sliceLeftShare, sliceLeftAt, positionCentredAt, SLICE_SHARE, SLICE_WIDTH } from "../../static/editor/js/story.js";
+import { sliceLeftShare, sliceLeftAt, SLICE_WIDTH } from "../../static/editor/js/story.js";
 
 const cuts = [{ atSeconds: 0, cameraId: "cam1" }, { atSeconds: 10, cameraId: "cam2", storyGlide: true }];
 const pixels = share => Math.round(share * 1920);
@@ -27,12 +27,6 @@ test("over the dissolve the slice glides, half way at the cut", () => {
   const before = sliceLeftAt(cuts, framing, 0.4, 9.9), after = sliceLeftAt(cuts, framing, 0.4, 10.1);
   assert.ok(before > 0 && before < after && after < 1312 / 1920);
   assert.equal(pixels(sliceLeftAt(cuts, framing, 0, 9.99)), 0);          // no dissolve: it jumps
-});
-
-test("a press puts the slice's middle under it", () => {
-  assert.equal(positionCentredAt(0.5), 0.5);
-  assert.equal(positionCentredAt(0), 0);
-  assert.equal(positionCentredAt(1 - SLICE_SHARE / 2), 1);
 });
 
 test("a dissolve cut holds the slice at the outgoing camera's place and moves the incoming picture", async () => {

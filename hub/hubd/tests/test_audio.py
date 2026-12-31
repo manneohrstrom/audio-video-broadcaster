@@ -1,3 +1,4 @@
+"""Songs, bounce uploads and versions (audio.py)."""
 import hashlib
 import io
 import json
@@ -50,7 +51,8 @@ class AudioTest(unittest.TestCase):
         self.upload("track-1", wav_bytes())
         self.assertEqual(self.a.rename_song(TAKE, "track-1", "  Blue  in Green ")["name"], "Blue in Green")
         song = self.a.summary(TAKE)["songs"][0]
-        self.assertEqual((song["id"], song["name"], song["versions"][0]["complete"]), ("track-1", "Blue in Green", True))
+        self.assertEqual((song["id"], song["name"], song["versions"][0]["complete"]),
+                         ("track-1", "Blue in Green", True))
         self.assertIsNotNone(song["versions"][0]["at"])
         self.a.rename_song(TAKE, "track-1", "blue in green")        # its own name, written otherwise
         for bad in ("", "  ", None, "two"):

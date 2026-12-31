@@ -8,7 +8,8 @@ look, title, story, …) that never changes. One is made:
 - by every "Make video" and "Make story", and the render is made from it, so the edit can go
   on changing while renders wait their turn;
 - of what's there now, before going back to an older one, before a smart cut replaces the
-  cut, before new audio replaces the audio, and when another window saves over it. Not if a checkpoint already holds that state.
+  cut, before new audio replaces the audio, and when another window saves over it. Not if a
+  checkpoint already holds that state.
 
 Going back copies the checkpoint into the song's edit, which makes it the newest version.
 The files: checkpoint_files.py.
@@ -25,6 +26,7 @@ FROM_THE_PAGE = ("manual", "before_smart_cut")
 
 
 def clean_name(name):
+    """The name on one line and not too long; None when there is nothing left of it."""
     if name is None:
         return None
     if not isinstance(name, str):
@@ -33,7 +35,10 @@ def clean_name(name):
 
 
 class Checkpoints:
-    """editor: editor_projects.EditorProjects, whose working copies these are states of."""
+    """The checkpoints of every edit.
+
+    editor: editor_projects.EditorProjects, whose working copies these are states of.
+    """
 
     def __init__(self, root, editor, clock=time.time):
         self.root = root
@@ -44,15 +49,18 @@ class Checkpoints:
 
     # -- reading
     def folder(self, take_id, song_id):
+        """The folder with this song's checkpoints; refuses bad ids."""
         self.editor._check_ids(take_id, song_id, 1)
         return files.folder_of(self.root, take_id, song_id)
 
     def path(self, take_id, song_id, checkpoint_id):
+        """The checkpoint's file; refuses bad ids."""
         if not files.ID.match(str(checkpoint_id or "")):
             raise ProjectError("bad checkpoint")
         return os.path.join(self.folder(take_id, song_id), checkpoint_id + ".json")
 
     def get(self, take_id, song_id, checkpoint_id):
+        """The whole checkpoint, its edit included; refuses one that is gone."""
         document = files.read(self.path(take_id, song_id, checkpoint_id))
         if document is None:
             raise ProjectError("that checkpoint isn't there any more")
@@ -74,7 +82,8 @@ class Checkpoints:
                 document = files.read(path)
                 if document is None:
                     continue
-                known = self.read_already[path] = (stamp, summary(document), files.fingerprint(document["edit"], document.get("bounce_start_ns")))
+                known = self.read_already[path] = (stamp, summary(document),
+                                                   files.fingerprint(document["edit"], document.get("bounce_start_ns")))
             out.append(known[1:])
         return sorted(out, key=lambda found: (found[0]["at"], found[0]["id"]), reverse=True)
 
@@ -96,13 +105,17 @@ class Checkpoints:
 
     def _add(self, take_id, song_id, kind, edit, bounce_start_ns, name=None):
         folder, at = self.folder(take_id, song_id), self.clock()
-        document = files.document(files.free_id(folder, at), at, kind, edit, edit["song_version"], bounce_start_ns, name)
+        document = files.document(files.free_id(folder, at), at, kind, edit, edit["song_version"],
+                                  bounce_start_ns, name)
         files.write(folder, document)
         return summary(document)
 
     def make(self, take_id, song_id, kind="manual", name=None):
-        """A checkpoint of the song's edit as saved now. If the newest one already holds
-        exactly this state, that one is used (and takes the name, if it has none)."""
+        """A checkpoint of the song's edit as saved now.
+
+        If the newest one already holds exactly this state, that one is used (and takes the name, if
+        it has none).
+        """
         if kind not in files.KINDS:
             raise ProjectError("bad kind of checkpoint")
         name = clean_name(name)
@@ -111,13 +124,16 @@ class Checkpoints:
             if edit is None:
                 raise ProjectError("nothing to save yet: make a cut in the editor first")
             newest = next(iter(self._described(take_id, song_id)), None)
-            if newest and newest[1] == files.fingerprint(edit, start_ns) and (not name or newest[0]["name"] in (None, name)):
+            if (newest and newest[1] == files.fingerprint(edit, start_ns)
+                    and (not name or newest[0]["name"] in (None, name))):
                 return self.rename(take_id, song_id, newest[0]["id"], name) if name else dict(newest[0])
             return self._add(take_id, song_id, kind, edit, start_ns, name)
 
     def keep_current(self, take_id, song_id, kind):
-        """Before the edit is replaced: a checkpoint of it, unless one already holds this
-        state. Returns the new checkpoint, or None when nothing would be lost."""
+        """Before the edit is replaced: a checkpoint of it, unless one already holds this state.
+
+        Returns the new checkpoint, or None when nothing would be lost.
+        """
         with self.lock:
             edit, start_ns = self._working_copy(take_id, song_id)
             if edit is None:
@@ -128,21 +144,27 @@ class Checkpoints:
             return self._add(take_id, song_id, kind, edit, start_ns)
 
     def new_audio(self, take_id, song_id, version):
-        """An uploaded file becomes the edit's audio (user, 2026-12-31). Without an edit there's
-        nothing to do: a song starts with its newest audio."""
+        """An uploaded file becomes the edit's audio (user, 2026-12-31).
+
+        Without an edit there's nothing to do: a song starts with its newest audio.
+        """
         with self.lock:
             edit = self.editor._newest_working_copy(take_id, song_id)
             if not isinstance(edit, dict) or ("bounce_start_ns" in edit and edit.get("song_version") == version):
                 return None
             if "bounce_start_ns" not in edit:    # from before the audio was part of it: it used the newest till now
-                edit = dict(edit, bounce_start_ns=None, song_version=self.editor.audio_version(take_id, song_id, edit, before=version))
+                edit = dict(edit, bounce_start_ns=None,
+                            song_version=self.editor.audio_version(take_id, song_id, edit, before=version))
                 self.editor._write_working_copy(take_id, song_id, edit)
             return self._replace_audio(take_id, song_id, edit, version)
 
     def use_latest_audio(self, take_id, song_id):
-        """The editor's "Update with latest audio" (user, 2026-12-31): an edit gone back to an older
+        """Put the newest upload in the edit: the editor's "Update with latest audio".
+
+        The editor's "Update with latest audio" (user, 2026-12-31): an edit gone back to an older
         video gets the newest upload. It goes where the user last put that file by hand, if they
-        did, so it's aligned only once; else where the hub puts it."""
+        did, so it's aligned only once; else where the hub puts it.
+        """
         with self.lock:
             edit = self.editor._newest_working_copy(take_id, song_id)
             latest = self.editor.audio_version(take_id, song_id, None)
@@ -154,8 +176,11 @@ class Checkpoints:
             return self._replace_audio(take_id, song_id, edit, latest, by_hand and by_hand["bounce_start_ns"])
 
     def _replace_audio(self, take_id, song_id, edit, version, by_hand_ns=None):
-        """Another file for the edit; everything else in it stays. What was there first becomes a
-        checkpoint, with the audio it had. by_hand_ns: where the user put this file, or None."""
+        """Another file for the edit; everything else in it stays.
+
+        What was there first becomes a checkpoint, with the audio it had. by_hand_ns: where the user
+        put this file, or None.
+        """
         _, start_ns = self._working_copy(take_id, song_id)
         kept = self.keep_current(take_id, song_id, "before_new_audio")
         self.editor._write_working_copy(take_id, song_id, dict(
@@ -174,7 +199,9 @@ class Checkpoints:
     # -- going back
     def restore(self, take_id, song_id, checkpoint_id):
         """Make a checkpoint the song's edit again, its audio and where that sat included.
-        What was there first becomes a checkpoint of its own."""
+
+        What was there first becomes a checkpoint of its own.
+        """
         with self.lock:
             document = self.get(take_id, song_id, checkpoint_id)
             kept = self.keep_current(take_id, song_id, "before_restore")
@@ -187,13 +214,17 @@ class Checkpoints:
                     "checkpoint": summary(document)}
 
     def save_edit(self, take_id, song_id, version, edit):
-        """The editor's save. based_on: the saved_at of the edit the page started from. If
-        another window has saved since, that state is kept as a checkpoint first."""
+        """The editor's save.
+
+        based_on: the saved_at of the edit the page started from. If another window has saved since,
+        that state is kept as a checkpoint first.
+        """
         with self.lock:
             if "based_on" in edit:
                 current = self.editor._newest_working_copy(take_id, song_id)
                 # Only the audio was replaced since (new_audio)? The new one stays, so nothing is lost.
-                known = [current[key] for key in ("saved_at", "before_audio_saved_at") if key in current] if isinstance(current, dict) else None
+                known = [current[key] for key in ("saved_at", "before_audio_saved_at")
+                         if key in current] if isinstance(current, dict) else None
                 if known is not None and edit["based_on"] not in (known or [None]):
                     self.keep_current(take_id, song_id, "before_other_window")
             return self.editor.save_edit(take_id, song_id, version, edit)

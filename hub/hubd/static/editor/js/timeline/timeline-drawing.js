@@ -49,6 +49,7 @@ export function layoutLanes(cameras, { compact = false, sync = false, music = fa
   return { lanes, height: top };
 }
 
+/** The lane at this height on the canvas, or null. */
 export function laneAt(lanes, y) {
   return lanes.find(lane => y >= lane.top - 3 && y < lane.top + lane.height + 3) || null;
 }
@@ -117,7 +118,7 @@ export class TimelineDrawing {
     this.drawHoverTip(context, width, height);
   }
 
-  // -- the AI cut: what it heard, and why it cut (docs/ai-cut-plan.md)
+  // -- the AI cut: what it heard, and why it cut (docs/smart-cut.md)
   /** The Music lane: each section the model heard as a block with its name and leader,
    *  each moment as a small mark on top. */
   drawMusic(context, lane, width) {

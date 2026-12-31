@@ -38,6 +38,8 @@ SETTINGS = {"auto": True, "black": False, "dissolve": False, "shortest": 8, "lon
 
 
 class Show:
+    """Which camera the screens show, the cutting and the look."""
+
     def __init__(self, path, list_cameras, received=lambda camera: None, clock=time.time, rng=None):
         """list_cameras(): [{"id", "name", "on_air", "starting"}]. received(camera): bytes so far, or None."""
         self.path, self.list_cameras, self.received = path, list_cameras, received
@@ -61,8 +63,10 @@ class Show:
     # -- what the pages see
 
     def state(self):
+        """Everything the show view and the screens need to know."""
         with self.changed:
-            return dict(self.settings, version=self.version, now=self.clock(), program=self.program, since=self.since, next=self.next,
+            return dict(self.settings, version=self.version, now=self.clock(), program=self.program, since=self.since,
+                        next=self.next,
                         cameras=[dict(camera, picture=self.usable(camera["id"])) for camera in self.cameras],
                         live=self.is_live(), message=self.message, screens=self.screen_count)
 
@@ -78,13 +82,16 @@ class Show:
         """How long after a change this screen follows. The one opened first goes first."""
         order = list(self.screens)
         within = min(TURNS_WITHIN_S, self.settings["shortest"]) if self.settings["auto"] else TURNS_WITHIN_S
-        return turn_delay(order.index(screen), len(order), within, DISSOLVE_TURN_S if self.settings["dissolve"] else TURN_S)
+        return turn_delay(order.index(screen), len(order), within,
+                          DISSOLVE_TURN_S if self.settings["dissolve"] else TURN_S)
 
     def saw(self, screen):
+        """A screen has just asked: remember that it is there."""
         if screen:
             self.screens[screen] = self.clock()
 
     def announce(self):
+        """Tell everyone waiting that something changed (called with the lock held)."""
         self.version += 1
         self.changed.notify_all()
 
@@ -102,7 +109,8 @@ class Show:
             self.settings.update(checked)
             if "camera" in wanted:
                 self.message = ""
-                self.next = None if wanted["camera"] == self.program else {"camera": wanted["camera"], "at": now + LEAD_S}
+                self.next = None if wanted["camera"] == self.program else {"camera": wanted["camera"],
+                                                                           "at": now + LEAD_S}
             elif "auto" in checked or (self.settings["auto"] and {"black", "shortest", "longest"} & set(checked)):
                 self.plan(now)
             elif self.settings["auto"] and self.next and self.next["camera"] in self.settings["left_out"]:
@@ -125,6 +133,7 @@ class Show:
     # -- the clockwork
 
     def run(self, stop, log=lambda text: None):
+        """Tick until stop is set."""
         while not stop.wait(TICK_S):
             try:
                 self.tick()
@@ -132,12 +141,14 @@ class Show:
                 log("show: %r" % error)
 
     def tick(self):
+        """Look at the cameras now and then, and make the changes that are due."""
         now = self.clock()
         if now - self.looked_at >= LOOK_EVERY_S:
             self.looked_at = now
             listed = self.list_cameras()
             program = self.program
-            bytes_so_far = self.received(program) if program else None      # asked without the lock: it can take a while
+            # asked without the lock: it can take a while
+            bytes_so_far = self.received(program) if program else None
             with self.changed:
                 self.look_around(listed, program, bytes_so_far, now)
         with self.changed:
@@ -146,6 +157,7 @@ class Show:
             self.replace_lost(now)
 
     def look_around(self, listed, program, bytes_so_far, now):
+        """Bring the list of cameras and what works up to date (called with the lock held)."""
         before = (self.state()["cameras"], self.screen_count, self.message)
         known = {camera["id"]: camera for camera in self.cameras}
         for camera in listed:
@@ -169,6 +181,7 @@ class Show:
             self.announce()
 
     def show(self, camera, now, at=None):
+        """Put this camera on the screens (called with the lock held)."""
         self.program, self.since, self.lost_since = camera, at or now, None
         self.last_shown[camera] = now
         self.plan(now)
@@ -185,6 +198,7 @@ class Show:
             self.next = {"camera": camera, "at": max(at or now + shot, now + LEAD_S)}
 
     def replace_lost(self, now):
+        """Change to another camera when the one showing is gone; start over when LIVE has ended."""
         if not self.is_live():                          # LIVE ended: black, and ready for the next one
             if self.cameras and self.gone_for(LOST_FOR_S, now):
                 self.cameras, self.program, self.next, self.message = [], None, None, ""
@@ -195,7 +209,8 @@ class Show:
         usable = [camera["id"] for camera in self.cameras if self.usable(camera["id"])]
         if self.program is None:
             if usable:
-                self.show(next((camera for camera in usable if camera not in self.settings["left_out"]), usable[0]), now)
+                self.show(next((camera for camera in usable if camera not in self.settings["left_out"]), usable[0]),
+                          now)
         elif self.usable(self.program):
             self.lost_since = None
             if self.next and not self.usable(self.next["camera"]) and self.settings["auto"]:
@@ -213,42 +228,54 @@ class Show:
             other = next_camera(self.taking_part() or usable, self.program, self.last_shown, self.rng)
             if other and self.gone_for(wait, now):
                 names = {camera["id"]: camera["name"] for camera in self.cameras}
-                self.message, self.message_at = "%s lost its picture, so %s is on." % (names[self.program], names[other]), now
+                self.message, self.message_at = (
+                    "%s lost its picture, so %s is on." % (names[self.program], names[other]), now)
                 self.next = {"camera": other, "at": now + LEAD_S}
                 self.announce()
 
     def gone_for(self, seconds, now):
+        """Has the camera showing been gone for this long? Starts counting at the first call."""
         if self.lost_since is None:
             self.lost_since = now
         return now - self.lost_since >= seconds
 
     def is_live(self):
+        """Is any camera on air or on its way?"""
         return any(camera["on_air"] or camera["starting"] for camera in self.cameras)
 
     def usable(self, camera):
+        """Is the camera on air, and has it not just failed?"""
         return any(c["id"] == camera and c["on_air"] for c in self.cameras) \
             and not program_failed(self.failed_at, camera, self.clock())
 
     def taking_part(self):
+        """The cameras the auto-cut may pick: usable and not left out by the user."""
         return [camera["id"] for camera in self.cameras
                 if camera["id"] not in self.settings["left_out"] and self.usable(camera["id"])]
 
 
 def program_failed(failed_at, camera, now):
+    """Did this camera's picture fail so recently that it shouldn't be tried yet?"""
     return now - failed_at.get(camera, float("-inf")) < FAILED_FOR_S
 
 
 def turn_delay(place, screens, within, turn):
-    """Seconds after a change for the screen at this place (0, 1, ...): one by one, or evenly in
-    groups when that many turns don't fit in `within`."""
+    """Seconds after a change for the screen at this place (0, 1, ...).
+
+    One by one, or evenly in groups when that many turns don't fit in `within`.
+    """
     turns = max(1, min(screens, int(within / turn + 1e-6)))
     return round(place * turns // screens * turn, 3)
 
 
 def next_camera(candidates, showing, last_shown, rng):
-    """One of the candidates, not the one showing, and rather one that hasn't been on for a
-    while: with two or more others, the one just left doesn't come straight back. None: no other."""
-    others = sorted((camera for camera in candidates if camera != showing), key=lambda camera: last_shown.get(camera, 0))
+    """The camera to cut to, or None when there is no other.
+
+    One of the candidates, not the one showing, and rather one that hasn't been on for a while: with
+    two or more others, the one just left doesn't come straight back. None: no other.
+    """
+    others = sorted((camera for camera in candidates if camera != showing),
+                    key=lambda camera: last_shown.get(camera, 0))
     return rng.choice(others[:-(-len(others) * 3 // 5)]) if others else None
 
 
@@ -263,7 +290,8 @@ def check_settings(wanted):
         elif key in ("shortest", "longest"):
             good = is_number(value, *SHOT_S)
         elif key == "left_out":
-            good = isinstance(value, list) and len(value) <= 50 and all(isinstance(c, str) and len(c) <= 40 for c in value)
+            good = isinstance(value, list) and len(value) <= 50 and all(isinstance(c, str) and len(c) <= 40
+                                                                        for c in value)
         elif key == "look":
             good = is_look(value)
         else:
@@ -275,10 +303,12 @@ def check_settings(wanted):
 
 
 def is_number(value, low, high):
+    """Is it a number from low to high (True and False aren't)?"""
     return isinstance(value, (int, float)) and not isinstance(value, bool) and low <= value <= high
 
 
 def is_look(value):
+    """Is it a look the screens can draw: a filter, its strength, and effects with theirs?"""
     return (isinstance(value, dict) and set(value) == {"filter", "strength", "effects"}
             and isinstance(value["filter"], str) and len(value["filter"]) <= 80 and is_number(value["strength"], 0, 1)
             and isinstance(value["effects"], dict) and len(value["effects"]) <= 50
@@ -286,6 +316,7 @@ def is_look(value):
 
 
 def read_settings(path):
+    """The saved settings, checked; {} when they can't be read."""
     try:
         with open(path) as f:
             return check_settings(json.load(f))
@@ -294,6 +325,7 @@ def read_settings(path):
 
 
 def write_settings(path, settings):
+    """Save the settings in one step."""
     with open(path + ".tmp", "w") as f:
         json.dump(settings, f)
     os.replace(path + ".tmp", path)

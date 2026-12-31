@@ -1,7 +1,8 @@
 """Focus help for the cameras view: how sharp the middle of a still is.
 
 OpenCV is imported on first use, so hubd starts without it (and its memory) until a still
-is measured."""
+is measured.
+"""
 _cv = None
 
 
@@ -18,9 +19,10 @@ def _cv2():
 
 
 def sharpness(jpeg, crop=1 / 3):
-    """Detail in the middle of the picture (variance of the Laplacian on the central third,
-    full resolution). Higher is sharper; only comparable for one camera looking at the same
-    scene."""
+    """Detail in the middle of the picture (variance of the Laplacian on the central third, full resolution).
+
+    Higher is sharper; only comparable for one camera looking at the same scene.
+    """
     cv2, np = _cv2()
     im = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_GRAYSCALE)
     if im is None:

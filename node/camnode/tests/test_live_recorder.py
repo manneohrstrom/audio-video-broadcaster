@@ -1,5 +1,7 @@
-"""LIVE recorded too: live_recorder.py on its own, and with camnode, against a small fake
-RTSP server. What matters most: whatever happens to the recording, LIVE isn't touched."""
+"""LIVE recorded too: live_recorder.py on its own, and with camnode, against a small fake RTSP server.
+
+What matters most: whatever happens to the recording, LIVE isn't touched.
+"""
 import json
 import os
 import signal
@@ -40,8 +42,11 @@ def frame_packets(seq, stamp, key):
 
 
 class FakeLive:
-    """Serves frames at 200 a second of 30 fps time. lose: frame numbers never sent (their
-    packet numbers are used up); hang_up_after: closes the connection after that many frames."""
+    """Serves frames at 200 a second of 30 fps time.
+
+    lose: frame numbers never sent (their packet numbers are used up); hang_up_after: closes the
+    connection after that many frames.
+    """
 
     def __init__(self, lose=(), hang_up_after=None, ready_in_s=0):
         self.ready_at = time.time() + ready_in_s
@@ -73,7 +78,8 @@ class FakeLive:
                     connection.sendall(b"RTSP/1.0 404 Not Found\r\nCSeq: 1\r\n\r\n")
                     return
                 body = "m=video 0 RTP/AVP 96\r\na=control:trackID=0\r\n" if method == b"DESCRIBE" else ""
-                connection.sendall(("RTSP/1.0 200 OK\r\nCSeq: %s\r\nSession: abc;timeout=60\r\nContent-Length: %d\r\n\r\n%s"
+                connection.sendall(("RTSP/1.0 200 OK\r\nCSeq: %s\r\nSession: abc;timeout=60\r\n"
+                                    "Content-Length: %d\r\n\r\n%s"
                                     % (cseq, len(body), body)).encode())
                 if method == b"PLAY":
                     return self.stream(connection)

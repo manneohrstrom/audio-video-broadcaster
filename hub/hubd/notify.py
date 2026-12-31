@@ -1,7 +1,9 @@
-"""Phone notifications through ntfy (user, 2026-12-09): a short message when something the
-user waits for is done or needs them: a night's takes ready to edit, a camera's ingest given
-up, a video rendered, a YouTube upload finished or refused, a smart cut done or failed, the
-STUDIO drive nearly full, a phone still holding part of a take. Standard library only.
+"""Phone notifications through ntfy (user, 2026-12-09).
+
+A short message when something the user waits for is done or needs them: a night's takes ready
+to edit, a camera's ingest given up, a video rendered, a YouTube upload finished or refused, a
+smart cut done or failed, the STUDIO drive nearly full, a phone still holding part of a take.
+Standard library only.
 
 ntfy (https://ntfy.sh) is a free push service: the ntfy app on the phone subscribes to a
 topic, and anyone who POSTs to that topic sends it a notification. There is no account, so
@@ -61,9 +63,15 @@ def message_document(topic, title, message, priority=NORMAL, tags=None, click=No
 
 
 class Notifier:
+    """Sends messages to the topic in topic_file, in the background."""
+
     def __init__(self, topic_path=DEFAULT_TOPIC_PATH, post=None, background=True, log=None):
-        """post(url, body_bytes): sends one request (tests pass a fake). background: send on a
-        thread of its own (the services) or right away (tests)."""
+        """Where the messages go, and how they are sent.
+
+        post(url, body_bytes): sends one request (tests pass a fake).
+
+        background: send on a thread of its own (the services) or right away (tests).
+        """
         self.topic_path = topic_path
         self.post = post or _post
         self.background = background

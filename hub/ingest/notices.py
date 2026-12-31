@@ -4,7 +4,7 @@ Pure functions over ingest's state, so they're easy to test:
   - session_summary: one message when a round of ingest has settled (everything it could do
     is done): the takes now ready to edit, cameras that need attention, phones still
     holding part of a take. One message a night rather than one per take.
-  - render_finished / render_failed: a video, story or quick mix.
+  - render_finished / render_failed: a video or story.
   - drive_low: the STUDIO drive is filling up.
 Each returns (title, message, priority, tags) for Notifier.send.
 """
@@ -37,7 +37,8 @@ def take_line(take_id, cameras, names):
     members = {c: cs for c, cs in (cameras or {}).items() if is_camera(cs)}
     pis = sum(1 for c in members if c.startswith("cam"))
     phones = len(members) - pis
-    parts = [" + ".join(p for p in (_plural(pis, "Pi") if pis else "", _plural(phones, "phone") if phones else "") if p)]
+    parts = [" + ".join(p for p in (_plural(pis, "Pi") if pis else "", _plural(phones, "phone") if phones else "")
+                        if p)]
     longest = max([cs.get("duration_s") or 0 for cs in members.values()] or [0])
     if longest:
         parts.append(notify.duration_text(longest))
@@ -49,8 +50,10 @@ def take_line(take_id, cameras, names):
 
 def session_summary(ready, takes, new_problems, phones_waiting, names):
     """The settled round's message, or None when there's nothing new to say.
-    ready: take ids completed since the last summary. new_problems: {"take/camera": error}
-    not reported before. phones_waiting: [(take_id, phone id, label)] not reported before."""
+
+    ready: take ids completed since the last summary. new_problems: {"take/camera": error} not
+    reported before. phones_waiting: [(take_id, phone id, label)] not reported before.
+    """
     if not ready and not new_problems and not phones_waiting:
         return None
     lines = []
@@ -61,7 +64,8 @@ def session_summary(ready, takes, new_problems, phones_waiting, names):
         lines.append("Needs attention (see the archive):")
         for key, error in sorted(new_problems.items()):
             take_id, camera = key.split("/", 1)
-            lines.append("• %s, %s: %s" % (notify.take_label(take_id, names), notify.camera_label(camera, names), error[-200:]))
+            lines.append("• %s, %s: %s" % (notify.take_label(take_id, names), notify.camera_label(camera, names),
+                                           error[-200:]))
     if phones_waiting:
         lines.append("A phone still has part of a take (open its page on the studio Wi-Fi to send the rest):")
         lines += ["• %s, %s" % (notify.camera_label(phone, names, label), notify.take_label(take_id, names))
@@ -76,10 +80,11 @@ def session_summary(ready, takes, new_problems, phones_waiting, names):
     return title, "\n".join(lines), notify.HIGH if trouble else notify.NORMAL, ["warning"] if trouble else ["clapper"]
 
 
-KIND_NAMES = {"edit": "Video", "story": "Story", "quick": "Quick mix"}
+KIND_NAMES = {"edit": "Video", "story": "Story"}
 
 
 def render_finished(job, names, channel_name=None):
+    """The message for a finished render: (title, message, priority, tags)."""
     kind = KIND_NAMES.get(job.get("kind"), "Video")
     details = []
     if job.get("video_number"):
@@ -98,6 +103,7 @@ def render_finished(job, names, channel_name=None):
 
 
 def render_failed(job, names):
+    """The message for a failed render."""
     kind = KIND_NAMES.get(job.get("kind"), "Video")
     title = "%s failed: %s" % (kind, job.get("song_name") or job.get("song"))
     message = "%s\n%s" % (notify.take_label(job["take"], names), str(job.get("error") or "")[-400:])
@@ -105,6 +111,7 @@ def render_failed(job, names):
 
 
 def drive_low(free_gb, label="STUDIO"):
+    """The message for a nearly full drive."""
     return ("%s drive nearly full" % label,
             "%.0f GB free. Delete takes you no longer need in the archive, or swap the drive." % free_gb,
             notify.HIGH, ["floppy_disk"])

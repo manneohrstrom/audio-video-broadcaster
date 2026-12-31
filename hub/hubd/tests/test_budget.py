@@ -1,3 +1,4 @@
+"""How long a take can be (budget.py)."""
 import os
 import sys
 import tempfile

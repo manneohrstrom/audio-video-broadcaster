@@ -1,4 +1,4 @@
-"""Strip thumbnails for the editor's timeline (docs/editor-plan.md, M-E3).
+"""Strip thumbnails for the editor's timeline (docs/editor.md).
 
 The timeline shows every camera as a filmstrip over the whole song. The strips need small
 pictures along the whole take; decoding video for them in the browser would be far too
@@ -71,4 +71,5 @@ def make_thumbnails(mov_path, out_dir, ffmpeg="ffmpeg", ffprobe="ffprobe", nice=
 
 
 def have_thumbnails(out_dir):
+    """Are this camera's thumbnails done? (their index is written last)"""
     return os.path.exists(os.path.join(out_dir, "index.json"))

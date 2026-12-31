@@ -1,4 +1,4 @@
-# YouTube uploads of the finished videos (hub/ingest/youtube_upload.py, docs/youtube-plan.md).
+# YouTube uploads of the finished videos (hub/ingest/youtube_upload.py, docs/youtube.md).
 # Separate from hub-ingest so a long upload never holds up the next render, and a network
 # problem here can't touch ingest, REC or LIVE. One upload at a time; pauses while recording.
 [Unit]

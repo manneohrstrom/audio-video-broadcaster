@@ -1,6 +1,6 @@
 """Editor projects: what the editor page needs to edit one song, and the edit it saves.
 
-The editor (docs/editor-plan.md, M-E3) edits one synced song version at a time. For that
+The editor (docs/editor.md) edits one synced song version at a time. For that
 it needs, on the hub clock (nanoseconds, the clock the cameras stamp their frames with):
 
   - every camera of the take: its file, where the file's t=0 sits on the hub clock, when
@@ -9,8 +9,7 @@ it needs, on the hub clock (nanoseconds, the clock the cameras stamp their frame
   - the song's range: where the bounce and the cameras overlap;
   - the edit so far: a list of cuts, each "from here on, show this camera".
 
-The edit format is the one in docs/editor-plan.md section 2 (shared with the quick mix and
-the render): cut times are nanoseconds from the start of the song's range.
+The edit format is the one in docs/editor.md, "The edit": cut times are nanoseconds from the start of the song's range.
 
 Where edits live: one working copy per song (not per bounce version: user, 2026-11-16, a
 new mix re-renders the same cut and look), saved on the hub's SD card while the user
@@ -18,8 +17,7 @@ edits (so the STUDIO drive doesn't have to be mounted read-write); a copy goes t
 drive with every rendered video. Its times are on the hub clock, so it fits any synced
 bounce of the song (rebased when the song's range moves). When there is no working copy
 yet, the editor starts with the first Pi camera for the whole song: nothing is cut
-automatically until the user asks (user, 2026-11-28: the AI cut button, ai_cut.py; the
-rule-based cut and the quick mix's cut as a start were removed).
+automatically until the user asks for a smart cut (user, 2026-11-28; ai_cut.py).
 
 Each camera comes with what it shows in this take (camera_tags.py): the take's own tags,
 else those copied at REC, else the camera's current ones.
@@ -55,8 +53,10 @@ class ProjectError(ValueError):
 
 
 def grid_origin_ns(first_frame_ns):
-    """Hub time of a camera file's t=0: the 30 fps time-of-day slot at or before its first
-    frame. Ingest stamps the file's timecode there; true for real-timing and conformed files."""
+    """Hub time of a camera file's t=0: the 30 fps time-of-day slot at or before its first frame.
+
+    Ingest stamps the file's timecode there; true for real-timing and conformed files.
+    """
     whole_seconds, fraction_ns = divmod(first_frame_ns, NS_PER_SECOND)
     slot = fraction_ns * FRAME_RATE // NS_PER_SECOND
     return whole_seconds * NS_PER_SECOND + slot * NS_PER_SECOND // FRAME_RATE
@@ -125,9 +125,12 @@ TITLE_MAX_CHARACTERS = 80
 
 
 def validate_title(title, song_s):
-    """The edit's title sequence (the title, its colour, the strip's one-line title and the
-    names under it, how long they stay: duration_s), or None. start_s is from the older title (no longer used; kept).
-    Rendered by hub/ingest/title_render.py."""
+    """The edit's title sequence, checked, or None.
+
+    The edit's title sequence (the title, its colour, the strip's one-line title and the names under
+    it, how long they stay: duration_s), or None. start_s is from the older title (no longer used;
+    kept). Rendered by hub/ingest/title_render.py.
+    """
     if title is None:
         return None
     if not isinstance(title, dict):
@@ -148,7 +151,8 @@ def validate_title(title, song_s):
     if not isinstance(colour, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", colour):
         raise ProjectError("title.colour must be a colour like #ffffff")
     start_s, duration_s = title.get("start_s", 0), title.get("duration_s", 6)
-    for value, what, low, high in ((start_s, "title.start_s", 0, max(0.0, song_s)), (duration_s, "title.duration_s", 1, 60)):
+    for value, what, low, high in ((start_s, "title.start_s", 0, max(0.0, song_s)),
+                                   (duration_s, "title.duration_s", 1, 60)):
         if not isinstance(value, (int, float)) or isinstance(value, bool) or not low <= value <= high:
             raise ProjectError("%s must be %g-%g seconds" % (what, low, high))
     return {"on": on, "text": text(title.get("text", ""), "title.text"),
@@ -211,10 +215,13 @@ def clean_move(move):
 
 
 def rebase_cuts(cuts, old_range_ns, new_range_ns):
-    """Move cuts made against an older song range onto the current one (the bounce was
-    synced again, so the range moved a little). Cut times stay the same on the hub clock;
-    cuts that now fall before the start collapse into the first cut, ones after the end go.
-    None if the ranges don't overlap at all (then the old edit belongs to something else)."""
+    """Move cuts made against an older song range onto the current one.
+
+    Move cuts made against an older song range onto the current one (the bounce was synced again, so
+    the range moved a little). Cut times stay the same on the hub clock; cuts that now fall before
+    the start collapse into the first cut, ones after the end go. None if the ranges don't overlap
+    at all (then the old edit belongs to something else).
+    """
     old_start, old_end = old_range_ns
     new_start, new_end = new_range_ns
     if old_end <= new_start or new_end <= old_start:
@@ -234,8 +241,10 @@ MIN_VIDEO_NS = 1_000_000_000          # the shortest video a start and end may l
 
 
 def validate_trim(trim_ns, range_length_ns):
-    """The video's start and end, [start, end] in ns from the start of the range, or None
-    for the whole song (user, 2026-11-21: the clap stays in the edit, not in the video)."""
+    """The video's start and end in ns from the start of the range, or None for the whole song.
+
+    (user, 2026-11-21: the clap stays in the edit, not in the video)
+    """
     if trim_ns is None:
         return None
     if (not isinstance(trim_ns, list) or len(trim_ns) != 2
@@ -250,8 +259,10 @@ def validate_trim(trim_ns, range_length_ns):
 
 
 def rebase_trim(trim_ns, old_range_ns, new_range_ns):
-    """The start and end moved onto a new song range (as rebase_cuts), clamped into it;
-    None when there's nothing left of it or there was none."""
+    """The start and end moved onto a new song range (as rebase_cuts), clamped into it.
+
+    None when there's nothing left of it or there was none.
+    """
     if not isinstance(trim_ns, list) or len(trim_ns) != 2:
         return None
     shift = old_range_ns[0] - new_range_ns[0]
@@ -267,9 +278,12 @@ THUMBNAIL_MAX_DARKEN = 0.8          # as hub/ingest/video_thumbnail.py
 
 
 def validate_thumbnail(thumbnail, range_length_ns):
-    """The YouTube thumbnail (user, 2026-12-01; hub/ingest/video_thumbnail.py), or None:
-    at_ns, the frame (ns from the start of the range, as trim_ns), and darken, how much the
-    frame is darkened under the title (0..THUMBNAIL_MAX_DARKEN)."""
+    """The YouTube thumbnail's settings, checked, or None.
+
+    The YouTube thumbnail (user, 2026-12-01; hub/ingest/video_thumbnail.py), or None: at_ns, the
+    frame (ns from the start of the range, as trim_ns), and darken, how much the frame is darkened
+    under the title (0..THUMBNAIL_MAX_DARKEN).
+    """
     if thumbnail is None:
         return None
     if not isinstance(thumbnail, dict):
@@ -283,8 +297,7 @@ def validate_thumbnail(thumbnail, range_length_ns):
 
 
 def rebase_thumbnail(thumbnail, old_range_ns, new_range_ns):
-    """The thumbnail's frame moved onto a new song range (as rebase_trim); None when it's
-    no longer inside it."""
+    """The thumbnail's frame moved onto a new song range (as rebase_trim); None when it's no longer inside it."""
     if not isinstance(thumbnail, dict) or not isinstance(thumbnail.get("at_ns"), int):
         return None
     at_ns = thumbnail["at_ns"] + old_range_ns[0] - new_range_ns[0]
@@ -292,9 +305,12 @@ def rebase_thumbnail(thumbnail, old_range_ns, new_range_ns):
 
 
 def validate_story(story, camera_ids, range_length_ns):
-    """The Instagram story (hub/ingest/story_render.py), or None: range_ns, its start and end
-    as trim_ns (or None: 30 s from the video's start), and framing, where the 9:16 slice sits
-    in each camera's picture (0 left edge .. 1 right edge; cameras not in it are centred)."""
+    """The Instagram story's settings, checked, or None.
+
+    The Instagram story (hub/ingest/story_render.py), or None: range_ns, its start and end as
+    trim_ns (or None: 30 s from the video's start), and framing, where the 9:16 slice sits in each
+    camera's picture (0 left edge .. 1 right edge; cameras not in it are centred).
+    """
     if story is None:
         return None
     if not isinstance(story, dict):
@@ -377,8 +393,11 @@ class EditorProjects:
         return os.path.join(self.edits_dir, take_id, song_id + ".json")
 
     def _older_per_version_copy(self, take_id, song_id):
-        """Edits saved before 2026-11-17 were per bounce version (edits/<take>/<song>/v<N>.json):
-        the newest of those is the song's edit until it's saved again."""
+        """The song's edit from when edits were saved per bounce version, or None.
+
+        Edits saved before 2026-11-17 are in edits/<take>/<song>/v<N>.json: the newest of those is
+        the song's edit until it's saved again.
+        """
         folder = os.path.join(self.edits_dir, take_id, song_id)
         try:
             names = [n for n in os.listdir(folder) if re.match(r"^v\d+\.json$", n)]
@@ -404,8 +423,11 @@ class EditorProjects:
         return song, version_info
 
     def audio_version(self, take_id, song_id, edit, song=None, before=None):
-        """Which uploaded file is this edit's audio. An edit from before that was part of it
-        (it has no bounce_start_ns), and a song without one, use the newest (before: older than this one)."""
+        """Which uploaded file is this edit's audio.
+
+        An edit from before that was part of it (it has no bounce_start_ns), and a song without one,
+        use the newest (before: older than this one).
+        """
         song = song or next((s for s in self.audio.list(take_id)["songs"] if s["id"] == song_id), None)
         uploaded = [v["version"] for v in (song or {}).get("versions") or []
                     if v.get("complete") and (before is None or v["version"] < before)]
@@ -416,8 +438,11 @@ class EditorProjects:
         return max(uploaded)
 
     def audio_position(self, take_id, song_id, version, edit, cameras=None):
-        """Where this audio file sits: the edit's own position, else the hub's
-        (audio_position.without_the_edit, whose answer this is, plus "automatic_start_ns")."""
+        """Where this audio file sits: the edit's own position, else the hub's.
+
+        The hub's answer is audio_position.without_the_edit; this is that, plus
+        "automatic_start_ns".
+        """
         song, version_info = self._uploaded_version(take_id, song_id, version)
         edit = edit or {}
 
@@ -432,7 +457,8 @@ class EditorProjects:
                 return bool(song_range_ns(int(start_ns), version_info["duration_s"], the_cameras()))
             except ProjectError:
                 return False
-        earlier = sorted((v["version"] for v in song["versions"] if v.get("complete") and v["version"] < version), reverse=True)
+        earlier = sorted((v["version"] for v in song["versions"] if v.get("complete") and v["version"] < version),
+                         reverse=True)
         found = audio_position.without_the_edit(
             self._version_dir(take_id, song_id, version), [self._version_dir(take_id, song_id, v) for v in earlier],
             edit.get("bounce_start_was_ns"), self.audio.take_dir(take_id), lambda: take_span_ns(the_cameras())[0], fits)
@@ -450,7 +476,9 @@ class EditorProjects:
 
     def project(self, take_id, song_id, checkpoint=None):
         """Everything the editor page needs for one song, with the audio its edit uses.
-        checkpoint: an older state of the edit (checkpoint_files.py) to show instead of today's."""
+
+        checkpoint: an older state of the edit (checkpoint_files.py) to show instead of today's.
+        """
         self._check_ids(take_id, song_id, 1)
         if checkpoint is not None:
             saved = dict(checkpoint["edit"], song_version=checkpoint["bounce_version"],
@@ -468,12 +496,15 @@ class EditorProjects:
         if edit is None and checkpoint is not None:
             raise ProjectError("this checkpoint doesn't fit the take any more")
         if edit is None:                         # the first camera for the whole song
-            edit, source = self._new_edit(take_id, song_id, version, range_ns, first_camera_cut(cameras), "first-camera"), "new"
+            edit, source = self._new_edit(take_id, song_id, version, range_ns, first_camera_cut(cameras),
+                                          "first-camera"), "new"
         return self._project_document(take_id, song, version, version_info, cameras, range_ns, position, edit, source)
 
     def _attach_tags(self, take_id, cameras, take_document):
-        """camera["tags"] and camera["tags_from"] ("take", "recorded", "current" or None) for
-        this take (camera_tags.CameraTags.for_take)."""
+        """Give each camera its tags for this take (camera_tags.CameraTags.for_take).
+
+        camera["tags"], and camera["tags_from"]: "take", "recorded", "current" or None.
+        """
         recorded = (take_document.get("recording") or {}).get("camera_tags")
         by_camera = self.tags.for_take(take_id, recorded) if self.tags else {}
         for camera in cameras:
@@ -505,7 +536,8 @@ class EditorProjects:
             "song": {"id": song_id, "name": song["name"]},
             "version": version,
             # A newer upload than the one this edit uses, after going back to an older video.
-            "newer_audio": next((v["original_name"] if v.get("original_name") else v["filename"] for v in song["versions"]
+            "newer_audio": next((v["original_name"] if v.get("original_name") else v["filename"]
+                                 for v in song["versions"]
                                  if v.get("complete") and v["version"] > version
                                  and v["version"] == self.audio_version(take_id, song_id, None, song)), None),
             "range_ns": range_ns,
@@ -514,7 +546,8 @@ class EditorProjects:
                 "url": "/media-audio/%s/%s/v%d" % (take_id, song_id, version),
                 "waveform_url": "/api/editor/%s/%s/v%d/waveform" % (take_id, song_id, version),
                 "start_ns": position["start_ns"],
-                "automatic_start_ns": position["automatic_start_ns"],       # where it is without the edit's own position
+                # where it is without the edit's own position
+                "automatic_start_ns": position["automatic_start_ns"],
                 "aligning": job.get("status") in ("queued", "syncing"),      # the automatic sync is on its way
                 "duration_s": version_info["duration_s"],
                 "file_name": version_info["filename"],
@@ -530,11 +563,14 @@ class EditorProjects:
     @staticmethod
     def _fitted(saved, cameras, range_ns):
         """A saved edit moved onto the song's range as it is today, or None if it can't be read.
-        With audio from another part of the take its cuts don't apply, but the rest does."""
+
+        With audio from another part of the take its cuts don't apply, but the rest does.
+        """
         camera_ids = {camera["id"] for camera in cameras}
         length_ns = range_ns[1] - range_ns[0]
         try:
-            cuts = saved["cuts"] and (rebase_cuts(saved["cuts"], saved["range_ns"], range_ns) or first_camera_cut(cameras))
+            cuts = saved["cuts"] and (rebase_cuts(saved["cuts"], saved["range_ns"], range_ns)
+                                      or first_camera_cut(cameras))
             if cuts:
                 trim_ns = rebase_trim(saved.get("trim_ns"), saved["range_ns"], range_ns)
                 story = rebase_story(saved.get("story"), saved["range_ns"], range_ns)
@@ -548,7 +584,9 @@ class EditorProjects:
 
     def _newest_working_copy(self, take_id, song_id):
         """The newer (by saved_at) of the hub's working copy and the drive's, or None.
-        A drive copy that wins is saved on the hub too: the render reads the hub's copy."""
+
+        A drive copy that wins is saved on the hub too: the render reads the hub's copy.
+        """
         path = self.working_copy_path(take_id, song_id)
         if not os.path.exists(path):
             path = self._older_per_version_copy(take_id, song_id) or path
@@ -576,7 +614,8 @@ class EditorProjects:
 
     def _new_edit(self, take_id, song_id, version, range_ns, cuts, made_by):
         return {"version": EDIT_FORMAT_VERSION, "take": take_id, "song": song_id, "song_version": version,
-                "bounce_start_ns": None, "aligned_by_hand": False, "range_ns": range_ns, "cuts": cuts, "look": None, "dissolve_s": 0.3,
+                "bounce_start_ns": None, "aligned_by_hand": False, "range_ns": range_ns, "cuts": cuts, "look": None,
+                "dissolve_s": 0.3,
                 "outputs": ["youtube"], "made_by": made_by, "notes": []}
 
     # -- the bounce's waveform
@@ -584,8 +623,10 @@ class EditorProjects:
     DECODE_RATE = 4000            # enough to see the shape of the music
 
     def waveform(self, take_id, song_id, version):
-        """{"rate": 100, "peaks": [0..255, ...]}: the bounce's loudest sample per 10 ms,
-        made once with ffmpeg and cached (a 1-hour bounce takes a few seconds)."""
+        """The bounce's loudest sample per 10 ms: {"rate": 100, "peaks": [0..255, ...]}.
+
+        Made once with ffmpeg and cached (a 1-hour bounce takes a few seconds).
+        """
         self._check_ids(take_id, song_id, version)
         cache = os.path.join(self.waveforms_dir, take_id, "%s-v%d.json" % (song_id, version))
         try:
@@ -613,8 +654,10 @@ class EditorProjects:
         return result
 
     def current_audio(self, take_id, song):
-        """{"version", "aligned_by_hand"} of the audio the song's edit uses, for the archive, or
-        None without any. Only the hub's copy of the edit is read: this is asked every few seconds."""
+        """{"version", "aligned_by_hand"} of the audio the song's edit uses, for the archive, or None without any.
+
+        Only the hub's copy of the edit is read: this is asked every few seconds.
+        """
         edit = read_json(self.working_copy_path(take_id, song["id"])) or {}
         try:
             return {"version": self.audio_version(take_id, song["id"], edit, song),
@@ -624,8 +667,11 @@ class EditorProjects:
 
     # -- saving
     def save_edit(self, take_id, song_id, version, edit):
-        """Save the working copy (atomically). Returns what was saved. version: the audio the page
-        has open. If the edit's audio was replaced meanwhile, the page's changes go with the new one."""
+        """Save the working copy (atomically).
+
+        Returns what was saved. version: the audio the page has open. If the edit's audio was
+        replaced meanwhile, the page's changes go with the new one.
+        """
         self._check_ids(take_id, song_id, version)
         start_ns, by_hand = edit.get("bounce_start_ns"), edit.get("aligned_by_hand", False)
         if start_ns is not None and (not isinstance(start_ns, int) or isinstance(start_ns, bool)):
@@ -637,8 +683,10 @@ class EditorProjects:
         audio_now = self.audio_version(take_id, song_id, current)
         was_ns = current.get("bounce_start_was_ns")
         _, version_info = self._uploaded_version(take_id, song_id, version)
-        position = self.audio_position(take_id, song_id, version, {"bounce_start_ns": start_ns, "bounce_start_was_ns": was_ns}, cameras)
-        range_ns = song_range_ns(position["start_ns"], version_info["duration_s"], cameras)     # refuses: no overlap with the video
+        position = self.audio_position(take_id, song_id, version,
+                                       {"bounce_start_ns": start_ns, "bounce_start_was_ns": was_ns}, cameras)
+        # refuses: no overlap with the video
+        range_ns = song_range_ns(position["start_ns"], version_info["duration_s"], cameras)
         camera_ids = {camera["id"] for camera in cameras}
         cuts = validate_cuts(edit.get("cuts"), camera_ids, range_ns[1] - range_ns[0])
         dissolve_s = edit.get("dissolve_s", 0.3)

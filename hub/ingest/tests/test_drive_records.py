@@ -1,5 +1,8 @@
-"""The STUDIO drive as the record of every take (docs/stick-db-plan.md): the take-log
-record in take.json, the drive index, working cuts on the drive, takes adopted from a drive."""
+"""The STUDIO drive as the record of every take (docs/design.md, "The drive is the record").
+
+The take-log record in take.json, the drive index, working cuts on the drive, takes adopted
+from a drive.
+"""
 import json
 import os
 import shutil

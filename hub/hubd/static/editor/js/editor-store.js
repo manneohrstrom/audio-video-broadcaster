@@ -7,7 +7,7 @@
 // Time in the store is "song seconds": seconds from the start of the song's range, the part
 // of the take where the bounce and the cameras overlap (hub/hubd/editor_projects.py).
 //
-// Sync (docs/editor-plan.md section 4b), opened by its button only: meanwhile the range is the
+// Sync (docs/editor.md, "Audio and sync"), opened by its button only: meanwhile the range is the
 // whole take, one camera shows at a time, and the audio can be moved against the video. Save
 // makes the new place one more change to the edit, undone like any other (user, 2026-12-31).
 import * as EditModel from "./edit-model.js";
@@ -46,7 +46,7 @@ export class EditorStore {
     this.looks = null;                       // looks.json, loaded by the page
     this.comparing = false;                  // held down on the video: show without the look
 
-    // The smart cut runs loaded so far, for the Music lane and the reasons (docs/ai-cut-plan.md).
+    // The smart cut runs loaded so far, for the Music lane and the reasons (docs/smart-cut.md).
     this.aiRuns = new Map();
     this.musicFor = undefined;               // the run the Music lane was last worked out for
     this.musicCache = null;

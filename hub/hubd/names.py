@@ -1,5 +1,6 @@
-"""Names the user gives cameras and takes on the hub page (user, 2026-11-19): "Drum kit" for
-cam2, "Sunday jam" for take 20261119-140512. Standard library only.
+"""Names the user gives cameras and takes on the hub page (user, 2026-11-19).
+
+"Drum kit" for cam2, "Sunday jam" for take 20261119-140512. Standard library only.
 
 The id stays what everything else uses (files, folders, routes) and is shown next to the name,
 small and in brackets. An empty name goes back to the default: the id, or a phone's own label.
@@ -26,6 +27,8 @@ def base_camera(camera_id):
 
 
 class Names:
+    """The names given to cameras and takes, in one file."""
+
     def __init__(self, path):
         self.path = path
         self.lock = threading.Lock()
@@ -37,6 +40,7 @@ class Names:
         self.names = {kind: dict(stored.get(kind) or {}) if isinstance(stored, dict) else {} for kind in KINDS}
 
     def all(self):
+        """All the names: {"cameras": {id: name}, "takes": {take id: name}}."""
         with self.lock:
             return {kind: dict(names) for kind, names in self.names.items()}
 
@@ -46,6 +50,7 @@ class Names:
             return self.names["cameras"].get(base_camera(camera_id))
 
     def take(self, take_id):
+        """The take's name, or None."""
         with self.lock:
             return self.names["takes"].get(take_id)
 

@@ -3,7 +3,7 @@
 // be tested.
 
 // The most the Wi-Fi has carried well so far. Not limits: raise them when more has worked.
-const PI_WIFI_CARRIED_MBPS = 30;               // four Pis for 10 minutes without a loss (docs/phase1-results.md); 2.4 GHz
+const PI_WIFI_CARRIED_MBPS = 30;               // four Pis for 10 minutes without a loss (docs/measurements.md); 2.4 GHz
 const ROOM_WIFI_CARRIED_MBPS = 96;             // six phones, 16 each, for 7.5 minutes: all on the hub 2 s after STOP (take 20261207-190653)
 const LOSING_PERCENT = 1, SMOOTH = 0.8;        // a screen shows at least this share of the pictures it is sent
 const PACKAGING = 1.08;                        // the port's counters include what is wrapped around the video

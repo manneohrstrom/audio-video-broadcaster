@@ -25,11 +25,6 @@ export function sliceLeftShare(position) {
   return Math.round(clamped * (SOURCE_WIDTH - SLICE_WIDTH)) / SOURCE_WIDTH;
 }
 
-/** The position (0..1) that puts the slice's middle at `share` of the frame's width. */
-export function positionCentredAt(share) {
-  return Math.min(1, Math.max(0, (share - SLICE_SHARE / 2) / (1 - SLICE_SHARE)));
-}
-
 function smoothstep(t) {
   const clamped = Math.min(1, Math.max(0, t));
   return clamped * clamped * (3 - 2 * clamped);

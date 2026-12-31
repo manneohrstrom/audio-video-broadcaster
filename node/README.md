@@ -16,7 +16,6 @@ A node does one thing at a time: **live** (streaming), **recording a take**, or 
 | `chrony/studio-node.conf` | Clock sync: the hub is the camera's only time source. |
 | `networkmanager/wifi-powersave-off.conf` | Turns Wi-Fi power saving off. With it on, camera sync messages arrive late and frames get dropped. |
 | `udev/99-camnode-led.rules` | Lets camnode (group `video`) drive the board's green LED as a recording light. |
-| `spike/` | Phase 1 test scripts, kept for reference: `synctest.sh` (long synced recordings), `diag.sh` (frame-drop diagnosis), `cutframes.py` (cut frames out of raw H.264 to check offsets). |
 
 ## How a take works on the node
 

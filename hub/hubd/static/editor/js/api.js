@@ -75,7 +75,7 @@ export function saveEdit(takeId, songId, edit) {
   return request("PUT", `/api/editor/${takeId}/${songId}`, edit);
 }
 
-// -- the AI cut (hub/hubd/ai_cut.py, docs/ai-cut-plan.md)
+// -- the AI cut (hub/hubd/ai_cut.py, docs/smart-cut.md)
 
 /** Its settings, defaults, the prompts' fixed parts, the placeholders and whether there is a key. */
 export function loadAiSettings() {

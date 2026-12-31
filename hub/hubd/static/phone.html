@@ -423,7 +423,7 @@ async function setC(c) {
   try { await S.track.applyConstraints({advanced: [c]}); return true; }
   catch (e) { hublog({ev: "apply_fail", c, err: String(e)}); return false; }
 }
-// ---------- the picture (docs/colour-plan.md; user, 2026-11-28)
+// ---------- the picture (docs/colour.md; user, 2026-11-28)
 // Colour: the phone's own automatic white balance, always. It is the rig's look (the Pi
 // cameras are set by eye to match it), and Chrome's manual white balance can't reach it under
 // the studio's ~2200 K bulbs: it stops at 2850 K, which leaves the picture as orange as the Pis'
@@ -1143,7 +1143,7 @@ if (TRIPOD) {
   document.addEventListener("visibilitychange", autoStart);
 }
 
-// Snapshot page (Track B): a still of what this phone sees, when the hub asks.
+// Snapshot page: a still of what this phone sees, when the hub asks.
 async function sendSnap() {
   const v = $("preview"); if (!v.videoWidth || S.sendingSnap) return;
   S.sendingSnap = true;

@@ -82,9 +82,11 @@ OVERLAY_BLEND = {"overlay": "overlay", "screen": "screen", "soft-light": "softli
 
 
 def filter_quoted(value):
-    """A value (a file path) as one option value inside a filter graph: quoted for the
-    option level and escaped again for the graph level, so ':' ',' ';' '[' and '\\' in it
-    stay part of the value."""
+    """A value (a file path) as one option value inside a filter graph.
+
+    Quoted for the option level and escaped again for the graph level, so ':' ',' ';' '[' and '\' in
+    it stay part of the value.
+    """
     option = "'" + value.replace("'", "'\\''") + "'"
     return "".join("\\" + c if c in "\\'[],;" else c for c in option)
 
@@ -105,6 +107,7 @@ def film_overlay(effects, overlays_dir):
 
 
 def smoothstep(edge0, edge1, x):
+    """GLSL's smoothstep: 0 up to edge0, 1 from edge1, a smooth curve between."""
     t = np.clip((x - edge0) / (edge1 - edge0), 0.0, 1.0)
     return t * t * (3.0 - 2.0 * t)
 
@@ -127,12 +130,14 @@ def write_ppm(path, gray):
 
 
 def vignette_mask(strength):
+    """The vignette as a factor per pixel, darker towards the corners."""
     uv_x, uv_y = shader_uv()
     distance = np.hypot(uv_x - 0.5, uv_y - 0.5) / 0.7071
     return 1.0 - strength * 0.9 * smoothstep(0.45, 1.0, distance)
 
 
 def scanline_mask(strength):
+    """The scan lines as a factor per pixel."""
     rows_from_bottom = (HEIGHT - 1 - np.arange(HEIGHT)) + 0.5
     darker = (np.mod(rows_from_bottom / 3.0, 1.0) >= 0.5).astype(np.float32)
     return np.repeat((1.0 - strength * 0.35 * darker)[:, None], WIDTH, axis=1)
@@ -153,19 +158,24 @@ def leak_expression(strength, channel_weight, width, height):
 # The shader's fixed patterns of the song's frame number n (the render's n starts at song
 # time 0, the shader's is round(seconds x 30)): gate weave in pixels, brightness flicker.
 def weave_x(strength):
+    """How far the film weave moves the picture sideways, as an expression of the frame number."""
     return "%.4f*(0.6*sin(n*0.73)+0.4*sin(n*1.91+1.3))" % (1.6 * strength)
 
 
 def weave_y(strength):
+    """How far the film weave moves the picture up and down, as an expression of the frame number."""
     return "%.4f*(0.6*sin(n*0.57+0.4)+0.4*sin(n*2.33))" % (1.0 * strength)
 
 
 def flicker(strength):
-    """The shader's flicker as a geq expression of the frame number N: 128 + the RGB levels
-    to add (0.035 x strength x pattern, x 255), for blend grainmerge (A + B - 128).
-    Done in RGB like the shader. Tried first, 2026-11-18: eq's brightness isn't even monotonic
-    on a dark picture (b = 0.01 came out darker than 0), and hue's b works in whole Y levels
-    with a bias of about +1 RGB level."""
+    """The shader's flicker as a geq expression of the frame number N.
+
+    The shader's flicker as a geq expression of the frame number N: 128 + the RGB levels to add
+    (0.035 x strength x pattern, x 255), for blend grainmerge (A + B - 128). Done in RGB like the
+    shader. Tried first, 2026-11-18: eq's brightness isn't even monotonic on a dark picture (b =
+    0.01 came out darker than 0), and hue's b works in whole Y levels with a bias of about +1 RGB
+    level.
+    """
     return "128+round(%.4f*(0.6*sin(N*2.17)+0.4*sin(N*5.71+0.8)))" % (0.035 * 255 * strength)
 
 
@@ -181,8 +191,10 @@ PULSE_LENGTH_S = 0.5
 
 
 def pulse_zoom(strength, downbeats_s, audio_start_s):
-    """The zoom factor as an expression of it (zoompan's input seconds, video t): 1 + a punch
-    after each downbeat. downbeats_s: bounce seconds; audio_start_s: bounce seconds at t = 0."""
+    """The zoom factor as an expression of it (zoompan's input seconds, video t): 1 + a punch after each downbeat.
+
+    downbeats_s: bounce seconds; audio_start_s: bounce seconds at t = 0.
+    """
     terms = ["if(between(it+%.4f,%.3f,%.3f),exp(-(it+%.4f-%.3f)/%.3f),0)"
              % (audio_start_s, d, d + PULSE_LENGTH_S, audio_start_s, d, PULSE_DECAY_S)
              for d in downbeats_s if d + PULSE_LENGTH_S >= audio_start_s]
@@ -190,9 +202,12 @@ def pulse_zoom(strength, downbeats_s, audio_start_s):
 
 
 def balanced_sum(terms):
-    """terms added up as a balanced tree, "((a+b)+(c+d))": ffmpeg's expressions refuse a plain
-    chain "a+b+c+..." of more than 94 terms (2026-11-28: a 12-minute song has 302 downbeats,
-    and its render failed at the start with "Failed to configure output pad on zoompan")."""
+    """Terms added up as a balanced tree, "((a+b)+(c+d))".
+
+    ffmpeg's expressions refuse a plain chain "a+b+c+..." of more than 94 terms (2026-11-28: a
+    12-minute song has 302 downbeats, and its render failed at the start with "Failed to configure
+    output pad on zoompan").
+    """
     if not terms:
         return "0"
     if len(terms) == 1:
@@ -204,8 +219,10 @@ def balanced_sum(terms):
 def effect_filter_graph(effects, work_dir, first_extra_input, overlays_dir="/var/lib/hubd/overlays",
                         downbeats_s=(), audio_start_s=0.0):
     """(extra ffmpeg inputs, filter_complex text) turning [0:v] into [video] with the effects.
-    first_extra_input: the input number the first extra input (a mask image) will get.
-    downbeats_s, audio_start_s: for the beat pulse (bounce seconds; bounce seconds at t = 0)."""
+
+    first_extra_input: the input number the first extra input (a mask image) will get. downbeats_s,
+    audio_start_s: for the beat pulse (bounce seconds; bounce seconds at t = 0).
+    """
     inputs, chains = [], []
     current = "[0:v]"
     step = [0]
@@ -216,12 +233,14 @@ def effect_filter_graph(effects, work_dir, first_extra_input, overlays_dir="/var
 
     def looped_clip(path):
         """A film overlay clip, looped for as long as the video runs, read inside the graph.
-        Not an input with -stream_loop: ffmpeg decodes an input as fast as it can, and the
-        picture comes down the pipe at 2-4 frames a second on the hub, so the clip's frames
-        piled up in the encoder (2026-11-28: over 600 MB within seconds, and the render was
-        killed). The movie source gives a frame only when blend asks for one: flat 467 MB.
-        setpts: one frame every 1/30 s from 0, across the loops (the clips are 30 fps,
-        add_overlay.py), as the looped input's frames were."""
+
+        Not an input with -stream_loop: ffmpeg decodes an input as fast as it can, and the picture
+        comes down the pipe at 2-4 frames a second on the hub, so the clip's frames piled up in the
+        encoder (2026-11-28: over 600 MB within seconds, and the render was killed). The movie
+        source gives a frame only when blend asks for one: flat 467 MB. setpts: one frame every 1/30
+        s from 0, across the loops (the clips are 30 fps, add_overlay.py), as the looped input's
+        frames were.
+        """
         return "movie=filename=%s:loop=0,setpts=N/%d/TB," % (filter_quoted(path), FPS)
 
     def count_inputs():
@@ -238,8 +257,10 @@ def effect_filter_graph(effects, work_dir, first_extra_input, overlays_dir="/var
     if effects.get("clarity"):
         a, b, blurred, out = label(), label(), label(), label()
         chains.append("%ssplit%s%s" % (current, a, b))
-        chains.append("%sscale=%d:%d,gblur=sigma=4,scale=%d:%d%s" % (b, WIDTH // 4, HEIGHT // 4, WIDTH, HEIGHT, blurred))
-        chains.append("%s%slut2=c0='clip(x+%.4f*(x-y),16,235)':c1=x:c2=x%s" % (a, blurred, 1.2 * effects["clarity"], out))
+        chains.append("%sscale=%d:%d,gblur=sigma=4,scale=%d:%d%s"
+                      % (b, WIDTH // 4, HEIGHT // 4, WIDTH, HEIGHT, blurred))
+        chains.append("%s%slut2=c0='clip(x+%.4f*(x-y),16,235)':c1=x:c2=x%s"
+                      % (a, blurred, 1.2 * effects["clarity"], out))
         current = out
     # zoompan crops whole pixels, so the punch matches the preview to about a pixel (PSNR ~31 dB
     # on a real frame, 2026-11-18). On yuv444p it would be ~35 dB but 3x slower on the hub
@@ -276,16 +297,20 @@ def effect_filter_graph(effects, work_dir, first_extra_input, overlays_dir="/var
         bright = "255*st(0,clip((val/255-0.6)/0.4,0,1))*ld(0)*(3-2*ld(0))"
         chains.append("%ssplit%s%s" % (current, a, b))
         chains.append("%scolorchannelmixer=rr=0.2126:rg=0.7152:rb=0.0722:gr=0.2126:gg=0.7152:gb=0.0722:"
-                      "br=0.2126:bg=0.7152:bb=0.0722,lutrgb=r='%s':g='%s':b='%s',scale=%d:%d,gblur=sigma=2.5,scale=%d:%d,"
+                      "br=0.2126:bg=0.7152:bb=0.0722,lutrgb=r='%s':g='%s':b='%s',"
+                      "scale=%d:%d,gblur=sigma=2.5,scale=%d:%d,"
                       "colorchannelmixer=rr=%.4f:gg=%.4f:bb=%.4f,format=gbrp%s"
-                      % (b, bright, bright, bright, WIDTH // 4, HEIGHT // 4, WIDTH, HEIGHT, k, 0.38 * k, 0.12 * k, halo))
+                      % (b, bright, bright, bright, WIDTH // 4, HEIGHT // 4, WIDTH, HEIGHT, k, 0.38 * k, 0.12 * k,
+                         halo))
         chains.append("%s%sblend=all_mode=screen%s" % (a, halo, out))
         current = out
     if effects.get("glow"):
         a, b, halo, out = label(), label(), label(), label()
         chains.append("%ssplit%s%s" % (current, a, b))
-        chains.append("%sscale=%d:%d,gblur=sigma=%.2f,lutrgb=r=min(val*1.15\\,255):g=min(val*1.15\\,255):b=min(val*1.15\\,255),"
-                      "scale=%d:%d,format=gbrp%s" % (b, WIDTH // 4, HEIGHT // 4, 14.0 * HEIGHT / 540 / 4 / 1.5, WIDTH, HEIGHT, halo))
+        chains.append("%sscale=%d:%d,gblur=sigma=%.2f,lutrgb=r=min(val*1.15\\,255):"
+                      "g=min(val*1.15\\,255):b=min(val*1.15\\,255),"
+                      "scale=%d:%d,format=gbrp%s" % (b, WIDTH // 4, HEIGHT // 4, 14.0 * HEIGHT / 540 / 4 / 1.5,
+                                                     WIDTH, HEIGHT, halo))
         chains.append("%s%sblend=all_mode=screen:all_opacity=%.4f%s" % (a, halo, 0.75 * effects["glow"], out))
         current = out
     if effects.get("leak"):
@@ -322,7 +347,8 @@ def effect_filter_graph(effects, work_dir, first_extra_input, overlays_dir="/var
         # The flicker: a tiny grey frame per frame (geq on 8x8 is cheap), scaled up and added.
         level, out = label(), label()
         expression = flicker(effects["projector"])
-        chains.append("color=gray:s=8x8:r=30,format=gbrp,geq=r='%s':g='%s':b='%s',scale=%d:%d:flags=neighbor,format=gbrp%s"
+        chains.append("color=gray:s=8x8:r=30,format=gbrp,geq=r='%s':g='%s':b='%s',"
+                      "scale=%d:%d:flags=neighbor,format=gbrp%s"
                       % (expression, expression, expression, WIDTH, HEIGHT, level))
         chains.append("%s%sblend=all_mode=grainmerge:shortest=1%s" % (current, level, out))
         current = out
@@ -335,6 +361,7 @@ def effect_filter_graph(effects, work_dir, first_extra_input, overlays_dir="/var
     if effects.get("letterbox"):
         bar = letterbox_bar_px(effects["letterbox"])
         if bar:
-            tail += ",drawbox=x=0:y=0:w=iw:h=%d:color=black:t=fill,drawbox=x=0:y=ih-%d:w=iw:h=%d:color=black:t=fill" % (bar, bar, bar)
+            tail += (",drawbox=x=0:y=0:w=iw:h=%d:color=black:t=fill,"
+                     "drawbox=x=0:y=ih-%d:w=iw:h=%d:color=black:t=fill" % (bar, bar, bar))
     chains.append("%s%s[video]" % (current, tail))
     return inputs, ";".join(chains)

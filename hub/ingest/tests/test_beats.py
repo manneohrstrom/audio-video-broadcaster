@@ -1,8 +1,9 @@
 """Beat finder (beats.py) on synthetic music with a known answer.
 
-Real checks were by ear on the user's own studio tracks (2026-11-17, docs/progress.md):
+Real checks were by ear on the user's own studio tracks (2026-11-17, docs/measurements.md):
 these tests only pin down the behaviour that must not break: following a tempo change,
-following a floating tempo, finding the bar line, staying calm through a rest."""
+following a floating tempo, finding the bar line, staying calm through a rest.
+"""
 import os
 import sys
 import unittest
@@ -26,8 +27,11 @@ def hit(rng, seconds, low_hz, high_hz, level):
 
 
 def band(beat_times, duration_s, seed=1, beats_per_bar=4, chords_every_bar=True):
-    """Music on the given beat times: kick on the one (and louder), hi-hat on every beat,
-    a quiet off-beat hat, a chord that changes on every bar line, a little noise."""
+    """Music on the given beat times.
+
+    Kick on the one (and louder), hi-hat on every beat, a quiet off-beat hat, a chord that changes
+    on every bar line, a little noise.
+    """
     rng = np.random.default_rng(seed)
     x = 0.002 * rng.standard_normal(int(duration_s * SR))
     kick, hat, ghost = hit(rng, 0.12, 40, 200, 1.0), hit(rng, 0.05, 4000, 7000, 0.25), hit(rng, 0.04, 4000, 7000, 0.06)
@@ -95,8 +99,10 @@ class TempoChange(unittest.TestCase):
 
 
 class FloatingTempo(unittest.TestCase):
-    """The band drifts between ~92 and ~104 BPM and back within half a minute, as in a jam
-    (user, 2026-11-17: the tempo floats on purpose). The beats must stay on it."""
+    """The band drifts between ~92 and ~104 BPM and back within half a minute, as in a jam.
+
+    (user, 2026-11-17: the tempo floats on purpose) The beats must stay on it.
+    """
 
     def test_beats_stay_on_a_floating_tempo(self):
         times, t = [], 1.0
@@ -110,8 +116,10 @@ class FloatingTempo(unittest.TestCase):
 
 
 class Rest(unittest.TestCase):
-    """20 s of music, 12 s of near silence, 20 s of music: the beats in the rest have low
-    confidence, so the cut won't trust them."""
+    """20 s of music, 12 s of near silence, 20 s of music.
+
+    The beats in the rest have low confidence, so the cut won't trust them.
+    """
 
     def test_low_confidence_in_the_rest(self):
         music = steady(110, 1.0, 21.0) + steady(110, 33.0, 53.0)

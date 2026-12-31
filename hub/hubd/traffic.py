@@ -1,10 +1,12 @@
-"""The video moving through the hub right now, for the monitor's signal map: what each camera
-sends, what each screen gets, and how full the hub's network connection is.
+"""The video moving through the hub right now, for the monitor's signal map.
+
+What each camera sends, what each screen gets, and how full the hub's network connection is.
 
 Counters only: the live server's (its API), the network port's, each Pi's own (everything it
 sends over Wi-Fi: stills and takes too, not only live video), the pieces of the phones' recordings
-as they come in, and what every screen reports about itself. The hub can't see how busy the Wi-Fi is. A screen that shows fewer pictures than
-the camera sends, or loses some on the way, is the sign of that.
+as they come in, and what every screen reports about itself. The hub can't see how
+busy the Wi-Fi is. A screen that shows fewer pictures than the camera sends, or loses some on
+the way, is the sign of that.
 
 Standard library only.
 """
@@ -22,18 +24,27 @@ MEGABIT = 1e6 / 8
 
 
 class Traffic:
+    """Reads the counters every few seconds and keeps the speeds between two readings."""
+
     def __init__(self, live_server, cameras, wifi_sent=lambda camera: None, port=PORT, clock=time.monotonic):
-        """live_server(what): MediaMTX's API answer (relay.Relay.api with GET). cameras(): show_cameras().
-        wifi_sent(camera): a Pi's {"bytes", "time_ns"} from its status, or None."""
+        """Where the counters come from.
+
+        live_server(what): MediaMTX's API answer (relay.Relay.api with GET).
+
+        cameras(): show_cameras(). wifi_sent(camera): a Pi's {"bytes", "time_ns"} from its status,
+        or None.
+        """
         self.wifi_sent, self.wifi = wifi_sent, {}       # camera -> (its last reading, the rate up to it)
         self.pieces = collections.deque()               # (when, phone, bytes) of the last PIECES_OVER_S
         self.live_server, self.list_cameras, self.port, self.clock = live_server, cameras, port, clock
         self.lock = threading.Lock()
         self.before, self.sampled_at = {}, None         # the counters of the last sample
-        self.now = {"in_mbps": None, "out_mbps": None, "link_mbps": None, "video_in_mbps": 0.0, "video_out_mbps": 0.0, "cameras": {}}
+        self.now = {"in_mbps": None, "out_mbps": None, "link_mbps": None, "video_in_mbps": 0.0, "video_out_mbps": 0.0,
+                    "cameras": {}}
         self.reports = {}                               # screen id -> (its report, when)
 
     def run(self, stop, log=lambda text: None):
+        """Sample until stop is set."""
         failed = False
         while not stop.wait(SAMPLE_S):
             try:
@@ -77,7 +88,8 @@ class Traffic:
         for camera in listed:
             name = camera["id"]
             lost, got = grown("lost", name), grown("got", name)
-            cameras[name] = {"on_air": camera["on_air"], "mbps": rate("camera", name) or 0.0, "sent_mbps": self.wifi_rate(name),
+            cameras[name] = {"on_air": camera["on_air"], "mbps": rate("camera", name) or 0.0,
+                             "sent_mbps": self.wifi_rate(name),
                              "recording_mbps": self.pieces_rate(name),
                              "lost_percent": round(100 * lost / (lost + got), 1) if lost is not None and got else 0.0}
         out = [rate(kind, name) or 0.0 for kind, name in counters if kind == "screen"]
@@ -126,7 +138,8 @@ class Traffic:
                 "hidden": body.get("hidden") is True}
         for key in ("mbps", "sent_fps", "shown_fps", "lost_percent", "height"):
             value = body.get(key)
-            if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value < 1e5):
+            if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))
+                                      or not 0 <= value < 1e5):
                 raise ValueError("bad %s" % key)
             kept[key] = value
         with self.lock:
@@ -149,14 +162,17 @@ class Traffic:
 
 
 def items(answer):
+    """The list in one of MediaMTX's API answers."""
     return (answer or {}).get("items") or []
 
 
 def text(value):
+    """A short text from a screen's report, or None if it isn't text."""
     return value[:40] if isinstance(value, str) else None
 
 
 def read_number(path):
+    """The number in a /sys file, or None."""
     try:
         with open(path) as f:
             return max(0, int(f.read()))                # the speed is -1 without a cable

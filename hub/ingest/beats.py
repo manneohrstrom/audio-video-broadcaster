@@ -1,4 +1,4 @@
-"""Beats and bars of a bounce, for the automatic cut (docs/editor-plan.md section 3).
+"""Beats and bars of a bounce, for the automatic cut (docs/editor.md, "Beats and movement").
 
 The studio's songs are played live, without a click, and much of it is jazz improvisation:
 the tempo shifts quickly within a song, on purpose (user, 2026-11-17). Nothing here assumes
@@ -84,8 +84,10 @@ def tempo_prior(lags, cfg):
 
 
 def tempo_windows(env, cfg):
-    """(centres_s, lags, salience): per window, how strongly the onset strength repeats at
-    each lag. salience has shape (windows, lags); each row is 0..1 (1 = a perfect pulse)."""
+    """(centres_s, lags, salience): per window, how strongly the onset strength repeats at each lag.
+
+    salience has shape (windows, lags); each row is 0..1 (1 = a perfect pulse).
+    """
     width = int(cfg["window_s"] * FPS)
     step = int(cfg["window_step_s"] * FPS)
     lags = np.arange(int(round(60.0 * FPS / cfg["max_bpm"])), int(round(60.0 * FPS / cfg["min_bpm"])) + 1)
@@ -113,10 +115,13 @@ def tempo_windows(env, cfg):
 
 
 def tempo_path(lags, salience, cfg):
-    """Viterbi through the windows: one lag per window, rewarding salience, charging for
-    changes in tempo (in log period, so drifting 1 % costs 1/10 000 of an octave jump's cost).
-    Each window's salience is scaled to a peak of 1 first: a quiet window's evidence counts
-    as much as a loud one's for *which* tempo, just as the cost of changing it does."""
+    """The likeliest tempo through the song, one lag per window (Viterbi).
+
+    Viterbi through the windows: one lag per window, rewarding salience, charging for changes in
+    tempo (in log period, so drifting 1 % costs 1/10 000 of an octave jump's cost). Each window's
+    salience is scaled to a peak of 1 first: a quiet window's evidence counts as much as a loud
+    one's for *which* tempo, just as the cost of changing it does.
+    """
     peaks = salience.max(axis=1, keepdims=True)
     salience = np.divide(salience, peaks, out=np.zeros_like(salience), where=peaks > 0)
     count = len(salience)
@@ -174,8 +179,11 @@ def smooth(env, sigma_frames):
 
 
 def beat_candidates(strength, grid_frames=8, peak_floor=0.1):
-    """Frames a beat may sit on: every onset peak, plus a coarse grid (every 40 ms) so a beat
-    can also fall in a rest, where the band keeps time without playing."""
+    """Frames a beat may sit on.
+
+    Every onset peak, plus a coarse grid (every 40 ms) so a beat can also fall in a rest, where the
+    band keeps time without playing.
+    """
     middle = strength[1:-1]
     peaks = np.flatnonzero((middle > strength[:-2]) & (middle >= strength[2:]) & (middle > peak_floor)) + 1
     grid = np.arange(0, len(strength), grid_frames)
@@ -189,7 +197,8 @@ def track_beats(env, period, cfg):
     interval it came in on: changing the interval a little from one beat to the next is
     cheap, changing it a lot is expensive (beat_change_cost), and every interval is pulled
     gently towards the chunk tempo (tempo_pull), which only keeps the chain at the right
-    level (74 or 148 BPM), not at one fixed speed. period: frames per beat, per onset frame."""
+    level (74 or 148 BPM), not at one fixed speed. period: frames per beat, per onset frame.
+    """
     strength = smooth(env, max(1.0, float(np.median(period)) / 32))
     strength = strength / (strength.std() or 1.0)
     frames = beat_candidates(strength)
@@ -246,8 +255,10 @@ def track_beats(env, period, cfg):
 # ------------------------------------------------------------------ bars
 
 def band_spectra(x, bands=24, low_hz=60.0, high_hz=5000.0, fps=100, piece_s=PIECE_S):
-    """Log energy in `bands` log-spaced bands, `fps` frames per second: the sound's colour
-    over time, coarse enough to see chord and section changes. Shape (frames, bands)."""
+    """The sound's colour over time: log energy in `bands` log-spaced bands, `fps` frames per second.
+
+    Coarse enough to see chord and section changes. Shape (frames, bands).
+    """
     window = 1024
     hop = SR // fps
     edges = np.geomspace(low_hz, high_hz, bands + 1)
@@ -267,13 +278,17 @@ def band_spectra(x, bands=24, low_hz=60.0, high_hz=5000.0, fps=100, piece_s=PIEC
 
 
 def zscore(values):
+    """The values centred on 0 with a standard deviation of 1 (all 0 when they don't vary)."""
     spread = values.std()
     return (values - values.mean()) / spread if spread > 0 else values * 0.0
 
 
 def downbeat_evidence(beat_frames, low_onsets, spectra, spectra_fps=100):
-    """Per beat, how much it sounds like the one: the kick (low band onset just around the
-    beat) plus the change in the sound's colour from the two beats before to the two after."""
+    """Per beat, how much it sounds like the one.
+
+    The kick (low band onset just around the beat) plus the change in the sound's colour from the
+    two beats before to the two after.
+    """
     kick = np.array([low_onsets[max(0, b - 4):b + 5].max(initial=0.0) for b in beat_frames])
     at = np.minimum((beat_frames * spectra_fps) // FPS, max(0, len(spectra) - 1))
     segments = np.array([spectra[a:max(a + 1, b)].mean(axis=0) for a, b in zip(at[:-1], at[1:])]
@@ -288,9 +303,11 @@ def downbeat_evidence(beat_frames, low_onsets, spectra, spectra_fps=100):
 
 
 def bar_positions(evidence, beats_per_bar, shift_cost):
-    """(position in the bar per beat, score): a small HMM. Each beat moves the position on by
-    one; moving it any other way (an odd bar) costs shift_cost; position 0 earns the beat's
-    evidence."""
+    """(position in the bar per beat, score): a small HMM.
+
+    Each beat moves the position on by one; moving it any other way (an odd bar) costs shift_cost;
+    position 0 earns the beat's evidence.
+    """
     count, size = len(evidence), beats_per_bar
     advance = (np.arange(size) + 1) % size
     score = np.where(np.arange(size) == 0, evidence[0], 0.0)
@@ -324,8 +341,11 @@ def find_bars(evidence, cfg):
 # ------------------------------------------------------------------ all together
 
 def activity(env, beat_frames, reach_s=2.0):
-    """Per beat, 0..1: how busy the music is within reach_s of it, against the song's median
-    beat (1 = at least as busy). A 20 s tempo chunk can't see a short rest; this can."""
+    """Per beat, 0..1: how busy the music is around it.
+
+    Within reach_s of it, against the song's median beat (1 = at least as busy). A 20 s tempo chunk
+    can't see a short rest; this can.
+    """
     reach = int(reach_s * FPS)
     cumulative = np.concatenate([[0.0], np.cumsum(env, dtype=float)])
     lo, hi = np.maximum(0, beat_frames - reach), np.minimum(len(env), beat_frames + reach)
@@ -335,9 +355,12 @@ def activity(env, beat_frames, reach_s=2.0):
 
 
 def hit_strength(env, beat_frames, reach_frames=5):
-    """Per beat, how hard the music hits on it: the strongest onset within 25 ms, against the
-    song's own strong beats (its 90th percentile = 1). A cut on a beat with a real hit looks
-    musical even where the beat level is uncertain (a beat at 148 where the band feels 74)."""
+    """Per beat, how hard the music hits on it.
+
+    The strongest onset within 25 ms, against the song's own strong beats (its 90th percentile = 1).
+    A cut on a beat with a real hit looks musical even where the beat level is uncertain (a beat at
+    148 where the band feels 74).
+    """
     peaks = np.array([env[max(0, f - reach_frames):f + reach_frames + 1].max(initial=0.0) for f in beat_frames])
     reference = float(np.percentile(peaks, 90)) if len(peaks) else 0.0
     return np.clip(peaks / reference, 0.0, 2.0) if reference > 0 else peaks * 0.0

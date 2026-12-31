@@ -20,6 +20,7 @@ import { NS_PER_SECOND } from "../time-format.js";
 
 const DRAG_THRESHOLD_PIXELS = 4;
 
+/** Turn presses and drags on the timeline's canvas into changes of the edit. */
 export function attachTimelinePointer(canvas, store, getLanes, transport) {
   const localPoint = event => {
     const rect = canvas.getBoundingClientRect();

@@ -29,7 +29,8 @@ class CameraTagsTest(unittest.TestCase):
     def test_kept_between_restarts_and_empty_forgets(self):
         self.tags.set_camera("phone-k7q2-part2", {"shows": ["whole band"], "shot": "wide"})
         again = camera_tags.CameraTags(self.path)
-        self.assertEqual(again.current()["phone-k7q2"]["shows"], ["whole band"])     # a rejoined phone is the same phone
+        # a rejoined phone is the same phone
+        self.assertEqual(again.current()["phone-k7q2"]["shows"], ["whole band"])
         again.set_camera("phone-k7q2", {})
         self.assertEqual(again.current(), {})
 
@@ -53,11 +54,6 @@ class CameraTagsTest(unittest.TestCase):
         self.assertEqual(found["cam2"][1], "take")                  # "shows nothing in particular" is kept
         self.tags.forget_take(TAKE)
         self.assertEqual(self.tags.for_take(TAKE)["cam2"][1], "current")
-
-    def test_described_for_the_camera_table(self):
-        self.assertEqual(camera_tags.describe({"shows": ["tenor sax", "trumpet"], "shot": "close", "note": "tripod"}),
-                         "tenor sax, trumpet · close · tripod")
-        self.assertEqual(camera_tags.describe(camera_tags.empty_tags()), "not said · shot size not said")
 
 
 if __name__ == "__main__":

@@ -13,7 +13,7 @@
 //
 //     swift mac/make_look_table.swift --apply CIPhotoEffectProcess in.png out.png
 //
-// applies the filter itself to a picture, to compare with the table (docs/editor-plan.md, "Colour tables from macOS").
+// applies the filter itself to a picture, to compare with the table (docs/editor.md, "Colour tables from macOS").
 import CoreImage
 import Foundation
 

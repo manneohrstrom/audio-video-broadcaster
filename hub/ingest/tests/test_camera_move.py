@@ -1,6 +1,9 @@
-"""Camera moves (camera_move.py): the geometry, the ffmpeg filter that does it in the render,
+"""Camera moves: the numbers, the filter and the planned shots.
+
+Camera moves (camera_move.py): the geometry, the ffmpeg filter that does it in the render,
 and how the render plans moved shots (trimmed, plan_shots). The numbers in GeometryTest are
-the same as in hub/hubd/tests/editor/camera-move.test.mjs (the preview's half)."""
+the same as in hub/hubd/tests/editor/camera-move.test.mjs (the preview's half).
+"""
 import json
 import os
 import re
@@ -77,8 +80,11 @@ def evaluate(expression, frame_in, width, height):
 
 class PerspectiveFilterTest(unittest.TestCase):
     def test_corners_follow_rect_at_frame_by_frame(self):
-        """The decoder of a shot (frames 300..600, dissolve 9 frames) started at frame 296:
-        its k-th frame (perspective's in = k + 1) is song frame 296 + k."""
+        """The filter's corners are where rect_at puts them, on every frame.
+
+        The decoder of a shot (frames 300..600, dissolve 9 frames) started at frame 296: its k-th
+        frame (perspective's in = k + 1) is song frame 296 + k.
+        """
         move = {"kind": "in", "amount": 0.8}
         text = camera_move.perspective_filter(move, 300, 600, 9, 296, FPS)
         corners = dict(re.findall(r"(x[0-3]|y[0-3])='([^']*)'", text))
@@ -98,7 +104,8 @@ class PerspectiveFilterTest(unittest.TestCase):
 
         def frames(extra):
             vf = "format=yuv420p" + ("," + extra if extra else "") + ",format=gray"
-            return subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30", "-frames:v", "2",
+            return subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30",
+                                   "-frames:v", "2",
                                    "-vf", vf, "-f", "rawvideo", "-"], capture_output=True, check=True).stdout
         plain, moved = frames(None), frames(move_filter)
         size = 640 * 360
@@ -124,7 +131,7 @@ class RenderPlanTest(unittest.TestCase):
 
     def plan(self, edit):
         original = edit_render.render.cameras
-        edit_render.render.cameras = lambda take_doc, include_phones=True: self.take()
+        edit_render.render.cameras = lambda take_doc: self.take()
         try:
             return edit_render.plan_shots(edit, {}, edit["dissolve_s"])[0]
         finally:
@@ -132,13 +139,17 @@ class RenderPlanTest(unittest.TestCase):
 
     def test_moves_go_on_their_shots(self):
         shots = self.plan(self.edit())
-        self.assertEqual([s.move for s in shots], [None, {"kind": "in", "amount": 0.5}, {"kind": "left", "amount": 1.0}])
+        self.assertEqual([s.move for s in shots], [None, {"kind": "in", "amount": 0.5},
+                                                   {"kind": "left", "amount": 1.0}])
         self.assertEqual(shots[1].move_span, (300, 900))
         self.assertEqual(shots[2].move_span, (900, 1800))
 
     def test_a_trimmed_shot_keeps_its_whole_length_for_the_move(self):
-        """The video starts at 15 s and ends at 50 s: cam2's shot (10-30 s) starts the video, cam3's
-        (30-60 s) ends it; their moves are still timed over the whole shots, as in the preview."""
+        """Moves are timed over the whole shots, as in the preview, not over what the trim left.
+
+        The video starts at 15 s and ends at 50 s: cam2's shot (10-30 s) starts the video, cam3's
+        (30-60 s) ends it.
+        """
         trimmed = edit_render.trimmed(self.edit(trim_ns=[15 * NS, 50 * NS]))
         shots = self.plan(trimmed)
         self.assertEqual([s.camera_id for s in shots], ["cam2", "cam3"])
@@ -152,13 +163,16 @@ SQUARE = 100                  # px of the 640x360 source: 300 px wide at 1080p
 
 
 def make_still_camera(work, camera_id, length_s):
-    """take/<camera>.mov as ingest writes it (real timing, 90 kHz), from T0: a white square in
-    the middle of grey. Returns (manifest, camera state)."""
+    """take/<camera>.mov as ingest writes it (real timing, 90 kHz), from T0: a white square in the middle of grey.
+
+    Returns (manifest, camera state).
+    """
     mkv = os.path.join(work, camera_id + ".mkv")
     picture = "color=c=gray:s=640x360:r=30,drawbox=x=%d:y=%d:w=%d:h=%d:color=white:t=fill" % (
         320 - SQUARE // 2, 180 - SQUARE // 2, SQUARE, SQUARE)
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", picture, "-t", str(length_s),
-                    "-c:v", "libx264", "-preset", "ultrafast", "-crf", "8", "-pix_fmt", "yuv420p", "-g", "15", mkv], check=True)
+                    "-c:v", "libx264", "-preset", "ultrafast", "-crf", "8", "-pix_fmt", "yuv420p", "-g", "15", mkv],
+                   check=True)
     tc, _origin, residual = ingest.grid_origin(T0)
     subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-itsoffset", "%.6f" % (residual / 1e9), "-i", mkv,
                     "-map", "0:v", "-c", "copy", "-video_track_timescale", "90000", "-movie_timescale", "90000",
@@ -172,8 +186,10 @@ def make_still_camera(work, camera_id, length_s):
 
 @unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
 class RenderTest(unittest.TestCase):
-    """A real render (1080p, ~2 s): cam1 still for 2 s, then cam2 pushing in (amount 1) to the end
-    at 8 s. The square's width in every frame is the zoom rect_at gives, within a pixel and a half."""
+    """A real render (1080p, ~2 s): cam1 still for 2 s, then cam2 pushing in (amount 1) to the end at 8 s.
+
+    The square's width in every frame is the zoom rect_at gives, within a pixel and a half.
+    """
 
     def test_the_render_zooms_as_rect_at_says(self):
         with tempfile.TemporaryDirectory() as work:
@@ -182,7 +198,8 @@ class RenderTest(unittest.TestCase):
             for camera_id in ("cam1", "cam2"):
                 manifests[camera_id], states[camera_id] = make_still_camera(work, camera_id, 10)
             bounce = os.path.join(work, "bounce.wav")
-            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=440:d=10", "-ar", "48000", bounce], check=True)
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=440:d=10", "-ar", "48000",
+                            bounce], check=True)
             move = {"kind": "in", "amount": 1.0}
             edit = {"range_ns": [T0, T0 + 8 * NS], "bounce_start_ns": T0, "dissolve_s": 0.3, "look": None,
                     "cuts": [{"at_ns": 0, "camera": "cam1"}, {"at_ns": 2 * NS, "camera": "cam2", "move": move}]}

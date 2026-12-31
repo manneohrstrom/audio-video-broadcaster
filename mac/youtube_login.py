@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sign the hub in to a YouTube channel, once per channel (docs/youtube-plan.md, "Setting it up").
+"""Sign the hub in to a YouTube channel, once per channel (docs/youtube.md, "Setting it up").
 
 Run on the Mac with the client file downloaded from Google Cloud (an OAuth client of type
 "Desktop app"; every channel can use the same one):
@@ -41,6 +41,7 @@ CHANNEL_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")      # as the hub checks i
 
 
 def parse_arguments():
+    """The command line, checked."""
     parser = argparse.ArgumentParser(description="Sign the hub in to one YouTube channel.")
     parser.add_argument("--channel", required=True, help="the channel's id on the hub, e.g. yonks")
     parser.add_argument("--name", required=True, help="the channel's name as the editor shows it, e.g. YONKS")
@@ -52,6 +53,7 @@ def parse_arguments():
 
 
 def read_client(path):
+    """The client id and secret from Google Cloud's Desktop app file."""
     with open(path) as f:
         found = json.load(f)
     client = found.get("installed")
@@ -67,6 +69,7 @@ def wait_for_answer(state):
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
+            """Google sends the browser here with the code, or with why not."""
             query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
             if query.get("state") != [state]:
                 self.send_response(400)
@@ -88,6 +91,7 @@ def wait_for_answer(state):
 
 
 def main():
+    """Sign in to one channel in the browser and keep the login for the deploy."""
     arguments = parse_arguments()
     client_id, client_secret = read_client(arguments.client_file)
     state = secrets.token_urlsafe(16)

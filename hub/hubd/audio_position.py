@@ -1,4 +1,4 @@
-"""Where an edit's audio sits on the hub clock (docs/editor-plan.md section 4b).
+"""Where an edit's audio sits on the hub clock (docs/editor.md, "Audio and sync").
 
 The position belongs to the edit (user, 2026-12-31), like a cut or the look: moved in the
 editor's Sync, undone like anything else, and kept in every checkpoint. The edit's
@@ -22,6 +22,7 @@ MIC_LATENCY_S = 0.074       # as audiosync.DEFAULTS: the hub mic hears ~74 ms af
 
 
 def read_json(path):
+    """The file's JSON, or None when it's missing or damaged."""
     try:
         with open(path) as f:
             return json.load(f)
@@ -40,7 +41,9 @@ def mic_start_ns(take_audio_dir):
 
 def best_guess_ns(failed, take_audio_dir):
     """Where the failed automatic sync's whole-bounce match put the bounce, or None.
-    Its offset is in seconds from the mic's first block, before the mic's latency."""
+
+    Its offset is in seconds from the mic's first block, before the mic's latency.
+    """
     try:
         offset_s = float(failed["details"]["whole"]["offset_s"])
     except (TypeError, KeyError, ValueError):
@@ -52,13 +55,16 @@ def best_guess_ns(failed, take_audio_dir):
 
 
 def without_the_edit(version_dir, earlier_version_dirs, was_ns, take_audio_dir, take_start_ns, fits):
-    """Where the hub puts an audio file that nobody has moved in the edit:
+    """Where the hub puts an audio file that nobody has moved in the edit.
+
+    Where the hub puts an audio file that nobody has moved in the edit:
     {"start_ns", "source": "automatic"|"by hand"|"as before"|"best guess"|"take start",
      "anchor", "confidence", "drift_ppm", "reason"}.
 
-    earlier_version_dirs: the song's earlier audio, newest first; was_ns: where the audio this
-    one replaced was in the edit, or None; take_start_ns(): the take's start; fits(start_ns): whether
-    it then overlaps the video."""
+    earlier_version_dirs: the song's earlier audio, newest first; was_ns: where the audio this one
+    replaced was in the edit, or None; take_start_ns(): the take's start; fits(start_ns): whether it
+    then overlaps the video.
+    """
     found = read_json(os.path.join(version_dir, "sync.json"))
     if found and "bounce_start_ns" in found:
         by_hand = found.get("anchor") == BY_HAND
@@ -69,7 +75,8 @@ def without_the_edit(version_dir, earlier_version_dirs, was_ns, take_audio_dir, 
     earlier = [read_json(os.path.join(folder, "sync.json")) or {} for folder in earlier_version_dirs]
     before = [was_ns] + [sync.get("bounce_start_ns") for sync in earlier]
     choices = [("as before", start_ns) for start_ns in before] + [("best guess", best_guess_ns(failed, take_audio_dir))]
-    source, start_ns = next(((source, start_ns) for source, start_ns in choices if start_ns is not None and fits(start_ns)),
+    source, start_ns = next(((source, start_ns) for source, start_ns in choices
+                             if start_ns is not None and fits(start_ns)),
                             ("take start", None))
     return {"start_ns": int(take_start_ns() if start_ns is None else start_ns), "source": source, "anchor": None,
             "confidence": None, "drift_ppm": None, "reason": (failed or {}).get("reason")}

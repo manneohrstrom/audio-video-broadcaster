@@ -1,5 +1,8 @@
-"""The cinematic effects (2026-11-17) in the render: each one through the real encoder
-command (needs ffmpeg) on a few synthetic 1080p frames, checked for what it should do."""
+"""The cinematic effects (2026-11-17) in the render.
+
+Each one through the real encoder command (needs ffmpeg) on a few synthetic 1080p frames,
+checked for what it should do.
+"""
 import functools
 import json
 import math
@@ -33,7 +36,8 @@ def render(rgb_frames, effects, folder, downbeats_s=(), audio_start_s=0.0):
     """The frames through the encoder with these effects; the result as RGB frames."""
     bounce = os.path.join(folder, "bounce.wav")
     if not os.path.exists(bounce):
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "3", bounce],
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "3",
+                        bounce],
                        check=True)
     out = os.path.join(folder, "out.mp4")
     command = edit_render.encoder_command(bounce, audio_start_s, len(rgb_frames), out, effects, folder,
@@ -172,14 +176,16 @@ class CinematicEffectsTest(unittest.TestCase):
         warm[:] = (193, 48, 32)
         phone = os.path.join(self.folder, "phone.mov")
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "%dx%d" % (W, H),
-                        "-r", "30", "-i", "-", "-vf", "scale=out_color_matrix=bt601:out_range=pc", "-pix_fmt", "yuvj420p",
+                        "-r", "30", "-i", "-", "-vf", "scale=out_color_matrix=bt601:out_range=pc", "-pix_fmt",
+                        "yuvj420p",
                         "-c:v", "libx264", "-preset", "ultrafast", "-crf", "1", "-colorspace", "smpte170m",
                         "-color_range", "pc", phone], input=warm.tobytes() * 2, check=True)
         colour = edit_render.source_colour(phone)
         self.assertEqual(colour, ("smpte170m", "pc"))
         decoded = subprocess.run(edit_render.decoder_command(phone, 0.0, 1, None, "yuv420p", colour=colour),
                                  capture_output=True, check=True).stdout
-        got = (decoded[540 * W + 960], decoded[W * H + 270 * W // 2 + 480], decoded[W * H * 5 // 4 + 270 * W // 2 + 480])
+        got = (decoded[540 * W + 960], decoded[W * H + 270 * W // 2 + 480],
+               decoded[W * H * 5 // 4 + 270 * W // 2 + 480])
         for want, value in zip((83, 106, 192), got):
             self.assertLessEqual(abs(want - value), 2, got)
 
@@ -202,7 +208,8 @@ class CinematicEffectsTest(unittest.TestCase):
 
     def test_denoise_in_the_decoder(self):
         rng = np.random.default_rng(2)
-        noisy = [np.clip(128 + rng.normal(0, 6, (H, W, 3)), 0, 255).astype(np.uint8) for _ in range(6)]   # high-gain-like
+        # high-gain-like
+        noisy = [np.clip(128 + rng.normal(0, 6, (H, W, 3)), 0, 255).astype(np.uint8) for _ in range(6)]
         source = os.path.join(self.folder, "cam.mov")
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", "%dx%d" % (W, H),
                         "-r", "30", "-i", "-", "-c:v", "libx264", "-qp", "0", source], input=to_yuv(noisy), check=True)

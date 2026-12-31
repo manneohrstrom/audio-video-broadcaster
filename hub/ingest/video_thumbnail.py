@@ -1,4 +1,4 @@
-"""The finished video's YouTube thumbnail (user, 2026-12-01; docs/youtube-plan.md, "Thumbnail").
+"""The finished video's YouTube thumbnail (user, 2026-12-01; docs/youtube.md, "Thumbnail").
 
 A frame the user picks in the editor's Title step, with the song's title on it drawn exactly
 as the title card in the title sequence (title_render.py: Outfit Bold, capitals, letters 33 %
@@ -28,8 +28,10 @@ FRAME_S = 1 / 30
 
 
 def frame_time_s(thumbnail, trim_ns, video_length_s):
-    """Where the picked frame is in the finished video (seconds from its start): the video
-    starts at the edit's trim start. Clamped into the video."""
+    """Where the picked frame is in the finished video (seconds from its start).
+
+    The video starts at the edit's trim start. Clamped into the video.
+    """
     start_ns = trim_ns[0] if trim_ns else 0
     at_s = (int(thumbnail["at_ns"]) - start_ns) / NS_PER_SECOND
     return min(max(0.0, at_s), max(0.0, video_length_s - FRAME_S))
@@ -49,8 +51,7 @@ def extract_frame(video_path, at_s, frame_path):
 
 
 def compose(frame_path, text, colour, darken, fonts_dir, out_path):
-    """The thumbnail: the frame, darkened by `darken`, with the title card on top, as a
-    1280x720 JPEG."""
+    """The thumbnail: the frame, darkened by `darken`, with the title card on top, as a 1280x720 JPEG."""
     from PIL import Image                           # python3-pil on the hub, as title_render
     picture = Image.open(frame_path).convert("RGB")
     if picture.size != (title_render.WIDTH, title_render.HEIGHT):
@@ -65,12 +66,14 @@ def compose(frame_path, text, colour, darken, fonts_dir, out_path):
         image, x, y = card
         picture.alpha_composite(image, (int(x), int(y)))
     picture.convert("RGB").resize((WIDTH, HEIGHT), Image.LANCZOS).save(out_path, "JPEG", quality=JPEG_QUALITY,
-                                                                        optimize=True)
+                                                                       optimize=True)
 
 
 def make(video_path, edit, song_name, video_length_s, fonts_dir, out_path):
-    """The edit's thumbnail for its finished video, written to out_path. Returns out_path, or
-    None when the edit has no thumbnail."""
+    """The edit's thumbnail for its finished video, written to out_path.
+
+    Returns out_path, or None when the edit has no thumbnail.
+    """
     thumbnail = edit.get("thumbnail")
     if not thumbnail:
         return None

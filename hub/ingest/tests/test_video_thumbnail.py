@@ -1,5 +1,8 @@
-"""The YouTube thumbnail (video_thumbnail.py): which frame, the text, and a real one made
-from a synthetic video with the real font (where Pillow and ffmpeg are installed)."""
+"""The YouTube thumbnail (video_thumbnail.py).
+
+Which frame, the text, and a real one made from a synthetic video with the real font (where
+Pillow and ffmpeg are installed).
+"""
 import os
 import shutil
 import subprocess
@@ -47,7 +50,8 @@ class RealThumbnailTest(unittest.TestCase):
         # 4 s: grey for 2 s, then white, so the frame picked shows which second it came from.
         self.video = os.path.join(self.folder, "video.mp4")
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0x808080:s=1920x1080:r=30:d=2",
-                        "-f", "lavfi", "-i", "color=c=white:s=1920x1080:r=30:d=2", "-filter_complex", "[0][1]concat=n=2",
+                        "-f", "lavfi", "-i", "color=c=white:s=1920x1080:r=30:d=2", "-filter_complex",
+                        "[0][1]concat=n=2",
                         "-c:v", "libx264", "-pix_fmt", "yuv420p", self.video], check=True)
 
     def make(self, at_s, darken, title):
@@ -73,7 +77,8 @@ class RealThumbnailTest(unittest.TestCase):
         self.assertTrue(all(120 <= c <= 136 for c in image.getpixel((20, 20))))   # the grey second, not darkened
 
     def test_a_long_title_still_fits(self):
-        image = self.make(3.0, 0.3, {"on": True, "text": "A very long name for a jazz improvisation", "colour": "#c0182a"})
+        image = self.make(3.0, 0.3, {"on": True, "text": "A very long name for a jazz improvisation",
+                                     "colour": "#c0182a"})
         for x in (5, 1274):                                             # nothing red at the edges
             column = [image.getpixel((x, y)) for y in range(720)]
             self.assertFalse(any(r > 150 and g < 60 for r, g, b in column))

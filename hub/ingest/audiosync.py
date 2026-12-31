@@ -1,7 +1,7 @@
-"""Automatic bounce sync (Phase 4 Track A): where does a bounce sit on the hub clock?
+"""Automatic bounce sync: where does a bounce sit on the hub clock?
 
 Anchor: the hub mic's scratch recording of the take (scratch.py). Spikes A1/A2
-(docs/phase4-spikes.md, 2026-11-16):
+(docs/measurements.md, 2026-11-16):
   - the mic's own clock runs ~1900 ppm slow: its per-block read times (scratch.times.tsv)
     are fitted with a straight line and the mic is put on the hub clock;
   - matching the *rhythm* works where matching raw sound doesn't (room mic vs close mics,
@@ -46,6 +46,8 @@ DEFAULTS = {
 
 
 class SyncFailed(Exception):
+    """The bounce can't be placed; the text says why."""
+
     def __init__(self, reason, details=None):
         super().__init__(reason)
         self.reason, self.details = reason, details or {}
@@ -62,8 +64,10 @@ def decode(path, sr=SR, ffmpeg="ffmpeg"):
 
 def mic_clock(tsv_path, rate=48000, block=4800):
     """(t0_ns, a, b): hub seconds since the first block = a + b * mic seconds (A2).
-    Each line is "<first sample> <hub ns when the block was read>"; the block's last
-    sample was captured just before it could be read, hence the end of the block."""
+
+    Each line is "<first sample> <hub ns when the block was read>"; the block's last sample was
+    captured just before it could be read, hence the end of the block.
+    """
     t = np.loadtxt(tsv_path, dtype=np.int64, ndmin=2)
     if len(t) < 20:
         raise SyncFailed("the hub mic recording is too short")
@@ -77,17 +81,22 @@ def mic_clock(tsv_path, rate=48000, block=4800):
 # ------------------------------------------------------------------ onset envelopes
 
 def onset_env(x, sr=SR, fs=ENV_FS, piece_s=60.0):
-    """Spectral-flux onset strength, three bands, normalised per band, summed. Computed in
-    pieces so memory stays flat; the slow trend (1/2 s) is removed so loudness doesn't count."""
+    """Spectral-flux onset strength, three bands, normalised per band, summed.
+
+    Computed in pieces so memory stays flat; the slow trend (1/2 s) is removed so loudness doesn't
+    count.
+    """
     return band_onsets(x, sr, fs, piece_s).sum(axis=0)
 
 
 def band_onsets(x, sr=SR, fs=ENV_FS, piece_s=60.0, power=None):
-    """onset_env's three bands (BANDS: low, mid, high) before they are summed, each
-    normalised to unit standard deviation (all zero if a band is silent). Shape (3, frames).
-    power: None takes the flux of log energy, which makes loud and quiet notes look alike
-    (good for matching rhythm across mics); a power such as 0.3 keeps an accent louder than
-    a ghost note (beats.py)."""
+    """The onsets in three bands (BANDS: low, mid, high), each normalised on its own.
+
+    onset_env's three bands (BANDS: low, mid, high) before they are summed, each normalised to unit
+    standard deviation (all zero if a band is silent). Shape (3, frames). power: None takes the flux
+    of log energy, which makes loud and quiet notes look alike (good for matching rhythm across
+    mics); a power such as 0.3 keeps an accent louder than a ghost note (beats.py).
+    """
     hop = sr // fs
     win = np.hanning(NWIN).astype(np.float32)
     f = np.fft.rfftfreq(NWIN, 1 / sr)
@@ -120,8 +129,10 @@ def resample_env(env, a, b, n_out, fs=ENV_FS):
 
 
 def xcorr(sig, ref, min_overlap=0.5):
-    """Normalised cross-correlation of ref at every lag in sig (negative lags: ref starts
-    before sig). Only lags where the overlap is at least min_overlap of the shorter one count."""
+    """Normalised cross-correlation of ref at every lag in sig (negative lags: ref starts before sig).
+
+    Only lags where the overlap is at least min_overlap of the shorter one count.
+    """
     n = 1 << int(np.ceil(np.log2(len(sig) + len(ref))))
     cc = np.fft.irfft(np.fft.rfft(sig, n) * np.conj(np.fft.rfft(ref, n)), n)
     cc = np.concatenate([cc[n - (len(ref) - 1):], cc[:len(sig)]])
@@ -136,8 +147,11 @@ def xcorr(sig, ref, min_overlap=0.5):
 
 
 def peak(lags, cc, guard):
-    """Best lag (sub-frame, parabola), its value, and how much higher it is than the best
-    peak at least guard frames away (1.0 = no better than elsewhere)."""
+    """Best lag (sub-frame, parabola), its value, and how much it stands out.
+
+    That is how much higher it is than the best peak at least guard frames away (1.0 = no better
+    than elsewhere).
+    """
     i = int(np.argmax(cc))
     fr = 0.0
     if 0 < i < len(cc) - 1:
@@ -152,7 +166,7 @@ def peak(lags, cc, guard):
 # ------------------------------------------------------------------ claps
 
 def claps(x, sr=SR, level=0.05, sharpness=6.0, min_gap_s=0.25):
-    """Sharp onsets: a 1 ms peak much louder than the 200 ms before it (as clap_check.py)."""
+    """Sharp onsets: a 1 ms peak much louder than the 200 ms before it."""
     w = sr // 1000
     n = len(x) // w
     env = np.abs(x[:n * w]).reshape(n, w).max(axis=1)
@@ -174,8 +188,13 @@ def claps(x, sr=SR, level=0.05, sharpness=6.0, min_gap_s=0.25):
 # ------------------------------------------------------------------ the match
 
 def match(mic, tsv_path, bounce, cfg=None, mic_rate=48000):
-    """mic, bounce: float32 at SR (mic on its own clock). Returns the result dict, or raises
-    SyncFailed. Times: hub seconds since the mic's first block, then bounce_start_ns."""
+    """Find where the bounce starts in the mic's recording.
+
+    mic, bounce: float32 at SR (mic on its own clock).
+
+    Returns the result dict, or raises SyncFailed. Times: hub seconds since the mic's first block,
+    then bounce_start_ns.
+    """
     c = dict(DEFAULTS, **(cfg or {}))
     t0_ns, a, b = mic_clock(tsv_path, rate=mic_rate)
     em = onset_env(mic)
@@ -207,7 +226,8 @@ def match(mic, tsv_path, bounce, cfg=None, mic_rate=48000):
         seg = emh[s0:s1]
         l, cv = xcorr(seg, ref, min_overlap=0.9)
         lw, val, rat = peak(l, cv, guard)
-        rows.append({"t": w0 / ENV_FS, "offset": (s0 + lw - w0) / ENV_FS, "corr": round(val, 3), "ratio": round(rat, 2)})
+        rows.append({"t": w0 / ENV_FS, "offset": (s0 + lw - w0) / ENV_FS, "corr": round(val, 3),
+                     "ratio": round(rat, 2)})
     if len(rows) < c["min_windows"]:
         raise SyncFailed("too little the hub mic and the bounce both hear (%d windows with sound)" % len(rows),
                          {"windows": rows, "whole": {"offset_s": off0, "ratio": ratio0}})
@@ -275,8 +295,10 @@ def match(mic, tsv_path, bounce, cfg=None, mic_rate=48000):
 
 
 def sync_version(take_dir, song, version, cfg=None, ffmpeg="ffmpeg"):
-    """Sync one uploaded version on the hub (audio staged under take_dir, the hub's
-    <audio_dir>/<take>). Writes sync.json (or sync_failed.json) and returns the doc."""
+    """Sync one uploaded version on the hub (audio staged under take_dir, the hub's <audio_dir>/<take>).
+
+    Writes sync.json (or sync_failed.json) and returns the doc.
+    """
     vdir = os.path.join(take_dir, song, "v%d" % version)
     with open(os.path.join(vdir, "version.json")) as f:
         ver = json.load(f)
@@ -296,7 +318,7 @@ def sync_version(take_dir, song, version, cfg=None, ffmpeg="ffmpeg"):
             if far:
                 res["confidence"] = "check"
                 res["notes"] = ["lands %s from v%s: edited in time?" % (", ".join("%+.3f s" % d for d in far.values()),
-                                                                       ", v".join(str(v) for v in far))]
+                                                                        ", v".join(str(v) for v in far))]
         write_json(out_ok, res)
         if os.path.exists(out_bad):
             os.remove(out_bad)
@@ -308,6 +330,7 @@ def sync_version(take_dir, song, version, cfg=None, ffmpeg="ffmpeg"):
 
 
 def other_versions(take_dir, song, version):
+    """Where the song's other versions start, from their syncs: {version: bounce_start_ns}."""
     out = {}
     sdir = os.path.join(take_dir, song)
     for v in os.listdir(sdir) if os.path.isdir(sdir) else []:
@@ -321,6 +344,7 @@ def other_versions(take_dir, song, version):
 
 
 def write_json(path, obj):
+    """Write the file in one step, on the card before it replaces the old one."""
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
         json.dump(obj, f, indent=1, default=float)

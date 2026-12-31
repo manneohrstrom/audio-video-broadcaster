@@ -43,6 +43,7 @@ def frame_times(path, ffprobe="ffprobe"):
 
 
 def proxy_command(source, destination, ffmpeg="ffmpeg"):
+    """The ffmpeg command for a preview copy: small, every frame at its own time."""
     return [ffmpeg, "-nostdin", "-v", "error", "-progress", "pipe:1", "-nostats", "-copyts", "-i", source, "-an",
             "-vf", "scale=%d:%d" % (WIDTH, HEIGHT),
             "-c:v", "libx264", "-preset", "ultrafast", "-crf", QUALITY_CRF, "-g", str(KEYFRAME_EVERY_FRAMES),
@@ -51,8 +52,10 @@ def proxy_command(source, destination, ffmpeg="ffmpeg"):
 
 
 def read_progress(stream, frames, report):
-    """ffmpeg's -progress lines as a fraction of the original's frames, to report(). By
-    frame count: with -copyts and the demuxer's time base, out_time stays at 0."""
+    """ffmpeg's -progress lines as a fraction of the original's frames, to report().
+
+    By frame count: with -copyts and the demuxer's time base, out_time stays at 0.
+    """
     for line in iter(stream.readline, b""):
         if frames and line.startswith(b"frame="):
             try:
@@ -64,11 +67,14 @@ def read_progress(stream, frames, report):
 def make_proxy(source, destination, should_pause=lambda: False, should_stop=lambda: False,
                ffmpeg="ffmpeg", ffprobe="ffprobe", poll_s=1.0, frames=None, progress=lambda fraction: None,
                checking=lambda: None):
-    """Encode the proxy (niced). While should_pause() is true the encoder is suspended
-    (SIGSTOP), so a take or live session gets the hub's CPU; should_stop() kills it and
-    raises InterruptedError (the proxy is made again later). Checks the frame times.
-    progress(fraction) follows the encode when the original's frame count is known; checking() is called
-    when the encode is done and the frame-time check (a minute or two) starts."""
+    """Encode the proxy (niced).
+
+    While should_pause() is true the encoder is suspended (SIGSTOP), so a take or live session gets
+    the hub's CPU; should_stop() kills it and raises InterruptedError (the proxy is made again
+    later). Checks the frame times. progress(fraction) follows the encode when the original's frame
+    count is known; checking() is called when the encode is done and the frame-time check (a minute
+    or two) starts.
+    """
     part = destination + ".part"
     os.makedirs(os.path.dirname(destination), exist_ok=True)
 

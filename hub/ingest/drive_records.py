@@ -1,4 +1,4 @@
-"""The STUDIO drive as the record of every take (docs/stick-db-plan.md).
+"""The STUDIO drive as the record of every take (docs/design.md, "The drive is the record").
 
 Everything lasting about a take lives in its folder on the drive, so that deleting the
 folder deletes the take and a drive plugged into a fresh hub brings all its takes along:
@@ -28,11 +28,8 @@ VIDEO_RE = re.compile(r"^(?P<song>.+)-(?P<format>video|story)(?P<number>\d+)\.mp
 WORKING_EDIT = "working-edit.json"
 
 
-def take_folder_name(take_id):
-    return "%s-%s-%s_%s" % (take_id[:4], take_id[4:6], take_id[6:8], take_id)
-
-
 def read_json(path, default=None):
+    """The file's JSON, or default when it's missing or damaged."""
     try:
         with open(path) as f:
             return json.load(f)
@@ -55,7 +52,9 @@ def read_take_log(path):
 
 def recording_for(log, take_id):
     """The take-log record of one take (the last one wins, as on the hub page), or None.
-    Aborted takes have none: they never reach the drive."""
+
+    Aborted takes have none: they never reach the drive.
+    """
     found = None
     for entry in log:
         if entry.get("take_id") == take_id and not entry.get("aborted"):
@@ -66,8 +65,11 @@ def recording_for(log, take_id):
 # -- what is on the drive
 
 def videos_in(take_folder):
-    """{song: [{"number", "file", "bounce_version", "bytes", "format"}]}: the finished videos
-    and stories in edits/ (format "video" or "story"; each numbered on its own)."""
+    """The finished videos and stories in edits/, by song.
+
+    {song: [{"number", "file", "bounce_version", "bytes", "format"}]}; format is "video" or "story",
+    each numbered on its own.
+    """
     edits = os.path.join(take_folder, "edits")
     out = {}
     try:
@@ -124,15 +126,18 @@ def checkpoints_in(take_folder):
         return out
     for song in songs:
         folder = os.path.join(edits, song, checkpoint_files.FOLDER)
-        found = {name: digest(read_json(os.path.join(folder, name + ".json"))) for name in checkpoint_files.names_in(folder)}
+        found = {name: digest(read_json(os.path.join(folder, name + ".json")))
+                 for name in checkpoint_files.names_in(folder)}
         if found:
             out[song] = found
     return out
 
 
 def describe_take(take_folder):
-    """What the hub needs to list one take from its folder, or None if it isn't a finished
-    take (no take.json yet: ingest writes it last)."""
+    """What the hub needs to list one take from its folder, or None if it isn't a finished take.
+
+    (no take.json yet: ingest writes it last)
+    """
     doc = read_json(os.path.join(take_folder, "take.json"))
     if not isinstance(doc, dict) or not doc.get("take_id"):
         return None
@@ -149,7 +154,9 @@ def describe_take(take_folder):
 
 def index_drive(mount_point, drive_id, now):
     """Every finished take on the drive: {"drive_id", "indexed_at", "takes": {take_id: ...}}.
-    Reads only small JSON files and directory listings, never video."""
+
+    Reads only small JSON files and directory listings, never video.
+    """
     takes = {}
     root = os.path.join(mount_point, "takes")
     try:
@@ -172,8 +179,10 @@ INGEST_STEPS = ["pulled", "checked", "conformed", "verified", "written", "marked
 
 
 def adopted_take_state(described, drive_id):
-    """Ingest's state for a take found on the drive but unknown to this hub: every camera
-    done (it's verified and written), so nothing is pulled again."""
+    """Ingest's state for a take found on the drive but unknown to this hub.
+
+    Every camera is done (it's verified and written), so nothing is pulled again.
+    """
     state = {"complete": True, "drive_id": drive_id, "adopted": True}
     for camera_id, camera in sorted(described["cameras"].items()):
         state[camera_id] = dict(camera, done=list(INGEST_STEPS), step=None, progress=None, error=None)

@@ -1,4 +1,6 @@
-"""Placing the AI cut's decisions on the song (docs/ai-cut-plan.md). Standard library, footage.py, and the moves from editor_projects.
+"""Placing the AI cut's decisions on the song (docs/smart-cut.md).
+
+Standard library, footage.py, and the moves from editor_projects.
 
 The model gives each cut as bounce seconds, a camera and a reason. The hub turns that into
 the edit format's cuts ({"at_ns" from the song range's start, "camera", "by": "ai",
@@ -42,24 +44,29 @@ def bounce_to_song(bounce_start_ns, drift_ppm, range_start_ns):
 def nearest(sorted_times, at, reach):
     """The time in sorted_times nearest to at, if within reach; else None."""
     i = bisect.bisect_left(sorted_times, at)
-    best = min((sorted_times[j] for j in (i - 1, i) if 0 <= j < len(sorted_times)), key=lambda t: abs(t - at), default=None)
+    best = min((sorted_times[j] for j in (i - 1, i) if 0 <= j < len(sorted_times)), key=lambda t: abs(t - at),
+               default=None)
     return best if best is not None and abs(best - at) <= reach else None
 
 
 def drops_frames(camera, a, b, range_start_ns):
+    """Does the camera have a rough section (dropped frames) in the shot a..b (song ns)?"""
     return any(r0 - range_start_ns < b and a < r1 - range_start_ns for r0, r1 in camera["rough_sections_ns"])
 
 
 def is_wide(camera):
+    """Is it a wide shot, by its tags: shot "wide", or showing the whole band?"""
     tags = camera.get("tags") or {}
     return tags.get("shot") == "wide" or "whole band" in (tags.get("shows") or [])
 
 
 def stand_in(shot_camera, start, end, cameras, used, neighbours):
-    """The camera to show instead of one with no picture from start to end (hub ns), or None if
-    none has it. First one showing the same players, then a wide one, both preferably among
-    those the model used (a direction like "don't use the bookshelf camera" is known only to the
-    model), then any other. One that isn't on just before or after comes first: it's a new shot."""
+    """The camera to show instead of one with no picture from start to end (hub ns), or None if none has it.
+
+    First one showing the same players, then a wide one, both preferably among those the model used
+    (a direction like "don't use the bookshelf camera" is known only to the model), then any other.
+    One that isn't on just before or after comes first: it's a new shot.
+    """
     players = set((shot_camera.get("tags") or {}).get("shows") or []) - {"whole band"}
 
     def rank(camera):
@@ -72,8 +79,11 @@ def stand_in(shot_camera, start, end, cameras, used, neighbours):
 
 
 def kept_part(camera, a, b, range_start_ns, bars, beats):
-    """The part of the shot a..b (song ns) its camera can show, when it hasn't a picture for all
-    of it: (start, end) with the new cuts on a bar or beat, or None if it isn't worth a shot."""
+    """The part of a shot worth keeping on a camera that hasn't a picture for all of it.
+
+    The part of the shot a..b (song ns) its camera can show, when it hasn't a picture for all of it:
+    (start, end) with the new cuts on a bar or beat, or None if it isn't worth a shot.
+    """
     room, shortest = int(DISSOLVE_ROOM_S * NS_PER_SECOND), int(MIN_STAND_IN_S * NS_PER_SECOND)
 
     def on_the_music(earliest, latest, toward_end):
@@ -103,8 +113,11 @@ def kept_part(camera, a, b, range_start_ns, bars, beats):
 
 
 def fill_holes(cut, a, b, by_id, cameras, range_start_ns, bars, beats, used, neighbours):
-    """The shot a..b (song ns) as one or more cuts, none of them on a camera without a picture
-    (unless no camera has one): [{"at_ns", "camera", "reason", "notes", "move"}]."""
+    """Split a shot so that no part of it is on a camera without a picture.
+
+    The shot a..b (song ns) as one or more cuts, none of them on a camera without a picture (unless
+    no camera has one): [{"at_ns", "camera", "reason", "notes", "move"}].
+    """
     camera = by_id[cut["camera"]]
     if footage.covers(camera, a + range_start_ns, b + range_start_ns):
         if drops_frames(camera, a, b, range_start_ns):
@@ -120,8 +133,10 @@ def fill_holes(cut, a, b, by_id, cameras, range_start_ns, bars, beats, used, nei
     kept = kept_part(camera, a, b, range_start_ns, bars, beats)
     if kept:
         start, end = kept
-        before = replaced(a, start, "%s has no picture yet: %s until it does", neighbours[:1] + [camera["id"]]) if start > a else None
-        after = replaced(end, b, "%s has no picture from here: %s instead", [camera["id"]] + neighbours[1:]) if end < b else None
+        before = replaced(a, start, "%s has no picture yet: %s until it does",
+                          neighbours[:1] + [camera["id"]]) if start > a else None
+        after = replaced(end, b, "%s has no picture from here: %s instead",
+                         [camera["id"]] + neighbours[1:]) if end < b else None
         if (before or start == a) and (after or end == b):
             shot = dict(cut, at_ns=start)
             if before:
@@ -136,8 +151,10 @@ def fill_holes(cut, a, b, by_id, cameras, range_start_ns, bars, beats, used, nei
 
 
 def place_cuts(decisions, cameras, range_ns, to_song, beats):
-    """(cuts, left_out): the edit's cuts from the model's decisions, and the decisions the hub
-    left out, each with why. decisions: [{"time_s", "camera", "why"}]; beats: beats.json or None."""
+    """(cuts, left_out): the edit's cuts from the model's decisions, and the decisions the hub left out, each with why.
+
+    decisions: [{"time_s", "camera", "why"}]; beats: beats.json or None.
+    """
     length = range_ns[1] - range_ns[0]
     by_id = {camera["id"]: camera for camera in cameras}
     bars = sorted(to_song(t) for t in (beats or {}).get("downbeats_s") or [])
@@ -156,7 +173,7 @@ def place_cuts(decisions, cameras, range_ns, to_song, beats):
             at = nearest(beat_times, asked, BEAT_REACH_S * NS_PER_SECOND)
         if at is not None and abs(at - asked) >= NS_PER_SECOND // 20:
             notes.append("moved %+.1f s onto the %s" % ((at - asked) / NS_PER_SECOND,
-                                                      "bar" if at in bars else "beat"))
+                                                        "bar" if at in bars else "beat"))
         at = asked if at is None else at
         if at >= length:
             left_out.append(dict(decision, left_out="after the song's end"))
@@ -181,13 +198,15 @@ def place_cuts(decisions, cameras, range_ns, to_song, beats):
     if not spaced:
         return [], left_out
     if spaced[0]["at_ns"] > 0:
-        spaced[0]["notes"].append("starts at the song's start (asked for %.1f s in)" % (spaced[0]["at_ns"] / NS_PER_SECOND))
+        spaced[0]["notes"].append("starts at the song's start (asked for %.1f s in)"
+                                  % (spaced[0]["at_ns"] / NS_PER_SECOND))
     spaced[0]["at_ns"] = 0
     used = {cut["camera"] for cut in spaced}
     filled = []
     for i, cut in enumerate(spaced):
         a, b = cut["at_ns"], spaced[i + 1]["at_ns"] if i + 1 < len(spaced) else length
-        neighbours = [filled[-1]["camera"] if filled else None, spaced[i + 1]["camera"] if i + 1 < len(spaced) else None]
+        neighbours = [filled[-1]["camera"] if filled else None, spaced[i + 1]["camera"]
+                      if i + 1 < len(spaced) else None]
         filled += fill_holes(cut, a, b, by_id, cameras, range_ns[0], bars, beat_times, used, neighbours)
     cuts = []
     for cut in filled:
@@ -197,7 +216,8 @@ def place_cuts(decisions, cameras, range_ns, to_song, beats):
         if cut["notes"]:
             placed["note"] = "; ".join(cut["notes"])[:300]
         if cuts and cuts[-1]["camera"] == placed["camera"]:
-            left_out.append({"time_s": cut["at_ns"] / NS_PER_SECOND, "camera": placed["camera"], "why": placed["reason"],
+            left_out.append({"time_s": cut["at_ns"] / NS_PER_SECOND, "camera": placed["camera"],
+                             "why": placed["reason"],
                              "left_out": "the same camera as the shot before"})
             continue
         cuts.append(placed)

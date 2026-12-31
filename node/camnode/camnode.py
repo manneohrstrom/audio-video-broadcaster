@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""camnode: camera node agent (Phase 2).
+"""camnode: camera node agent.
 
 Owns the camera on one node: live mode (MediaMTX via systemd) or offline takes
 (rpicam-vid with software sync). LIVE can be recorded too (live_recorder.py, a viewer of the
@@ -60,6 +60,7 @@ DEFAULT_CONFIG = {
 # ---------------------------------------------------------------- pure helpers
 
 def load_config(path):
+    """The defaults with the config file's values over them."""
     cfg = json.loads(json.dumps(DEFAULT_CONFIG))
     if path and os.path.exists(path):
         with open(path) as f:
@@ -71,9 +72,12 @@ def load_config(path):
 
 
 def sync_tuning(base, port, outdir):
-    """A copy of the tuning file whose software sync (rpi.sync) uses its own UDP port, so
-    a sync packet from an earlier take (Wi-Fi multicast arriving seconds late, 2026-11-16)
-    can't be taken for this one. Returns its path, or None if the base can't be read."""
+    """A copy of the camera's tuning file whose software sync uses its own UDP port.
+
+    A copy of the tuning file whose software sync (rpi.sync) uses its own UDP port, so a sync packet
+    from an earlier take (Wi-Fi multicast arriving seconds late, 2026-11-16) can't be taken for this
+    one. Returns its path, or None if the base can't be read.
+    """
     try:
         with open(base) as f:
             t = json.load(f)
@@ -93,6 +97,7 @@ def sync_tuning(base, port, outdir):
 
 
 def build_cmd(cfg, role, outdir, settings, tuning=None):
+    """The rpicam-vid command for a take."""
     s = settings
     return ([cfg["rpicam_vid"], "--tuning-file", tuning] if tuning else [cfg["rpicam_vid"]]) + [
         "-n", "-t", "0", "--sync", role,
@@ -109,10 +114,12 @@ def build_cmd(cfg, role, outdir, settings, tuning=None):
 
 
 def build_still_cmd(cfg, settings, auto=False, metadata=None):
-    """One JPEG to stdout (Track B snapshot, spike B-S3: ~0.6 s). With the take's settings,
-    or auto=True: shutter fixed, gain and white balance metered by the camera for ~0.7 s
-    (B-S2: gain settles in 0.4-0.5 s), for calibration. metadata: file for the frame's
-    metadata (the gains the camera chose)."""
+    """One JPEG to stdout (spike B-S3: ~0.6 s).
+
+    With the take's settings, or auto=True: shutter fixed, gain and white balance metered by the
+    camera for ~0.7 s (B-S2: gain settles in 0.4-0.5 s), for calibration. metadata: file for the
+    frame's metadata (the gains the camera chose).
+    """
     s = settings
     cmd = [cfg["rpicam_still"], "-n"] + (["-t", "700"] if auto else ["-t", "1", "--immediate"]) + [
         "--mode", "2304:1296:10:P", "--width", "1920", "--height", "1080", "--denoise", "cdn_off",
@@ -134,8 +141,11 @@ LIVE_KEYS = {"gain": "rpiCameraGain", "awb_gains": "rpiCameraAWBGains", "lens_po
 
 
 def mediamtx_patch(api, params):
-    """Change the running camera path through MediaMTX's API (in memory only: a MediaMTX
-    restart goes back to mediamtx.yml, so the hub re-sends settings on every LIVE start)."""
+    """Change the running camera path through MediaMTX's API.
+
+    In memory only: a MediaMTX restart goes back to mediamtx.yml, so the hub re-sends settings on
+    every LIVE start.
+    """
     req = urllib.request.Request(api + "/v3/config/paths/patch/cam", method="PATCH",
                                  data=json.dumps(params).encode(), headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=5) as r:
@@ -143,6 +153,7 @@ def mediamtx_patch(api, params):
 
 
 def mediamtx_bitrate(api):
+    """The live stream's configured bitrate, from MediaMTX's API."""
     with urllib.request.urlopen(api + "/v3/config/paths/get/cam", timeout=5) as r:
         return json.load(r)["rpiCameraBitrate"]
 
@@ -163,7 +174,8 @@ def parse_pts(path):
 def scan_metadata(path):
     """Stream the per-frame metadata (tolerates a truncated file after a crash).
 
-    Returns dict(frames, first_wc_ns, last_wc_ns, sensor_ts_ns list)."""
+    Returns dict(frames, first_wc_ns, last_wc_ns, sensor_ts_ns list).
+    """
     wcs_first = wcs_last = None
     ts = []
     n_wc = 0
@@ -200,13 +212,15 @@ def first_wallclock(path, limit=8192):
 class LiveGapCounter:
     """Counts dropped frames while a take records, reading only new metadata bytes.
 
-    A gap is a FrameWallClock step longer than 1.5 frames; missing = round(step/period) - 1."""
+    A gap is a FrameWallClock step longer than 1.5 frames; missing = round(step/period) - 1.
+    """
 
     def __init__(self, path, period_ms=NOMINAL_MS):
         self.path, self.period_ns = path, period_ms * 1e6
         self.offset, self.last, self.frames, self.dropped, self.gaps = 0, None, 0, 0, 0
 
     def update(self):
+        """Read the frames written since the last time; returns itself."""
         try:
             with open(self.path, "rb") as f:
                 f.seek(self.offset)
@@ -228,6 +242,7 @@ class LiveGapCounter:
 
 
 def pts_from_sensor_ts(ts_ns):
+    """Frame times in ms from the first frame, from the sensor's timestamps (ns)."""
     if not ts_ns:
         return []
     t0 = ts_ns[0]
@@ -235,6 +250,7 @@ def pts_from_sensor_ts(ts_ns):
 
 
 def write_pts(path, pts_ms):
+    """Write the frame times as rpicam-vid's --save-pts does."""
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
         f.write("# timecode format v2\n")
@@ -255,6 +271,7 @@ def find_gaps(pts_ms, nominal=NOMINAL_MS):
 
 
 def write_json_atomic(path, obj):
+    """Write the file in one step, on the card before it replaces the old one."""
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
         json.dump(obj, f, indent=2)
@@ -264,9 +281,12 @@ def write_json_atomic(path, obj):
 
 
 def cut_to_last_mark(take_dir):
-    """A recording of LIVE that broke off (killed, card full, power gone): cut video.h264 and
-    video.pts back to the last point where both are complete (video.marks, one a second), so
-    the hub finds a time for every frame."""
+    """Make a recording of LIVE that broke off whole again.
+
+    A recording of LIVE that broke off (killed, card full, power gone): cut video.h264 and video.pts
+    back to the last point where both are complete (video.marks, one a second), so the hub finds a
+    time for every frame.
+    """
     video, times = os.path.join(take_dir, "video.h264"), os.path.join(take_dir, "video.pts")
     try:
         size = os.path.getsize(video)
@@ -356,6 +376,7 @@ def _run(cmd, timeout=3):
 
 
 def probe_system(takes_dir):
+    """The Pi's temperature, throttling, free space and so on, for the status."""
     st = {}
     m = re.search(r"temp=([\d.]+)", _run(["vcgencmd", "measure_temp"]))
     st["temp_c"] = float(m.group(1)) if m else None
@@ -396,6 +417,7 @@ def sent_so_far(counter="/sys/class/net/wlan0/statistics/tx_bytes"):
 
 
 def mediamtx_active():
+    """Is the live server running?"""
     return _run(["systemctl", "is-active", "mediamtx"]).strip() == "active"
 
 
@@ -409,6 +431,7 @@ def mediamtx_ready(api):
 
 
 def mediamtx_ctl(action):
+    """Start or stop the live server: (did it work, what it said)."""
     r = subprocess.run(["sudo", "-n", "systemctl", action, "mediamtx"],
                        capture_output=True, text=True, timeout=20)
     return r.returncode == 0, r.stderr.strip()
@@ -417,13 +440,15 @@ def mediamtx_ctl(action):
 # ---------------------------------------------------------------- agent
 
 class StatusLed:
-    """Blinks the board LED from a thread: armed = short blip each second,
-    recording/stopping = steady 2 Hz flash, otherwise the kernel default trigger.
+    """Blinks the board LED from a thread, to show what the camera does.
 
-    Blinking in user space (trigger "none" + brightness) rather than the kernel
-    "timer" trigger, because timer's delay_on/delay_off files are recreated
-    root-owned on every trigger change and a udev rule can't open them up.
-    Every failure is swallowed: the LED must never get in the way of a take.
+    Blinks the board LED from a thread: armed = short blip each second, recording/stopping = steady
+    2 Hz flash, otherwise the kernel default trigger.
+
+    Blinking in user space (trigger "none" + brightness) rather than the kernel "timer" trigger,
+    because timer's delay_on/delay_off files are recreated root-owned on every trigger change and a
+    udev rule can't open them up. Every failure is swallowed: the LED must never get in the way of a
+    take.
     """
     PATTERNS = {"armed": (0.1, 0.9), "recording": (0.25, 0.25), "stopping": (0.25, 0.25)}
 
@@ -455,6 +480,7 @@ class StatusLed:
             pass
 
     def set(self, state):
+        """Show this state's pattern."""
         pattern = self.PATTERNS.get(state)
         if self.ok and pattern != self.pattern:
             self.pattern = pattern
@@ -483,6 +509,7 @@ class StatusLed:
                 self._wake.clear()
 
     def restore(self):
+        """Give the LED back to the kernel's default trigger."""
         if self.ok:
             self.pattern = None
             self._wake.set()
@@ -490,10 +517,14 @@ class StatusLed:
 
 
 class Busy(Exception):
+    """The camera is doing something else, so the request is refused."""
+
     pass
 
 
 class Agent:
+    """The camera: takes, LIVE, stills and the takes on its card."""
+
     def __init__(self, cfg, probe=probe_system, live_active=mediamtx_active,
                  live_ctl=mediamtx_ctl, live_ready=None, live_patch=None, live_bitrate=None):
         self.cfg = cfg
@@ -521,15 +552,18 @@ class Agent:
 
     @property
     def state(self):
+        """idle, armed, recording, stopping, snapshot or switching."""
         return self._state
 
     @state.setter
     def state(self, value):
+        """idle, armed, recording, stopping, snapshot or switching."""
         self._state = value
         self.led.set(value)
 
     # -- takes on disk
     def take_dir(self, take_id):
+        """The take's folder on the card."""
         return os.path.join(self.cfg["takes_dir"], take_id)
 
     def recover_incomplete(self):
@@ -563,6 +597,7 @@ class Agent:
                 sys.stderr.write("hash %s: %s\n" % (d, e))
 
     def list_takes(self):
+        """The takes on the card with a manifest, for ingest."""
         out = []
         for name in sorted(os.listdir(self.cfg["takes_dir"])):
             p = os.path.join(self.take_dir(name), "manifest.json")
@@ -577,7 +612,7 @@ class Agent:
         return out
 
     def mark_verified(self, take_id, info):
-        """The hub has a verified copy on the STUDIO drive; the take may now be deleted lazily."""
+        """The hub has a verified copy on the STUDIO drive; the take may now be deleted."""
         if not TAKE_ID_RE.match(take_id or ""):
             raise ValueError("bad take_id")
         d = self.take_dir(take_id)
@@ -590,13 +625,17 @@ class Agent:
         return rec
 
     def free_gb(self):
+        """Free space on the card."""
         return shutil.disk_usage(self.cfg["takes_dir"]).free / 1e9
 
     def delete_verified(self):
-        """Delete every take the hub has verified on the STUDIO drive (verified.json): the
-        drive has it, so the camera doesn't keep a copy (user decision 2026-11-17; it used to
-        keep them until space ran low). Never touches unverified takes or the take being
-        recorded. Returns the deleted ids."""
+        """Delete the takes that the hub has verified on the STUDIO drive.
+
+        Delete every take the hub has verified on the STUDIO drive (verified.json): the drive has
+        it, so the camera doesn't keep a copy (user decision 2026-11-17; it used to keep them until
+        space ran low). Never touches unverified takes or the take being recorded. Returns the
+        deleted ids.
+        """
         deleted = []
         with self.lock:
             current = (self.take or self.live_take or {}).get("take_id")
@@ -609,9 +648,12 @@ class Agent:
         return deleted
 
     def delete_take(self, take_id):
-        """The hub page's "delete take" (user, 2026-11-21): the take goes, verified or not,
-        e.g. one whose ingest failed. Never the take being recorded. A take that isn't here
-        is fine (deleted already). Returns {"deleted": bool}."""
+        """Delete one take, verified or not: the hub page's "delete take".
+
+        The hub page's "delete take" (user, 2026-11-21): the take goes, verified or not, e.g. one
+        whose ingest failed. Never the take being recorded. A take that isn't here is fine (deleted
+        already). Returns {"deleted": bool}.
+        """
         if not TAKE_ID_RE.match(take_id or ""):
             raise ValueError("bad take_id")
         with self.lock:
@@ -625,11 +667,13 @@ class Agent:
         return {"deleted": True}
 
     def log_deleted(self, take_id, why):
+        """Keep a line about each deleted take, and why."""
         with open(os.path.join(os.path.dirname(self.cfg["takes_dir"].rstrip("/")), "deleted.jsonl"), "a") as f:
             f.write(json.dumps({"take_id": take_id, "at": time.time_ns(), "why": why,
                                 "free_gb_after": round(self.free_gb(), 2)}) + "\n")
 
     def housekeeping_forever(self, stop, every_s=600):
+        """Delete verified takes now and then while the camera is idle, until stop is set."""
         while not stop.wait(every_s):
             if self.state == "idle":
                 try:
@@ -639,6 +683,7 @@ class Agent:
 
     # -- status
     def system(self):
+        """probe_system's answer, at most a second old."""
         now = time.monotonic()
         if now - self._sys_at > 1.0:
             self._sys = self._probe(self.cfg["takes_dir"])
@@ -646,6 +691,7 @@ class Agent:
         return self._sys
 
     def mode(self):
+        """The state, or whether LIVE is on or starting when nothing else goes on."""
         if self.state != "idle":
             return self.state
         if self._live_active():
@@ -653,6 +699,7 @@ class Agent:
         return "idle"
 
     def status(self):
+        """Everything the hub polls for."""
         with self.lock:
             take = None
             if self.take:
@@ -677,6 +724,7 @@ class Agent:
 
     # -- live
     def live(self, on):
+        """Switch the live stream on or off."""
         if not on and self.live_take:
             self.stop_live_recording()
         with self.lock:
@@ -703,8 +751,10 @@ class Agent:
 
     # -- recording LIVE (user, 2026-12-27: LIVE has priority, the recording is a bonus)
     def record_live(self, take_id, settings=None):
-        """Record the running stream as take_id. The camera stays MediaMTX's: whatever goes
-        wrong here ends the recording only."""
+        """Record the running stream as take_id.
+
+        The camera stays MediaMTX's: whatever goes wrong here ends the recording only.
+        """
         if not TAKE_ID_RE.match(take_id or ""):
             raise ValueError("bad take_id")
         with self.lock:
@@ -735,7 +785,9 @@ class Agent:
 
     def raise_live_bitrate(self):
         """(bitrate now, what it was) of the stream: more for a recording than for LIVE alone.
-        Changes without a gap in the stream. Failing is fine: it's recorded as it is."""
+
+        Changes without a gap in the stream. Failing is fine: it's recorded as it is.
+        """
         usual = None
         try:
             usual = int(self._live_bitrate())
@@ -812,6 +864,7 @@ class Agent:
             raise Busy("no recording of LIVE %s" % wanted)
 
     def live_take_status(self):
+        """How the recording of LIVE is going, shaped like a take's status."""
         t, r = self.live_take, self.live_take["report"]
         first = r.get("first_frame_wallclock_ns")
         elapsed = max(time.time() - first / 1e9, 0) if first else 0
@@ -820,8 +873,9 @@ class Agent:
                 "frames_est": int(elapsed * 30), "frames": r.get("frames", 0),
                 "dropped_so_far": r.get("dropped", 0), "gaps_so_far": r.get("gaps", 0)}
 
-    # -- live settings (Track B)
+    # -- live settings
     def live_settings(self, settings):
+        """Change picture settings on the running live stream."""
         params = {}
         for k, v in (settings or {}).items():
             if k not in LIVE_KEYS:
@@ -832,11 +886,14 @@ class Agent:
         self._live_patch(params)
         return {"applied": params}
 
-    # -- snapshot (Track B)
+    # -- snapshot
     def snapshot(self, settings=None, auto=False):
-        """(jpeg, metadata): a still with the take settings (overridable, e.g. a focus being
-        tried), or auto-metered (calibration). Idle only: while it runs the camera is busy,
-        so state "snapshot" makes arm/live refuse."""
+        """Take a still: (jpeg, metadata).
+
+        (jpeg, metadata): a still with the take settings (overridable, e.g. a focus being tried), or
+        auto-metered (calibration). Idle only: while it runs the camera is busy, so state "snapshot"
+        makes arm/live refuse.
+        """
         bad = set(settings or {}) - set(SNAPSHOT_KEYS)
         if bad:
             raise ValueError("unknown settings: %s" % ", ".join(sorted(bad)))
@@ -896,6 +953,7 @@ class Agent:
 
     # -- takes
     def arm(self, take_id, role, settings=None, sync_port=None):
+        """Start rpicam-vid for a take, as sync client or server."""
         if not TAKE_ID_RE.match(take_id or ""):
             raise ValueError("bad take_id")
         if role not in ("client", "server"):
@@ -950,6 +1008,7 @@ class Agent:
                 self._finalize(take, rc, "unexpected-exit")
 
     def stop(self):
+        """End the take: stop rpicam-vid and write the manifest."""
         with self.lock:
             if self.state not in ("armed", "recording"):
                 raise Busy("not recording (camera is %s)" % self.mode())
@@ -1001,10 +1060,12 @@ class Agent:
 
 
 def flush_to_card(d):
-    """Make sure a finished take's files are on the SD card, not just in memory. Linux keeps
-    the last seconds of writes in RAM for up to ~30 s: cam1 rebooted 3 min after a 20 min take
-    (2026-11-17) and both video.h264 and video.pts came back cut at a 4 KB page, ~6 s short,
-    which no ingest can verify. fsync at STOP (a few seconds at most) closes that window."""
+    """Make sure a finished take's files are on the SD card, not just in memory.
+
+    Linux keeps the last seconds of writes in RAM for up to ~30 s: cam1 rebooted 3 min after a 20
+    min take (2026-11-17) and both video.h264 and video.pts came back cut at a 4 KB page, ~6 s
+    short, which no ingest can verify. fsync at STOP (a few seconds at most) closes that window.
+    """
     for name in sorted(os.listdir(d)):
         path = os.path.join(d, name)
         if not os.path.isfile(path):
@@ -1051,6 +1112,8 @@ def _summary(man):
 # ---------------------------------------------------------------- HTTP
 
 class Handler(BaseHTTPRequestHandler):
+    """The camera's HTTP API, used by the hub."""
+
     agent = None
     server_version = "camnode/" + VERSION
 
@@ -1071,8 +1134,10 @@ class Handler(BaseHTTPRequestHandler):
         return json.loads(self.rfile.read(n) or b"{}") if n else {}
 
     def parse_request(self):
-        """Only the hub and tools talk to camnode, and they send no Origin. A request with
-        one comes from a web page (any site open on the network), so it is refused."""
+        """Only the hub and tools talk to camnode, and they send no Origin.
+
+        A request with one comes from a web page (any site open on the network), so it is refused.
+        """
         if not super().parse_request():
             return False
         if self.headers.get("Origin") is not None:
@@ -1082,6 +1147,7 @@ class Handler(BaseHTTPRequestHandler):
         return True
 
     def do_GET(self):
+        """The status, or the takes on the card."""
         a = self.agent
         if self.path == "/status":
             return self._send(200, a.status())
@@ -1090,6 +1156,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, {"error": "not found"})
 
     def do_POST(self):
+        """Do what the hub asks for."""
         a = self.agent
         try:
             if self.path == "/snapshot":
@@ -1132,6 +1199,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    """Run the camera agent."""
     cfg = load_config(os.environ.get("CAMNODE_CONFIG", "/etc/camnode/config.json"))
     Handler.agent = Agent(cfg)
     hk_stop = threading.Event()

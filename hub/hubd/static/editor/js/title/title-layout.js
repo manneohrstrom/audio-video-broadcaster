@@ -1,4 +1,4 @@
-// The title sequence in the preview (user, 2026-11-21; docs/editor-plan.md section 5b), timed
+// The title sequence in the preview (user, 2026-11-21; docs/editor.md, "Title sequence"), timed
 // from the start of the video:
 //   1. from black, "Brockley Live" fades in (Elastic, a Barlow Regular, 83 px, cream);
 //   2. it fades out to black, and after 0.2 s of black the song's title fades in (Outfit Bold,

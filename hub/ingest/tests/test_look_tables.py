@@ -1,6 +1,8 @@
-"""Colour tables as filters (grade.py "table", look_render's "table:<id>"): read, sampled
-with trilinear interpolation, blended by strength, missing ones refused. A made-up table:
-the real ones (mac/make_look_table.swift, from Apple's filters) never go in the repo."""
+"""Colour tables as filters (grade.py "table", look_render's "table:<id>").
+
+Read, sampled with trilinear interpolation, blended by strength, missing ones refused. A made-up
+table: the real ones (mac/make_look_table.swift, from Apple's filters) never go in the repo.
+"""
 import os
 import shutil
 import sys

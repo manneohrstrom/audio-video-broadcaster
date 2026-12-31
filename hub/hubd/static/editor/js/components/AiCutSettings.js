@@ -1,4 +1,4 @@
-// The AI cut's settings (docs/ai-cut-plan.md): the model and how it thinks, the two prompts
+// The AI cut's settings (docs/smart-cut.md): the model and how it thinks, the two prompts
 // (the creative direction is the user's; the hub adds a fixed part with the song's data and
 // the answer's format), and what each camera shows in this take. The model and prompts are
 // shared by every song; the cameras' tags belong to this take.

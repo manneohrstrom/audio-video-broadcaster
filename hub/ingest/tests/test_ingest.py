@@ -1,3 +1,4 @@
+"""hub-ingest (ingest.py) against fake cameras and a fake drive: every step, pausing, renders and deletes."""
 import hashlib
 import json
 import subprocess
@@ -12,7 +13,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import ingest  # noqa: E402
 import forecast  # noqa: E402
-import youtube_upload  # noqa: E402
 import youtube_upload  # noqa: E402
 import notices  # noqa: E402
 
@@ -56,7 +56,8 @@ class FakeRig:
     def get(self, url, timeout=None):
         if url.endswith("/api/status"):
             mode = "recording" if self.busy else "idle"
-            return {"state": mode, "nodes": {c: {"status": {"mode": self.node_mode or mode}} for c in os.listdir(self.root)}}
+            return {"state": mode, "nodes": {c: {"status": {"mode": self.node_mode or mode}}
+                                             for c in os.listdir(self.root)}}
         cam = url.split("//")[1].split(".")[0]
         if cam in self.offline:
             raise OSError("offline")
@@ -262,7 +263,7 @@ class IngestTest(Base):
         self.assertEqual(self.ing.tick(), "ingested")
 
     def test_full_take_two_cameras(self):
-        self.ing.cfg["video_timing"] = "conform"        # the Phase 3 path; "real" in RealTimingTest
+        self.ing.cfg["video_timing"] = "conform"        # the older path; "real" in RealTimingTest
         self.rig.add_take("cam1")
         self.rig.add_take("cam2", gaps=(10, 200))
         self.command("start")
@@ -314,8 +315,10 @@ class IngestTest(Base):
         self.rig.add_take("cam1", take=take2)
         self.ing.state["takes"][TAKE] = {"complete": True}
         self.ing.state["renders"] = {
-            TAKE + "/song:edit": {"take": TAKE, "song": "song", "version": 1, "kind": "edit", "status": "queued", "youtube": True},
-            TAKE + "/song:story": {"take": TAKE, "song": "song", "version": 1, "kind": "story", "status": "queued", "youtube": False}}
+            TAKE + "/song:edit": {"take": TAKE, "song": "song", "version": 1, "kind": "edit", "status": "queued",
+                                  "youtube": True},
+            TAKE + "/song:story": {"take": TAKE, "song": "song", "version": 1, "kind": "story", "status": "queued",
+                                   "youtube": False}}
         order = []
         self.ing.render_edit_job = lambda job: (order.append(job["kind"]), job.update(status="done"))
         ingest_take = self.ing.ingest_take
@@ -353,7 +356,7 @@ class IngestTest(Base):
         for take in (TAKE, take2):
             self.rig.add_take("cam1", take=take)
         self.ing.state["renders"] = {TAKE + "/song:edit": {"take": TAKE, "song": "song", "version": 1, "kind": "edit",
-                                                            "status": "queued", "youtube": True}}
+                                                           "status": "queued", "youtube": True}}
         order = []
         self.ing.render_edit_job = lambda job: (order.append("edit"), job.update(status="done"))
         ingest_take = self.ing.ingest_take
@@ -422,8 +425,10 @@ class IngestTest(Base):
         self.assertFalse(os.path.exists(self.folder()))
 
     def test_gives_up_after_repeated_verify_failures(self):
-        """A source that can never verify (its end lost in a camera reboot) is tried
-        GIVE_UP_AFTER times, then left alone: no convert-and-verify every round."""
+        """A source that can never verify is tried GIVE_UP_AFTER times, then left alone.
+
+        (its end lost in a camera reboot) No convert-and-verify every round.
+        """
         self.rig.add_take("cam1")
         self.runner.frames_override = 5
         for _ in range(ingest.GIVE_UP_AFTER):
@@ -436,9 +441,11 @@ class IngestTest(Base):
         self.assertEqual(self.rig.verified, {})               # and still kept on the camera
 
     def test_a_failed_take_is_deleted_with_its_copies_on_the_cameras(self):
-        """Delete take on a take ingest gave up on (user, 2026-11-21): nothing on the drive, so
-        it doesn't need the drive; the cameras delete their unverified copies, and one that was
-        offline is asked again when ingest next finds the take on it."""
+        """Delete take on a take ingest gave up on (user, 2026-11-21).
+
+        Nothing is on the drive, so it doesn't need the drive; the cameras delete their unverified
+        copies, and one that was offline is asked again when ingest next finds the take on it.
+        """
         self.rig.add_take("cam1")
         self.rig.add_take("cam2")
         self.runner.frames_override = 5
@@ -627,7 +634,7 @@ class ProgressTest(Base):
     def test_all_done_adds_ingest_s_idle_wait_and_a_queued_video(self):
         self.ing.state["takes"][TAKE] = {"complete": True}
         self.ing.state["renders"] = {TAKE + "/song:edit": {"take": TAKE, "song": "song", "version": 1, "kind": "edit",
-                                                            "status": "queued", "youtube": False, "length_s": 100}}
+                                                           "status": "queued", "youtube": False, "length_s": 100}}
         self.ing.last_busy = self.now[0] - 600                    # 20 of the 30 min idle to go
         self.assertEqual(self.ing.all_done_s(), 1200 + 100 * forecast.DEFAULT_RENDER_RATES["edit"])
         self.ing.manual = True                                    # asked for: no wait
@@ -637,7 +644,8 @@ class ProgressTest(Base):
         spool = os.path.join(self.tmp, "uploads")
         os.makedirs(spool)
         self.ing.cfg["youtube_spool_dir"] = spool
-        youtube_upload.write_record(spool, {"key": "v1", "status": "uploading", "bytes": 1000 * forecast.UPLOAD_BYTES_PER_S,
+        youtube_upload.write_record(spool, {"key": "v1", "status": "uploading",
+                                            "bytes": 1000 * forecast.UPLOAD_BYTES_PER_S,
                                             "progress": 0.25})
         youtube_upload.write_record(spool, {"key": "v0", "status": "done", "bytes": 1e12, "progress": 1.0})
         self.assertEqual(self.ing.all_done_s(), 750)
@@ -725,7 +733,8 @@ class AudioCopyTest(Base):
     def test_a_copy_that_fails_says_why_and_holds_nothing_up(self):
         self.put(TAKE, "track-1/v1/mix.wav", b"RIFF")
         self.ing.state["takes"][TAKE] = {"complete": True}
-        copy, self.ing.copy_verified = self.ing.copy_verified, lambda src, dst: (_ for _ in ()).throw(RuntimeError("drive full"))
+        copy, self.ing.copy_verified = (self.ing.copy_verified,
+                                        lambda src, dst: (_ for _ in ()).throw(RuntimeError("drive full")))
         self.ing.do_audio()
         self.assertEqual(self.ing.state["audio_error"], "drive full")
         self.assertFalse(self.ing.audio_work() and self.ing.audio_to_copy())    # not tried again at once
@@ -735,8 +744,10 @@ class AudioCopyTest(Base):
         self.assertEqual(self.ing.audio_pending(), {})
 
     def test_a_long_job_stops_for_audio_and_goes_on(self):
-        """A render asks "must I wait?" all the time: yes once, so its processes are suspended;
-        then the audio is done and it goes on, its place on the page as before."""
+        """A render asks "must I wait?" all the time: yes once, so its processes are suspended.
+
+        Then the audio is done and it goes on, its place on the page as before.
+        """
         self.ing.state["takes"][TAKE] = {"complete": True}
         working_on = {"kind": "proxy", "take": TAKE, "camera": "cam1", "started": self.now[0]}
         self.ing.state.update(activity=working_on, step="proxy cam1")
@@ -752,7 +763,8 @@ class AudioCopyTest(Base):
         self.assertTrue(os.path.exists(copied))
         self.assertEqual((self.ing.state["activity"], self.ing.state["step"]), (working_on, "proxy cam1"))
         self.rig.busy = True
-        self.assertTrue(must_wait())                                            # a take still stops it for as long as it lasts
+        # a take still stops it for as long as it lasts
+        self.assertTrue(must_wait())
         self.assertTrue(must_wait())
         self.rig.busy = False
         self.assertFalse(must_wait())
@@ -764,7 +776,7 @@ class RenderFixture:
     ORIGIN = 1_794_688_180_200_000_000          # on the 30 fps grid
 
     def make_take_and_bounce(self):
-        self.ing.cfg.update(audio_dir=os.path.join(self.tmp, "audio"), quick_shot_s=2.0)
+        self.ing.cfg.update(audio_dir=os.path.join(self.tmp, "audio"))
         folder = self.folder()
         os.makedirs(folder)
         for cam, src in (("cam1", "testsrc2"), ("cam2", "smptehdbars")):
@@ -786,69 +798,20 @@ class RenderFixture:
         self.ing.state["takes"][TAKE] = {"complete": True}
 
 
-class RenderTest(RenderFixture, Base):
-    """The quick mix end to end with real ffmpeg: two 6 s cameras, 2 s shots."""
-
-    def setUp(self):
-        super().setUp()
-        self.make_take_and_bounce()
-
-    def queue(self):
-        with open(os.path.join(self.ing.cmd_dir, "1-render.json"), "w") as f:
-            json.dump({"cmd": "render", "take": TAKE, "song": "song", "version": 1}, f)
-
-    def test_render_written_to_drive_and_checked(self):
-        # Like the real drive: its files are out of reach once it's unmounted.
-        real_getsize = os.path.getsize
-
-        def getsize(p):
-            if p.startswith(self.drive.mp) and not self.drive.is_mounted:
-                raise FileNotFoundError(p)
-            return real_getsize(p)
-        os.path.getsize = getsize
-        self.addCleanup(setattr, os.path, "getsize", real_getsize)
-        self.queue()
-        self.ing.tick()
-        job = self.ing.state["renders"][TAKE + "/song/v1"]
-        self.assertEqual(job["status"], "done", job.get("error"))
-        self.assertEqual(job["file"], "edits/song/song-v1-quick.mp4")
-        self.assertEqual(job["checked"]["frames"], job["frames"])
-        self.assertGreaterEqual(job["checked"]["spot_checks"], 2)
-        with open(os.path.join(self.folder(), "edits", "song", "song-v1-quick.json")) as f:
-            edit = json.load(f)
-        self.assertEqual([c["camera"] for c in edit["cuts"]], ["cam1", "cam2", "cam1"])
-        self.assertEqual(edit["made_by"], "quick-v1")
-        self.assertFalse(self.drive.is_mounted)
-        # Again: a second file, the first one is never replaced
-        self.queue()
-        self.ing.tick()
-        self.assertTrue(os.path.exists(os.path.join(self.folder(), "edits", "song", "song-v1-quick-2.mp4")))
-
-    def test_waits_for_the_take_and_needs_sync(self):
-        self.ing.state["takes"][TAKE] = {}
-        self.queue()
-        self.ing.tick()                      # copies the take's audio; the render waits
-        self.ing.tick()
-        self.assertEqual(self.ing.state["renders"][TAKE + "/song/v1"]["status"], "queued")
-        self.assertNotEqual(self.ing.state["status"], "ingesting")   # waiting isn't working
-        self.ing.state["takes"][TAKE] = {"complete": True}
-        os.remove(os.path.join(self.ing.cfg["audio_dir"], TAKE, "song", "v1", "sync.json"))
-        self.ing.tick()
-        job = self.ing.state["renders"][TAKE + "/song/v1"]
-        self.assertEqual(job["status"], "error")
-        self.assertIn("not synced", job["error"])
-
-
 class EditRenderYouTubeTest(RenderFixture, Base):
-    """The editor's video with "Upload to YouTube": after the drive has it, hub-ingest's copy
-    goes to the upload folder with a record for hub-upload. The render itself is stubbed."""
+    """The editor's video with "Upload to YouTube"; the render itself is stubbed.
+
+    After the drive has it, hub-ingest's copy goes to the upload folder with a record for
+    hub-upload.
+    """
 
     def setUp(self):
         super().setUp()
         self.make_take_and_bounce()
         state = os.path.join(self.tmp, "hubd")
         self.spool = os.path.join(self.tmp, "youtube", "uploads")
-        static = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "hubd", "static")
+        static = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "hubd",
+                              "static")
         self.ing.cfg.update(hubd_state_dir=state, youtube_spool_dir=self.spool,
                             looks_path=os.path.join(static, "editor", "looks.json"),
                             fonts_dir=os.path.join(static, "shared", "vendor", "fonts"))
@@ -866,7 +829,8 @@ class EditRenderYouTubeTest(RenderFixture, Base):
                     f.write(b"\0" * 5000)
         originals = (ingest.edit_render.EditRenderer, ingest.render.probe_output)
         ingest.edit_render.EditRenderer = FakeRenderer
-        ingest.render.probe_output = lambda path: {"frames": 30, "rate": "30/1", "size": (1920, 1080), "duration_s": 1.0}
+        ingest.render.probe_output = lambda path: {"frames": 30, "rate": "30/1", "size": (1920, 1080),
+                                                   "duration_s": 1.0}
         self.addCleanup(setattr, ingest.edit_render, "EditRenderer", originals[0])
         self.addCleanup(setattr, ingest.render, "probe_output", originals[1])
 
@@ -970,12 +934,14 @@ class EditRenderYouTubeTest(RenderFixture, Base):
         self.assertEqual(self.ing.import_video_edits(), 1)
         folder = os.path.join(self.tmp, "hubd", "checkpoints", TAKE, "song")
         found = ingest.checkpoint_files.read(os.path.join(folder, video["checkpoint"] + ".json"))
-        self.assertEqual((found["edit"]["title"]["text"], found["kind"], found["at"]), ("Blue in Green", "video", video["made_at"]))
+        self.assertEqual((found["edit"]["title"]["text"], found["kind"], found["at"]),
+                         ("Blue in Green", "video", video["made_at"]))
         self.assertEqual(self.ing.import_video_edits(), 0)
 
     def queue_edit(self, youtube, take_name=None, channel=None, checkpoint=None, order=1):
         with open(os.path.join(self.ing.cmd_dir, "%d-render.json" % order), "w") as f:
-            json.dump({"cmd": "render", "checkpoint": checkpoint, "take": TAKE, "song": "song", "version": 1, "kind": "edit",
+            json.dump({"cmd": "render", "checkpoint": checkpoint, "take": TAKE, "song": "song", "version": 1,
+                       "kind": "edit",
                        "youtube": youtube, "youtube_channel": channel, "song_name": "Song name",
                        "take_name": take_name}, f)
 
@@ -985,7 +951,8 @@ class EditRenderYouTubeTest(RenderFixture, Base):
         job = self.ing.state["renders"][TAKE + "/song:edit"]
         with open(os.path.join(self.spool, job["upload"] + ".json")) as f:
             description = json.load(f)["metadata"]["snippet"]["description"]
-        self.assertTrue(description.endswith("Recorded at Brockley Live Studios %s-%s-%s." % (TAKE[:4], TAKE[4:6], TAKE[6:8])), description)
+        self.assertTrue(description.endswith("Recorded at Brockley Live Studios %s-%s-%s."
+                                             % (TAKE[:4], TAKE[4:6], TAKE[6:8])), description)
 
     def test_the_video_goes_to_the_upload_folder(self):
         self.queue_edit(True)
@@ -1037,7 +1004,8 @@ class EditRenderYouTubeTest(RenderFixture, Base):
         self.assertEqual(made, [(500_000_000, "Song name", 1.0)])
         with open(os.path.join(self.folder(), "edits", "song", "song-video1-thumbnail.jpg"), "rb") as f:
             self.assertEqual(f.read(), b"jpeg")
-        self.assertEqual(self.ing.state["videos"][TAKE]["song"][-1]["thumbnail"], "edits/song/song-video1-thumbnail.jpg")
+        self.assertEqual(self.ing.state["videos"][TAKE]["song"][-1]["thumbnail"],
+                         "edits/song/song-video1-thumbnail.jpg")
         with open(os.path.join(self.spool, job["upload"] + ".jpg"), "rb") as f:
             self.assertEqual(f.read(), b"jpeg")
         self.assertEqual(youtube_upload.read_record(self.spool, job["upload"])["thumbnail"], "waiting")
@@ -1054,6 +1022,38 @@ class EditRenderYouTubeTest(RenderFixture, Base):
         self.assertIn("no frame", job["thumbnail_error"])
         self.assertIsNone(self.ing.state["videos"][TAKE]["song"][-1]["thumbnail"])
         self.assertIsNone(youtube_upload.read_record(self.spool, job["upload"])["thumbnail"])
+
+    def test_a_file_on_the_drive_is_never_replaced(self):
+        # Like the real drive: its files are out of reach once it's unmounted.
+        real_getsize = os.path.getsize
+
+        def getsize(p):
+            if p.startswith(self.drive.mp) and not self.drive.is_mounted:
+                raise FileNotFoundError(p)
+            return real_getsize(p)
+        os.path.getsize = getsize
+        self.addCleanup(setattr, os.path, "getsize", real_getsize)
+        for number in (1, 2):
+            self.queue_edit(False)
+            self.ing.tick()
+            job = self.ing.state["renders"][TAKE + "/song:edit"]
+            self.assertEqual((job["status"], job["file"]), ("done", "edits/song/song-video%d.mp4" % number),
+                             job.get("error"))
+            self.assertFalse(self.drive.is_mounted)
+
+    def test_waits_for_the_take_and_needs_a_known_position(self):
+        self.ing.state["takes"][TAKE] = {}
+        self.queue_edit(False)
+        self.ing.tick()                      # copies the take's audio; the render waits
+        self.ing.tick()
+        self.assertEqual(self.ing.state["renders"][TAKE + "/song:edit"]["status"], "queued")
+        self.assertNotEqual(self.ing.state["status"], "ingesting")   # waiting isn't working
+        self.ing.state["takes"][TAKE] = {"complete": True}
+        os.remove(os.path.join(self.ing.cfg["audio_dir"], TAKE, "song", "v1", "sync.json"))
+        self.ing.tick()
+        job = self.ing.state["renders"][TAKE + "/song:edit"]
+        self.assertEqual(job["status"], "error")
+        self.assertIn("not synced", job["error"])
 
     def test_without_youtube_nothing_is_queued(self):
         self.queue_edit(False)
@@ -1169,7 +1169,8 @@ class NoticesTest(unittest.TestCase):
                "length_s": 662, "bytes": 9_100_000_000, "upload": "key"}
         title, message, priority, _ = notices.render_finished(job, {"takes": {TAKE: "Sunday jam"}}, "Brockley Live")
         self.assertEqual(title, "Video ready: Blue in Green")
-        self.assertEqual(message, "Sunday jam (%s)\nvideo 3 · 11:02 · 9.1 GB\nUploading to YouTube (Brockley Live) next." % TAKE)
+        self.assertEqual(message,
+                         "Sunday jam (%s)\nvideo 3 · 11:02 · 9.1 GB\nUploading to YouTube (Brockley Live) next." % TAKE)
 
     def test_a_failed_render(self):
         job = {"take": TAKE, "song": "track-1", "kind": "story", "error": "render check failed: 3 frames short"}
@@ -1306,9 +1307,8 @@ class DriveTest(unittest.TestCase):
             self.assertEqual(len(calls), 2)
 
 
-
 def add_phone(root, part="pauls-pixel", take=TAKE, frames=300, complete=True, wc0=WC0 + 5_000_000, gaps=()):
-    """A phone recording as hubd stages it (docs/phone-plan.md)."""
+    """A phone recording as hubd stages it (docs/design.md, "Phones as cameras")."""
     d = os.path.join(root, take, part)
     os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, "video.h264"), "wb") as f:
@@ -1347,8 +1347,11 @@ class PhoneIngestTest(Base):
         self.assertEqual(self.ing.tick(), "nothing to ingest")
 
     def test_ingest_joins_a_phones_pieces(self):
-        """The join is ingest's first step for a phone (phone_join.py): a phone staged in pieces
-        right after STOP is joined, lined up with the Pis and written in the same run."""
+        """The join is ingest's first step for a phone (phone_join.py).
+
+        A phone staged in pieces right after STOP is joined, lined up with the Pis and written in
+        the same run.
+        """
         from test_phone_join import stage_pieces
         self.rig.add_take("cam1")
         src = os.path.join(self.ing.cfg["phones_dir"], TAKE, "pauls-pixel")
@@ -1400,7 +1403,7 @@ if __name__ == "__main__":
 
 
 class RealTimingTest(Base):
-    """video_timing "real" (docs/editor-plan.md M-E1): -c copy, frames at their real times."""
+    """video_timing "real" (docs/design.md, "Ingest"): -c copy, frames at their real times."""
 
     def setUp(self):
         super().setUp()
@@ -1504,7 +1507,8 @@ class SyncJobTest(Base):
 
     def test_needs_sync(self):
         self.queue()
-        self.ing.run_syncs(popen=lambda cmd, **kw: FakeSyncProc(json.dumps({"failed": True, "reason": "no hub mic recording"})), poll=0)
+        self.ing.run_syncs(popen=lambda cmd,
+                           **kw: FakeSyncProc(json.dumps({"failed": True, "reason": "no hub mic recording"})), poll=0)
         job = self.ing.state["syncs"]["%s/track-1/v1" % TAKE]
         self.assertEqual((job["status"], job["reason"]), ("needs sync", "no hub mic recording"))
 
@@ -1526,7 +1530,8 @@ class SyncJobTest(Base):
         self.assertTrue(procs[0].killed)
         self.assertEqual(self.ing.state["syncs"]["%s/track-1/v1" % TAKE]["status"], "queued")
         self.ing.rig_busy = orig
-        self.ing.run_syncs(popen=lambda cmd, **kw: FakeSyncProc(json.dumps({"anchor": "a", "confidence": "high"})), poll=0)
+        self.ing.run_syncs(popen=lambda cmd, **kw: FakeSyncProc(json.dumps({"anchor": "a", "confidence": "high"})),
+                           poll=0)
         self.assertEqual(self.ing.state["syncs"]["%s/track-1/v1" % TAKE]["status"], "synced")
 
     def test_same_sync_not_queued_twice(self):
@@ -1614,7 +1619,8 @@ class ProxyStepTest(Base):
             open(destination, "w").close()
         orig_proxy, orig_thumbs = ingest.proxies.make_proxy, ingest.thumbnails.make_thumbnails
         ingest.proxies.make_proxy = fake_make
-        ingest.thumbnails.make_thumbnails = lambda mov, out: (os.makedirs(out), open(os.path.join(out, "index.json"), "w").close())
+        ingest.thumbnails.make_thumbnails = lambda mov, out: (os.makedirs(out),
+                                                              open(os.path.join(out, "index.json"), "w").close())
         try:
             self.command("start")
             self.assertEqual(self.ing.tick(), "ingested")
@@ -1815,19 +1821,22 @@ class RemovedTakesTest(Base):
         os.makedirs(spool)
 
         def files(song):
-            return [os.path.join(drive, "edits", song, song + "-video1.mp4"), os.path.join(drive, "audio", song, "v1", "mix.wav"),
+            return [os.path.join(drive, "edits", song, song + "-video1.mp4"),
+                    os.path.join(drive, "audio", song, "v1", "mix.wav"),
                     os.path.join(audio_dir, song, "v1", "mix.wav"), os.path.join(hub, "edits", TAKE, song + ".json"),
                     os.path.join(hub, "checkpoints", TAKE, song, "20261231-100000.json"),
                     os.path.join(hub, "waveforms", TAKE, song + "-v1.json"),
                     os.path.join(hub, "ai_cut", "runs", TAKE, song, "20261231-100000.json"),
                     os.path.join(spool, "%s_%s_video1.json" % (TAKE, song))]
-        others = [os.path.join(drive, "audio", "scratch", "scratch.wav"), os.path.join(audio_dir, "scratch", "scratch.wav")]
+        others = [os.path.join(drive, "audio", "scratch", "scratch.wav"),
+                  os.path.join(audio_dir, "scratch", "scratch.wav")]
         for path in files("track-1") + files("track-1-2") + others:
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w") as f:
                 f.write('{"status": "done"}')
         for kind in ("renders", "syncs"):
-            self.ing.state[kind] = {"%s/%s/v1" % (TAKE, song): {"status": "done", "take": TAKE, "song": song, "version": 1}
+            self.ing.state[kind] = {"%s/%s/v1" % (TAKE, song): {"status": "done", "take": TAKE, "song": song,
+                                                                "version": 1}
                                     for song in ("track-1", "track-1-2")}
         self.ing.state["videos"] = {TAKE: {"track-1": [], "track-1-2": []}}
         with open(os.path.join(audio_dir, "songs.json"), "w") as f:
@@ -1879,8 +1888,10 @@ class RemovedTakesTest(Base):
 
 
 class PulledBytesTest(unittest.TestCase):
-    """The pull's progress (ingest.pulled_bytes): rsync's temporary replaces, not adds to,
-    a partial file kept from a stopped pull."""
+    """The pull's progress (ingest.pulled_bytes).
+
+    rsync's temporary replaces, not adds to, a partial file kept from a stopped pull.
+    """
 
     def write(self, name, size):
         with open(os.path.join(self.folder, name), "wb") as f:

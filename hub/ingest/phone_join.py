@@ -11,7 +11,8 @@ leave the phones for its next run.)
 
 join() writes video.h264 (the pieces in order), video.pts (each frame's time, ms from the
 first) and the full manifest: the first frame's hub wall-clock time, which lines the phone up
-with the Pis, and its gaps. Then it deletes the pieces. Standard library only."""
+with the Pis, and its gaps. Then it deletes the pieces. Standard library only.
+"""
 import json
 import os
 import shutil
@@ -21,15 +22,19 @@ DEFAULT_CAPTURE_DELAY_MS = 40.0
 
 
 class JoinError(RuntimeError):
+    """The pieces can't be joined; the text says why."""
+
     pass
 
 
 def median(values):
+    """The middle value (the upper one of two), or None without any."""
     s = sorted(values)
     return s[len(s) // 2] if s else None
 
 
 def write_json(path, obj):
+    """Write the file in one step, on the card before it replaces the old one."""
     with open(path + ".part", "w") as f:
         json.dump(obj, f, indent=1)
         f.flush()
@@ -42,7 +47,8 @@ def fit_clock(samples):
 
     samples: [{"perf_ms": ping midpoint, "hub_ns": hub time, "rtt_ms": round trip}].
     Uses the lowest-RTT half. Fits offset, and rate (drift) when the samples span
-    more than a minute. Returns (fn, info)."""
+    more than a minute. Returns (fn, info).
+    """
     good = sorted((s for s in samples or [] if s.get("rtt_ms") is not None and s.get("hub_ns")),
                   key=lambda s: s["rtt_ms"])
     if not good:
@@ -76,15 +82,19 @@ def find_gaps(pts_ms, nominal=NOMINAL_MS):
 
 
 def is_joined(manifest):
-    """A staged manifest still waiting for join(). Older staging (hubd joined at finish) has no
-    "joined" and is joined already."""
+    """A staged manifest still waiting for join().
+
+    Older staging (hubd joined at finish) has no "joined" and is joined already.
+    """
     return manifest.get("joined", True)
 
 
 def join(d, progress=None):
-    """Join d/chunks into d/video.h264, d/video.pts and the full d/manifest.json; returns the
-    manifest. progress(fraction) is called as the video is copied. Safe to run again after
-    being cut off: the pieces are deleted only once the manifest is written."""
+    """Join d/chunks into d/video.h264, d/video.pts and the full d/manifest.json; returns the manifest.
+
+    progress(fraction) is called as the video is copied. Safe to run again after being cut off: the
+    pieces are deleted only once the manifest is written.
+    """
     try:
         with open(os.path.join(d, "manifest.json")) as f:
             staged = json.load(f)

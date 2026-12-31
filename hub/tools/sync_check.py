@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Sync check: offset of each camera from a reference camera at every clap (phone spike, 2026-11-15).
+"""Sync check: offset of each camera from a reference camera at every clap.
 
-Works on raw take folders (video.h264 + video.pts + manifest.json), the Pi layout
-and the phone spike layout alike. Every frame gets a hub-clock time:
+Works on raw take folders (video.h264 + video.pts + manifest.json), a
+Pi's and a phone's alike. Every frame gets a hub-clock time:
 first_frame_wallclock_ns + pts. Motion = mean luma difference to the previous
 frame (low res), cached in <dir>/motion.json. Peaks are refined to sub-frame time.
 
@@ -25,6 +25,7 @@ import subprocess
 
 
 def load(d):
+    """A take folder's manifest, frame times and motion (kept in motion.json once worked out)."""
     with open(os.path.join(d, "manifest.json")) as f:
         man = json.load(f)
     with open(os.path.join(d, "video.pts")) as f:
@@ -69,11 +70,13 @@ def peaks(m, t, k=8.0, min_sep_ms=200):
 
 
 def nearest(ps, x, window):
+    """How far the nearest peak is from x, or None when none is within the window."""
     best = min(ps, key=lambda p: abs(p[0] - x), default=None)
     return best[0] - x if best and abs(best[0] - x) <= window else None
 
 
 def report(name, offs):
+    """Print how far off one camera's claps are, and whether that changes over the take."""
     if not offs:
         print("%s: no matching claps" % name)
         return
@@ -89,10 +92,12 @@ def report(name, offs):
     by = {}
     for t, o in offs:
         by.setdefault(int((t - offs[0][0]) // 60000), []).append(o)
-    print("   by minute: " + "  ".join("%d': %+.0f (n=%d)" % (k, statistics.median(x), len(x)) for k, x in sorted(by.items())))
+    print("   by minute: " + "  ".join("%d': %+.0f (n=%d)" % (k, statistics.median(x), len(x))
+                                       for k, x in sorted(by.items())))
 
 
 def main():
+    """Compare the claps in the folders named on the command line."""
     ap = argparse.ArgumentParser()
     ap.add_argument("ref")
     ap.add_argument("others", nargs="+")

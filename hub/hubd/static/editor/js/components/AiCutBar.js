@@ -1,4 +1,4 @@
-// The smart cut (docs/ai-cut-plan.md, hub/hubd/ai_cut.py; "AI cut" in the code, "Smart cut"
+// The smart cut (docs/smart-cut.md, hub/hubd/ai_cut.py; "AI cut" in the code, "Smart cut"
 // on screen: user, 2026-11-28), above the timeline in the Cut step: "Smart cut" runs Gemini on this song (after showing what it will cost), the settings key opens
 // the model, prompts and cameras, and "runs" lists the song's runs to use any one's cut again.
 // A run's cut replaces the song's cut: Undo brings back the one before, and it's kept as a checkpoint.

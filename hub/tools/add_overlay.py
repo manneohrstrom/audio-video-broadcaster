@@ -10,8 +10,8 @@
 A still (a scan of dusty or light-leaked film) needs no transparency: the blend modes work on
 brightness. The still is levelled so that it sits on the mode's neutral value (mid-grey for
 overlay and soft-light, black for screen, white for multiply), so the picture keeps its
-exposure and only the texture shows (see level_for_mode). It is then turned into a 12 s loop with a slight gate
-weave and flicker (--motion still turns that off).
+exposure and only the texture shows (see level_for_mode). It is then turned into a 12 s loop
+with a slight gate weave and flicker (--motion still turns that off).
 
 Makes, under <overlays dir>/<id>/ on the hub (default /var/lib/hubd/overlays):
     clip.mp4      1920x1080, 30 fps, H.264, at most 12 s, keyframe every second: the render
@@ -40,6 +40,7 @@ WEAVE_MARGIN = 24        # pixels around the 1920x1080 frame that the weave can 
 
 
 def convert(source, destination, width, height, crf):
+    """Make the clip fill the frame at 30 fps, as H.264 without sound."""
     subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", source, "-t", str(MAX_SECONDS), "-an",
                     "-vf", "scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,fps=30,format=yuv420p"
                     % (width, height, width, height),
@@ -62,19 +63,6 @@ def write_still(pixels, path):
     raw = (numpy.clip(pixels, 0, 1) * 65535 + 0.5).astype("<u2").tobytes()
     subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb48le",
                     "-s", "%dx%d" % (width, height), "-i", "-", "-frames:v", "1", path], input=raw, check=True)
-
-
-def box_blur(pixels, radius):
-    """Mean over a (2 radius + 1) square around each pixel (edges repeated), per channel."""
-    padded = numpy.pad(pixels, ((radius + 1, radius), (radius + 1, radius), (0, 0)), mode="edge")
-    sums = padded.cumsum(axis=0).cumsum(axis=1)
-    size = 2 * radius + 1
-    window = sums[size:, size:] - sums[:-size, size:] - sums[size:, :-size] + sums[:-size, :-size]
-    return window / (size * size)
-
-
-TEXTURE_CONTRAST = 0.16   # standard deviation of the levelled texture for overlay and soft-light
-BACKGROUND_RADIUS = 40    # pixels: what is wider than this counts as background for screen and multiply
 
 
 def box_blur(pixels, radius):
@@ -144,6 +132,7 @@ def generate_test_grain(path):
 
 
 def main():
+    """Add the overlay named on the command line."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("clip", nargs="?")
     parser.add_argument("--id")

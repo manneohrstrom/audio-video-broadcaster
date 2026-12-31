@@ -36,6 +36,7 @@ export function copyName(copied) {
   return copied.takeName || `take ${copied.takeId}`;
 }
 
+/** Keep the copy in this browser. */
 export function saveCopiedRoles(copied) {
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(copied)); } catch { /* private window: no copy */ }
 }

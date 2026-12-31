@@ -1,5 +1,6 @@
-"""Make the brand frame: the white border and the Brockley Live logo for the YouTube video
-(user decision 2026-11-17, option A of the mock-ups).
+"""Make the brand frame: the white border and the Brockley Live logo for the YouTube video.
+
+(user decision 2026-11-17)
 
 Two 1920x1080 PNGs, transparent except for their part: brand-border.png (on all the time)
 and brand-logo.png (fades in a little into the song, user 2026-11-18; the timing is in
@@ -29,6 +30,7 @@ SCREEN_LOGO_WIDTH_PX = 800      # sharp on a 4K screen, where it is about 650 wi
 
 
 def make_border():
+    """The white border, transparent in the middle."""
     frame = Image.new("RGBA", (WIDTH, HEIGHT), (255, 255, 255, 0))
     white = Image.new("RGBA", (WIDTH, HEIGHT), (255, 255, 255, 255))
     inner = Image.new("L", (WIDTH - 2 * BORDER_PX, HEIGHT - 2 * BORDER_PX), 0)
@@ -46,6 +48,7 @@ def trimmed_logo(width, logo_path=LOGO):
 
 
 def make_logo(logo_path=LOGO):
+    """The logo in the bottom right corner, inside the border."""
     frame = Image.new("RGBA", (WIDTH, HEIGHT), (255, 255, 255, 0))
     logo = trimmed_logo(LOGO_WIDTH_PX, logo_path)
     at = (WIDTH - BORDER_PX - LOGO_GAP_PX - LOGO_WIDTH_PX, HEIGHT - BORDER_PX - LOGO_GAP_PX - logo.height)

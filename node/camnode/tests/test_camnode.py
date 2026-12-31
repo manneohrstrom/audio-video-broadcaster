@@ -1,3 +1,4 @@
+"""The camera agent (camnode.py) with stand-ins for rpicam-vid, rpicam-still and MediaMTX."""
 import json
 import os
 import sys
@@ -128,7 +129,8 @@ class AgentTest(unittest.TestCase):
         self.tmp = os.path.join(tempfile.mkdtemp(), "takes")
         os.makedirs(self.tmp)
         self.cfg = camnode.load_config(None)
-        self.cfg.update(takes_dir=self.tmp, rpicam_vid=FAKE, rpicam_still=FAKE_STILL, still_meta_dir=self.tmp, stop_timeout_s=3, min_free_gb=0, led_path="")
+        self.cfg.update(takes_dir=self.tmp, rpicam_vid=FAKE, rpicam_still=FAKE_STILL, still_meta_dir=self.tmp,
+                        stop_timeout_s=3, min_free_gb=0, led_path="")
         self.live = False
         self.ready_after = 0
         self.patched = []

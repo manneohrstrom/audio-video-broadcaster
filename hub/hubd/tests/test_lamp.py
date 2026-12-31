@@ -1,3 +1,4 @@
+"""The recording light (lamp.py): which look when, and the lamps' requests."""
 import json
 import os
 import sys
@@ -131,7 +132,8 @@ class Drivers(unittest.TestCase):
         e.send([150, 0, 255], 40, 0.0)
         e.send([255, 0, 0], 0, 0.0)
         self.assertEqual(got[0].get_method(), "POST")
-        self.assertEqual(got[0].full_url, "http://bulb.local/light/rgb_bulb/turn_on?r=150&g=0&b=255&brightness=102&transition=0.0")
+        self.assertEqual(got[0].full_url,
+                         "http://bulb.local/light/rgb_bulb/turn_on?r=150&g=0&b=255&brightness=102&transition=0.0")
         self.assertEqual(got[1].full_url, "http://bulb.local/light/rgb_bulb/turn_off?transition=0.0")
         with self.assertRaises(ValueError):
             lamp.ESPHome(lamp.merge_config({"type": "esphome", "address": "x"}))
@@ -148,7 +150,8 @@ class Worker(unittest.TestCase):
                 if self.fail:
                     raise OSError("timed out")
                 self.sent.append(fr)
-        self.lamp = lamp.Lamp({"type": "log"}, lambda: (self.r, self.ing), self.logs.append, driver=D(), clock=self.clock)
+        self.lamp = lamp.Lamp({"type": "log"}, lambda: (self.r, self.ing), self.logs.append, driver=D(),
+                              clock=self.clock)
 
     def test_sends_on_change_and_refresh_only(self):
         self.lamp.step()

@@ -1,4 +1,4 @@
-"""Upload the finished videos to YouTube, as private videos (docs/youtube-plan.md).
+"""Upload the finished videos to YouTube, as private videos (docs/youtube.md).
 
 The user's story (2026-11-18): render several songs one after the other; each finished video
 goes to the STUDIO drive and, as it becomes ready, to the band's YouTube channel, private,
@@ -81,6 +81,7 @@ class LoginProblem(Exception):
 # ------------------------------------------------------------------ the video's details
 
 def clean_text(text):
+    """The text on one line, without the < and > that YouTube refuses."""
     return " ".join(str(text or "").replace("<", "").replace(">", "").split())
 
 
@@ -88,9 +89,12 @@ STUDIO_NAME = "Brockley Live Studios"
 
 
 def video_metadata(song_name, title, take_id):
-    """YouTube's snippet and status for a finished video: the editor's title line (or the
-    song's name) as the name, the lines below it as the description, ending with where and
-    when it was recorded ("Recorded at Brockley Live Studios 2026-11-19.")."""
+    """YouTube's snippet and status for a finished video.
+
+    YouTube's snippet and status for a finished video: the editor's title line (or the song's name)
+    as the name, the lines below it as the description, ending with where and when it was recorded
+    ("Recorded at Brockley Live Studios 2026-11-19.").
+    """
     title = title or {}
     heading = clean_text(title.get("text")) if title.get("on") else ""
     name = (heading or clean_text(song_name) or "Untitled")[:TITLE_MAX]
@@ -129,16 +133,19 @@ def signed_in_channels(channels_dir):
 
 
 def sign_in_hint(channel):
+    """What to do when a channel's login no longer works."""
     return "sign in again with mac/youtube_login.py --channel %s" % channel
 
 
 # ------------------------------------------------------------------ the upload folder
 
 def record_path(spool_dir, key):
+    """The upload's record in the spool folder."""
     return os.path.join(spool_dir, key + ".json")
 
 
 def read_record(spool_dir, key):
+    """The upload's record, or None."""
     try:
         with open(record_path(spool_dir, key)) as f:
             return json.load(f)
@@ -147,6 +154,7 @@ def read_record(spool_dir, key):
 
 
 def write_record(spool_dir, record):
+    """Write the upload's record in one step."""
     path = record_path(spool_dir, record["key"])
     with open(path + ".tmp", "w") as f:
         json.dump(record, f, indent=1)
@@ -155,9 +163,11 @@ def write_record(spool_dir, record):
 
 def spool_video(spool_dir, video_path, key, metadata, details, channel=None, thumbnail_path=None, clock=time.time):
     """Called by hub-ingest: move its finished copy into the upload folder and queue it.
-    details: what the editor shows (take, song, video_number, file on the drive).
-    channel: the channel's id (None: the uploader's default channel).
-    thumbnail_path: the video's thumbnail (a JPEG), moved in too, or None."""
+
+    details: what the editor shows (take, song, video_number, file on the drive). channel: the
+    channel's id (None: the uploader's default channel). thumbnail_path: the video's thumbnail (a
+    JPEG), moved in too, or None.
+    """
     os.makedirs(spool_dir, exist_ok=True)
     destination = os.path.join(spool_dir, key + ".mp4")
     shutil.move(video_path, destination)               # a rename: the same SD card
@@ -184,13 +194,16 @@ def waiting_records(spool_dir, now):
 # ------------------------------------------------------------------ HTTP
 
 class Http:
-    """Just enough HTTP(S) for OAuth and the resumable upload (urllib would follow YouTube's
-    308 "resume incomplete" as a redirect)."""
+    """Just enough HTTP(S) for OAuth and the resumable upload.
+
+    (urllib would follow YouTube's 308 "resume incomplete" as a redirect)
+    """
 
     def __init__(self, timeout_s=120):
         self.timeout_s = timeout_s
 
     def request(self, method, url, headers=None, body=b""):
+        """One request on its own connection: (status, headers, body)."""
         parts = urllib.parse.urlsplit(url)
         connection_class = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
         connection = connection_class(parts.netloc, timeout=self.timeout_s)
@@ -220,6 +233,8 @@ def error_reason(body):
 # ------------------------------------------------------------------ the uploader
 
 class Uploader:
+    """Uploads the finished videos in the spool folder, one after another."""
+
     def __init__(self, cfg, http_client=None, clock=time.time, rig_busy=lambda: False, notifier=None):
         self.cfg = dict(DEFAULT_CONFIG, **(cfg or {}))
         self.notifier = notifier or notify.from_config(self.cfg)
@@ -230,9 +245,11 @@ class Uploader:
 
     # -- login, one per channel
     def channel_of(self, record):
+        """The channel id this video goes to."""
         return record.get("channel") or self.cfg["default_channel"]
 
     def access_token(self, channel, renew=False):
+        """A token for the channel that is still valid, renewed when it has to be."""
         token, expires = self.tokens.get(channel, (None, 0))
         if token and not renew and self.clock() < expires - 60:
             return token
@@ -254,8 +271,7 @@ class Uploader:
         return found["access_token"]
 
     def call(self, record, method, url, headers, body=b""):
-        """One request with the record's channel's login; renews the token once if YouTube
-        says it's expired."""
+        """One request with the record's channel's login; renews the token once if YouTube says it's expired."""
         channel = self.channel_of(record)
         for renew in (False, True):
             status, answer_headers, answer = self.http.request(
@@ -266,6 +282,7 @@ class Uploader:
 
     # -- one upload
     def save(self, record, **changes):
+        """Update the upload's record; a notification goes out when it's done or has failed."""
         status_before = record.get("status")
         record.update(changes)
         write_record(self.cfg["spool_dir"], record)
@@ -273,41 +290,52 @@ class Uploader:
             self.tell_outcome(record)
 
     def tell_outcome(self, record):
-        """A phone notification when an upload is done or refused (notify.py). Retries and
-        quota waits sort themselves out: no message for those."""
+        """A phone notification when an upload is done or refused (notify.py).
+
+        Retries and quota waits sort themselves out: no message for those.
+        """
         name = (record.get("metadata") or {}).get("snippet", {}).get("title") or record.get("song") or record["key"]
-        take = notify.take_label(record["take"], notify.read_names(self.cfg["hubd_state_dir"])) if record.get("take") else ""
+        take = notify.take_label(record["take"],
+                                 notify.read_names(self.cfg["hubd_state_dir"])) if record.get("take") else ""
         if record["status"] == "done":
             thumbnail = ("\nThe thumbnail wasn't set: %s" % record.get("thumbnail_error")
                          if record.get("thumbnail") == "error" else "")
             self.notifier.send("On YouTube: %s" % name,
-                               "Private on %s, ready to check and publish.\n%s%s" % (self.channel_name(record), take, thumbnail),
+                               "Private on %s, ready to check and publish.\n%s%s"
+                               % (self.channel_name(record), take, thumbnail),
                                tags=["tv"], click=record.get("studio_url") or record.get("url"))
         else:
             self.notifier.send("YouTube upload failed: %s" % name, "%s\n%s" % (take, record.get("error") or ""),
                                priority=notify.HIGH, tags=["warning"])
 
     def tell_login_problem(self, record, problem):
-        """The channel's login stopped working: uploads to it wait until the user signs in
-        again on the Mac. Said once per problem, not every 10 minutes it's tried again."""
+        """The channel's login stopped working: uploads to it wait until the user signs in again on the Mac.
+
+        Said once per problem, not every 10 minutes it's tried again.
+        """
         if record.get("note") == str(problem):
             return
         channel = self.channel_name(record)
         self.notifier.send("YouTube needs a new sign-in: %s" % channel,
-                           "Uploads to %s wait until then.\n%s" % (channel, problem), priority=notify.HIGH, tags=["warning"])
+                           "Uploads to %s wait until then.\n%s" % (channel, problem), priority=notify.HIGH,
+                           tags=["warning"])
 
     def channel_name(self, record):
+        """The channel's name as the editor shows it."""
         channel = self.channel_of(record)
         login = read_login(self.cfg["channels_dir"], channel) or {}
         return clean_text(login.get("name")) or channel
 
     def video_path(self, record):
+        """The video's copy in the spool folder."""
         return os.path.join(self.cfg["spool_dir"], record["key"] + ".mp4")
 
     def thumbnail_path(self, record):
+        """The thumbnail's copy in the spool folder."""
         return os.path.join(self.cfg["spool_dir"], record["key"] + ".jpg")
 
     def start_session(self, record):
+        """Start a resumable upload with YouTube and keep its address."""
         size = os.path.getsize(self.video_path(record))
         status, headers, answer = self.call(record, "POST", self.cfg["upload_url"], {
             "Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Length": str(size),
@@ -383,15 +411,19 @@ class Uploader:
         return self.set_thumbnail(record) if with_thumbnail else "done"
 
     def set_thumbnail(self, record):
-        """Set the video's thumbnail (once YouTube has the video). Returns "done". A refusal
-        (e.g. the channel isn't allowed custom thumbnails yet) leaves the video done, with
-        thumbnail_error; server trouble and the daily limit raise, to try again later."""
+        """Set the video's thumbnail (once YouTube has the video).
+
+        Returns "done". A refusal (e.g. the channel isn't allowed custom thumbnails yet) leaves the
+        video done, with thumbnail_error; server trouble and the daily limit raise, to try again
+        later.
+        """
         path = self.thumbnail_path(record)
         try:
             with open(path, "rb") as f:
                 image = f.read()
         except OSError as error:
-            self.save(record, status="done", thumbnail="error", thumbnail_error="the thumbnail is gone: %s" % error, note=None)
+            self.save(record, status="done", thumbnail="error", thumbnail_error="the thumbnail is gone: %s" % error,
+                      note=None)
             return "done"
         url = self.cfg["thumbnail_url"] + "?" + urllib.parse.urlencode({"videoId": record["video_id"]})
         status, _, answer = self.call(record, "POST", url, {"Content-Type": "image/jpeg",
@@ -400,8 +432,8 @@ class Uploader:
             self.check(status, answer)
             outcome = {"thumbnail": "done", "thumbnail_error": None}
         except UploadRefused as problem:
-            outcome = {"thumbnail": "error", "thumbnail_error": str(problem).replace("YouTube refused the video",
-                                                                                    "YouTube refused the thumbnail")[-500:]}
+            outcome = {"thumbnail": "error", "thumbnail_error": str(problem).replace(
+                "YouTube refused the video", "YouTube refused the thumbnail")[-500:]}
         self.save(record, status="done", note=None, retry_at=None, attempts=0, **outcome)
         os.remove(path)
         return "done"
@@ -466,10 +498,12 @@ def hub_is_busy(http_client, hub_api):
     if state is None:
         return True
     return state.get("state") != "idle" or bool(state.get("live")) or any(
-        (node.get("status") or {}).get("mode") not in (None, "idle", "snapshot") for node in (state.get("nodes") or {}).values())
+        (node.get("status") or {}).get("mode") not in (None, "idle", "snapshot")
+        for node in (state.get("nodes") or {}).values())
 
 
 def main():
+    """Run hub-upload: one round after another until it's stopped."""
     path = os.environ.get("UPLOAD_CONFIG", "/etc/hubd/upload.json")
     cfg = dict(DEFAULT_CONFIG)
     if os.path.exists(path):

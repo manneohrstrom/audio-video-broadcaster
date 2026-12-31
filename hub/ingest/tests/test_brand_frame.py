@@ -1,7 +1,10 @@
-"""The border and logo (the editor's "Border & logo" switch) in the render: the last layers,
+"""The border and logo in the render.
+
+The border and logo (the editor's "Border & logo" switch) in the render: the last layers,
 on top of the look's effects, so the grain doesn't touch them. The border is there from the
 first frame; the logo fades in (title_render.logo_start_s). Runs the real encoder command
-(needs ffmpeg) on grey frames."""
+(needs ffmpeg) on grey frames.
+"""
 import os
 import shutil
 import subprocess
@@ -25,7 +28,8 @@ LOGO_BOX = (slice(H - 24 - 32 - 56, H - 24 - 32), slice(W - 24 - 32 - 345, W - 2
 def render(effects, brand_dir, folder, frames=3, wanted=(0,), title=None):
     """Grey frames through the encoder; the frames numbered in `wanted`, as luma."""
     bounce = os.path.join(folder, "bounce.wav")
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "13", bounce],
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "13",
+                    bounce],
                    check=True)
     out = os.path.join(folder, "out.mp4")
     command = edit_render.encoder_command(bounce, 0.0, frames, out, effects, folder, preset="ultrafast", crf="10",
@@ -54,7 +58,8 @@ class BrandFrameTest(unittest.TestCase):
         # No title: the logo fades in from 5.0 s over 1 s (frames 150 to 180).
         frames = render({"grain": 1.0}, BRAND_DIR, self.folder, frames=200, wanted=(0, 149, 165, 185, 199))
         for n, luma in frames.items():
-            border = np.concatenate([luma[:20].ravel(), luma[-20:].ravel(), luma[:, :20].ravel(), luma[:, -20:].ravel()])
+            border = np.concatenate([luma[:20].ravel(), luma[-20:].ravel(), luma[:, :20].ravel(),
+                                     luma[:, -20:].ravel()])
             self.assertGreaterEqual(border.min(), 230, n)            # white (235), no grain in it
         self.assertGreater(frames[0][400:600, 800:1100].std(), 2)   # the grain is there underneath
         self.assertLess(lit(frames[0]), 0.01)                       # no logo yet
@@ -72,7 +77,8 @@ class BrandFrameTest(unittest.TestCase):
         frames = render({}, BRAND_DIR, self.folder, frames=345, wanted=(270, 310, 329, 344), title=title)
 
         def edges(luma):
-            return np.concatenate([luma[:20].ravel(), luma[-20:].ravel(), luma[20:-20, :20].ravel(), luma[20:-20, -20:].ravel()])
+            return np.concatenate([luma[:20].ravel(), luma[-20:].ravel(), luma[20:-20, :20].ravel(),
+                                   luma[20:-20, -20:].ravel()])
         self.assertAlmostEqual(edges(frames[270]).mean(), GREY, delta=6)       # 9.0 s: no border yet
         self.assertAlmostEqual(edges(frames[310]).mean(), GREY, delta=6)       # 10.33 s: still none
         self.assertLess(lit(frames[310]), 0.01)

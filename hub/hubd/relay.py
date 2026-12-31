@@ -1,5 +1,6 @@
-"""LIVE's video through the hub: the phones' on its way in, every camera's on its way out to the
-show's screens (docs/runbook.md, "Show"). Standard library only.
+"""LIVE's video through the hub: the phones' on its way in, every camera's on its way out.
+
+Out to the show's screens (docs/runbook.md, "Show"). Standard library only.
 
 A phone's page can only send, so in LIVE it streams over WebRTC to the hub's MediaMTX, which
 lets only this machine connect anyone: the page sends its offer to hubd, and hubd passes it on.
@@ -29,10 +30,14 @@ STILL_WIDTH = 480
 
 
 class LiveError(RuntimeError):
+    """LIVE's video can't be passed on; the text says why."""
+
     pass
 
 
 class Relay:
+    """Passes offers and streams on through the hub's MediaMTX."""
+
     def __init__(self, cfg, resolve=None):
         self.cfg = cfg
         self.resolve = resolve or address_of
@@ -53,6 +58,7 @@ class Relay:
         return self.exchange(phone + "/whip", offer, PUBLISH_TIMEOUT_S, "the hub's live server")
 
     def exchange(self, path, offer, timeout, who):
+        """Send a WebRTC offer to MediaMTX and return its answer."""
         request = urllib.request.Request("%s/%s" % (self.cfg["webrtc_base"], path), data=offer, method="POST",
                                          headers={"Content-Type": "application/sdp"})
         try:
@@ -64,8 +70,11 @@ class Relay:
             raise LiveError("%s isn't answering (%s)" % (who, error)) from None
 
     def point_at(self, camera):
-        """Make sure MediaMTX has a path for this Pi, with the address it has now. The path is
-        only written when it's missing or wrong: writing it interrupts whoever is watching."""
+        """Make sure MediaMTX has a path for this Pi, with the address it has now.
+
+        The path is only written when it's missing or wrong: writing it interrupts whoever is
+        watching.
+        """
         try:
             source = self.resolve(self.cfg["pi_stream_url"] % camera)
         except OSError:
@@ -111,8 +120,10 @@ def address_of(url):
 
 
 class Stills:
-    """A small picture of each camera on air, for the buttons: at most one every few seconds per
-    camera, whatever the number of pages asking."""
+    """A small picture of each camera on air, for the show's buttons.
+
+    At most one every few seconds per camera, whatever the number of pages asking.
+    """
 
     def __init__(self, cfg, phones, max_age_s=4.0, grab=None, clock=time.monotonic):
         self.cfg, self.phones, self.max_age_s, self.clock = cfg, phones, max_age_s, clock
@@ -135,8 +146,10 @@ class Stills:
 
 
 def grab_frame(url):
+    """One small JPEG from the stream, or None."""
     try:
-        done = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-rtsp_transport", "tcp", "-i", url, "-frames:v", "1",
+        done = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-rtsp_transport", "tcp", "-i", url, "-frames:v",
+                               "1",
                                "-vf", "scale=%d:-2" % STILL_WIDTH, "-q:v", "5", "-f", "image2", "-c:v", "mjpeg", "-"],
                               capture_output=True, timeout=8)
     except (OSError, subprocess.TimeoutExpired):

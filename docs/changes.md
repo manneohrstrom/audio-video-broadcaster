@@ -1,0 +1,134 @@
+# Changes
+
+What changed and why, newest first. The rig has no version numbers of its own, only this list. How things work now is in the other pages; a change here can have been overtaken by a later one.
+
+**Adding to it:** a few lines per change, under its date: what's different, why, and anything not checked yet. Leave out test counts, deploy steps and next steps.
+
+The detailed session log up to 2026-12-31, and the plans and test reports from building the rig, were folded into these pages. They're still in git: `git show 044751d:docs/progress.md`, and `git ls-tree 044751d docs/` for the rest.
+
+## December 2026
+
+### 2026-12-31
+- **Docs reshaped** by topic: how things are now, measurements, limits, and this list. Phases, plans and "1.0" are gone.
+- **The code tidied:** every public function and class has a docstring, lines are at most 120 long, and each major folder has a README. What the code does hasn't changed, apart from the next point.
+- **Leftovers removed:** the test programs from building the rig (`hub/spike/`, `node/spike/`), the clap check (it assumed files of exactly 30 fps, which ingest no longer makes), and the quick mix, which had had no button since November. Not yet run on the hub.
+- **Edits.** A take's songs are called edits, each independent, in a block of its own with one table in time order. They can be deleted one by one.
+- **Checkpoints:** states of the whole edit to go back to, also made by every video. Undo covers every change, and several videos can wait in the queue. Before this, a change made while a render waited ended up in the video.
+- **Editing before the mix:** a new edit starts with the hub microphone's recording. REC therefore refuses without a microphone that records.
+- **The audio belongs to the edit,** its position included. Sync is a pencil on the Audio track. *Update with latest audio* brings a new mix to an older edit.
+- **One queue on the hub:** audio, then videos, then ingest.
+- **The editor's steps** are Cut, Look, Video and Story, each with only its own buttons.
+- **Hub page:** messages are toasts that don't move the page, take titles are big, and each take's card has a moment from its video behind it.
+
+### 2026-12-30
+- The editor's video can be popped out into a window of its own, for a second monitor.
+
+### 2026-12-29
+- **Screens take turns** at a camera change, instead of all at once, to spare the network.
+- **Signal map** on the monitor: what each camera sends, what each screen gets, and how full the network is.
+- Screens draw a look the way their device copes with, and in a smaller size when they're slow (found on a Samsung TV).
+
+### 2026-12-28
+- A Fire TV stick flickered black as a screen: without a look, screens now show the plain video.
+- Black screens show the logo in dark grey.
+
+### 2026-12-27
+- **The show:** the hub chooses the camera for any number of screens in the room, by buttons or auto-cut, with a look. It replaced OBS, which was removed along with its streams.
+- **Phones stream LIVE** from the same page, replacing DroidCam.
+- **LIVE can be saved as a take,** and is by default. LIVE always comes first.
+- Phones ask Chrome to protect their recordings, after one phone lost three.
+- Two new themes, Addis '72 and Mirrorball '78, for Paper and Phosphor.
+
+### 2026-12-25
+- **Smart cut:** a general editor in the settings and a note per cut for the style. Shots can be as short as 1 s, and moves have a strength.
+- It's told when each camera has a picture. A phone that stopped halfway isn't used after that.
+- Prices, estimate and waiting time corrected against the real runs and the bill.
+
+### 2026-12-09
+- **Notifications** to a phone through ntfy.
+- Camera roles can be copied from one take to another.
+
+### 2026-12-08
+- The archive says when everything will be done, and plays the hub microphone's recording.
+- Tripod phones say when they can be switched off.
+- Some phones' thumbnails were one second off: fixed.
+
+### 2026-12-07
+- **Phones failed in a long session.** Chrome ran out of storage for the pieces after a few GB, and the phones missed every later take. Pieces are plain bytes now, lost ones no longer hold a take back, and the tripod page reloads itself between takes. The cause was confirmed on a phone; the fix hasn't been tested past the point where the old way failed.
+- An uploaded mix is synced at once, not after hours of ingest.
+
+### 2026-12-02
+- macOS's "Process" look as a filter, through colour tables.
+
+### 2026-12-01
+- **YouTube:** several channels, one per video (Brockley Live and YONKS), and a thumbnail made from a frame with the title on it.
+
+## November 2026
+
+### 2026-11-29
+- The title strip has a title of its own above the names.
+- The tripod page's cassette is gone: a phone in the shot shouldn't draw attention.
+- Every YouTube description names the studio.
+
+### 2026-11-28
+- **Smart cut:** Gemini listens to the mix and cuts the song. It replaced the automatic cut by rules, and nothing is cut without asking any more.
+- **Camera moves:** a slow push in, pull out or drift per shot.
+- **The Pis' picture is set by eye** against the phones, by sliders or by matching points. The calibration card was removed. Phones keep automatic white balance and continuous focus; tripod phones lock their exposure at REC.
+- **Renders ran out of memory** with heavy looks. The hub's memory limits had never been in force; they are now, with swap as a safety net. The beat pulse failed on songs over about 4 minutes: fixed.
+- Joining a phone's pieces is the first step of its ingest.
+- Preview copies are made right after ingest. The Cut step has the video and the timeline side by side.
+
+### 2026-11-24
+- **Vertical stories** for Instagram.
+- The video's dissolves were cut off halfway in every render until now: fixed.
+
+### 2026-11-22
+- **Declared finished, with no backlog.** Ideas that weren't built were dropped ([limits.md](limits.md#decided-against)).
+- Requests from other websites are refused.
+- The repository became public, with READMEs, licences and notices.
+
+### 2026-11-21
+- **Shutter 30 ms** for every Pi (was 1/50 s), in takes and LIVE.
+- **Tripod phones:** a page of their own, dark and with nothing to press. Phones are known by an id.
+- **Delete take** on the archive, also for takes that failed: the first time the hub may delete from the drive. Downloads for videos and audio.
+- **The title sequence** replaced the plain title. The video's start and end can be set.
+
+### 2026-11-20
+- Themes for the hub page, with a new one every day.
+- Calibration aimed at a warm picture instead of a neutral one.
+
+### 2026-11-19
+- Names for cameras, phones and takes.
+
+### 2026-11-18
+- **YouTube uploads,** always private.
+- A stronger power supply for the hub, after several crashes from undervoltage.
+
+### 2026-11-17
+- **The drive is the record of every take:** deleting its folder deletes the take.
+- **Cameras delete a take as soon as it's verified** on the drive.
+- **Sync by hand,** an automatic cut by rules, a title, border and logo, and ten cinematic effects.
+- Colours in finished videos were wrong (Rec. 601 instead of 709): fixed.
+- The hub page was rebuilt on the editor's stack.
+
+### 2026-11-16
+- **Our own editor:** the timeline, the look, and renders on the hub.
+- **Ingest copies at real frame times** instead of re-encoding onto a 30 fps grid.
+- **Automatic sync** of the mix to the hub microphone's recording.
+- **REC restarts by itself** when a camera starts out of sync.
+- The recording light, calibration by card, focus help, bounce uploads, and the recording-time limit.
+- The hub moved to a 128 GB card.
+
+### 2026-11-15
+- **Phones as cameras,** through a web page.
+- Decided to build our own editor.
+- Ingest onto the real drive, and playback on the hub page. The green light on each camera shows recording.
+- REC leaves out cameras that are offline.
+
+### 2026-11-14
+- **The first day:** the cameras' sync, Wi-Fi and heat were tested, and the rig built: the camera agent, the hub's page, LIVE, ingest and the installation by Ansible.
+- Denoise and Wi-Fi power saving switched off, because both lost frames.
+- **Sync comes before copying without re-encoding,** if it ever has to be one or the other.
+
+### 2026-11-07
+- The first design.

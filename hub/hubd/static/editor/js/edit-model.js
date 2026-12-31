@@ -5,7 +5,7 @@
 // until the next one; the first is always at 0. Times are seconds from the start of the
 // song's range (the page converts to and from the edit file's nanoseconds).
 //
-// The editing model (docs/editor-plan.md section 4): the user never moves footage around,
+// The editing model (docs/editor.md, "Cut"): the user never moves footage around,
 // only chooses which camera is on. Three gestures change the cut:
 //   - chooseCameraForStretch: press, drag, release on a camera's strip;
 //   - slideShot: drag a shot that's in the cut along its camera's strip, keeping its length;

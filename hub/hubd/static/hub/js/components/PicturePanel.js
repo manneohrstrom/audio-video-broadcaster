@@ -1,4 +1,4 @@
-// The Pis' picture on the cameras view (docs/colour-plan.md, user 2026-11-28: "I can look at
+// The Pis' picture on the cameras view (docs/colour.md, user 2026-11-28: "I can look at
 // the preview and compare it with the phone ... and I'll just basically eyeball"). Three
 // sliders, warmth, tint and brightness (picture.js), that set all four Pis at once; the phones
 // beside them in the grid keep their automatic picture, so they are what to match. A slider

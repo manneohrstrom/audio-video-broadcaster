@@ -1,5 +1,5 @@
 // Decodes one camera file in the browser, frame-accurately, with WebCodecs (spike E2,
-// docs/editor-spikes.md: 4-5 cameras at once on the user's Mac, exact-frame seeks ~0.1 s).
+// docs/measurements.md: 4-5 cameras at once on the user's Mac, exact-frame seeks ~0.1 s).
 //
 // How it works:
 //   - open(): read the file's index (the "moov" box) with mp4box.js, fetching the file

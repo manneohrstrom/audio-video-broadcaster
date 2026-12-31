@@ -1,6 +1,8 @@
-"""The YouTube uploader (youtube_upload.py) against a fake YouTube that follows Google's
-resumable upload protocol: sessions, 308 "resume incomplete" with a Range header, the final
-video resource; plus the token endpoint. No network."""
+"""The YouTube uploader (youtube_upload.py) against a fake YouTube; no network.
+
+The fake follows Google's resumable upload protocol: sessions, 308 "resume incomplete" with a
+Range header, the final video resource; plus the token endpoint.
+"""
 import http.server
 import json
 import os
@@ -22,8 +24,11 @@ THUMBNAIL_URL = "https://upload.example/youtube/v3/thumbnails/set"
 
 
 class FakeYouTube:
-    """Keeps the bytes it was sent. fail_next: a list of (method, status or "drop") to answer
-    the next matching requests with, e.g. [("PUT", 503)] or [("PUT", "drop")]."""
+    """Keeps the bytes it was sent.
+
+    fail_next: a list of (method, status or "drop") to answer the next matching requests with, e.g.
+    [("PUT", 503)] or [("PUT", "drop")].
+    """
 
     def __init__(self):
         self.received = bytearray()
@@ -109,7 +114,8 @@ class UploaderTest(unittest.TestCase):
         self.busy = [False]
         self.youtube = FakeYouTube()
         self.uploader = yt.Uploader({"channels_dir": self.channels, "spool_dir": self.spool, "token_url": TOKEN_URL,
-                                     "upload_url": UPLOAD_URL, "thumbnail_url": THUMBNAIL_URL, "chunk_bytes": 256 * 1024},
+                                     "upload_url": UPLOAD_URL, "thumbnail_url": THUMBNAIL_URL,
+                                     "chunk_bytes": 256 * 1024},
                                     self.youtube, clock=lambda: self.now[0], rig_busy=lambda: self.busy[0])
         self.video = os.urandom(256 * 1024 * 3 + 1234)              # 4 chunks, the last one short
         rendered = os.path.join(self.folder, "song-video.tmp.mp4")
@@ -290,7 +296,8 @@ class UploaderTest(unittest.TestCase):
         self.youtube.thumbnail_answer = 503
         self.assertEqual(self.uploader.run_once(), "retrying")
         record = yt.read_record(self.spool, record["key"])
-        self.assertEqual((record["status"], record["video_id"], record["thumbnail"]), ("retrying", "abc123XYZ_", "waiting"))
+        self.assertEqual((record["status"], record["video_id"], record["thumbnail"]),
+                         ("retrying", "abc123XYZ_", "waiting"))
         self.youtube.thumbnail_answer = 200
         self.now[0] += 60
         self.assertEqual(self.uploader.run_once(), "done")
@@ -341,10 +348,12 @@ class UploadNotificationTest(UploaderTest):
 
 class MetadataTest(unittest.TestCase):
     def test_title_and_lines_from_the_editor(self):
-        meta = yt.video_metadata("Track 1", {"on": True, "text": "  Blue <in> Green ", "lines": ["Anna, piano", "", "Ben, bass"]},
+        meta = yt.video_metadata("Track 1", {"on": True, "text": "  Blue <in> Green ",
+                                             "lines": ["Anna, piano", "", "Ben, bass"]},
                                  "20261117-201741")
         self.assertEqual(meta["snippet"]["title"], "Blue in Green")
-        self.assertEqual(meta["snippet"]["description"], "Anna, piano\nBen, bass\n\nRecorded at Brockley Live Studios 2026-11-17.")
+        self.assertEqual(meta["snippet"]["description"],
+                         "Anna, piano\nBen, bass\n\nRecorded at Brockley Live Studios 2026-11-17.")
 
     def test_without_a_title_the_songs_name(self):
         meta = yt.video_metadata("Track 1", {"on": False, "text": "Ignored", "lines": ["x"]}, "20261117-201741")
@@ -374,7 +383,7 @@ class HttpTest(unittest.TestCase):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.shutdown)
         status, headers, _ = yt.Http(5).request("PUT", "http://127.0.0.1:%d/s" % server.server_port,
-                                               {"Content-Length": "3"}, b"abc")
+                                                {"Content-Length": "3"}, b"abc")
         self.assertEqual((status, yt.next_byte(headers)), (308, 100))
 
     def test_hub_unreachable_counts_as_busy(self):

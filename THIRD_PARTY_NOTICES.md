@@ -9,7 +9,7 @@ Studio Multicam is under the [GNU General Public License v3](LICENSE). The mater
 | [Preact](https://github.com/preactjs/preact) 10.19.3, Copyright (c) 2015-present Jason Miller | `hub/hubd/static/shared/vendor/preact.module.js`, `hooks.module.js` | [MIT](hub/hubd/static/shared/vendor/licenses/preact-MIT.txt) |
 | [htm](https://github.com/developit/htm) 3.1.1, Copyright 2018 Google Inc. | `hub/hubd/static/shared/vendor/htm.module.js` | [Apache 2.0](hub/hubd/static/shared/vendor/licenses/htm-Apache-2.0.txt) |
 | [uPlot](https://github.com/leeoniya/uPlot) 1.6.30, Leon Sorokin | `hub/hubd/static/uPlot.iife.min.js`, `uPlot.min.css` | [MIT](hub/hubd/static/shared/vendor/licenses/uplot-MIT.txt) |
-| [mp4box.js](https://github.com/gpac/mp4box.js) 0.5.2, Telecom ParisTech and GPAC contributors | `hub/hubd/static/editor/vendor/`, `hub/spike/e2/vendor/` | [BSD 3-Clause](hub/hubd/static/shared/vendor/licenses/mp4box-BSD-3-Clause.txt) |
+| [mp4box.js](https://github.com/gpac/mp4box.js) 0.5.2, Telecom ParisTech and GPAC contributors | `hub/hubd/static/editor/vendor/` | [BSD 3-Clause](hub/hubd/static/shared/vendor/licenses/mp4box-BSD-3-Clause.txt) |
 | [DataStream.js](https://github.com/kig/DataStream.js), Ilmari Heikkinen | Inside mp4box.js | [Apache 2.0](hub/hubd/static/shared/vendor/licenses/Apache-2.0.txt) |
 | [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) 1.4.4, Copyright (c) 2009 Kazuhiko Arase | `hub/hubd/static/qrcode.js` (modified: its UTF-8 helper was replaced) | [MIT](hub/hubd/static/shared/vendor/licenses/qrcode-generator-MIT.txt) |
 

@@ -1,5 +1,6 @@
-"""What each camera shows (user, 2026-11-28, docs/ai-cut-plan.md): the camera's role, as the
-input the AI cut describes the cameras with. Standard library only.
+"""What each camera shows: its role, as the smart cut describes the cameras to Gemini.
+
+(user, 2026-11-28, docs/smart-cut.md) Standard library only.
 
 Every camera, Pi or phone, has the same three things:
   shows   one or more instruments, or "whole band"
@@ -8,8 +9,10 @@ Every camera, Pi or phone, has the same three things:
 
 The camera's current tags are set on the hub page. They are copied into each take at REC
 (the take record's "camera_tags", hubd.py), and can be changed for one take afterwards (the
-editor), without changing the camera's current ones. The instruments to pick from are a list kept here too, not in the config (user, 2026-11-28:
-who comes in changes from take to take): it starts with STANDARD_INSTRUMENTS, and any new
+editor), without changing the camera's current ones.
+
+The instruments to pick from are a list kept here too, not in the config (user, 2026-11-28: who
+comes in changes from take to take): it starts with STANDARD_INSTRUMENTS, and any new
 name used in a tag (a cello brought in) joins it. Standard names help the AI cut; an
 unusual one only makes its cut less good. Kept in <state_dir>/camera_tags.json:
   {"instruments": [...], "cameras": {camera id: tags}, "takes": {take id: {camera id: tags}}}
@@ -32,14 +35,18 @@ INSTRUMENT = re.compile(r"^[a-z][a-z0-9 '&-]{0,39}$")          # "double bass", 
 
 
 def empty_tags():
+    """Tags that say nothing yet."""
     return {"shows": [], "shot": None, "note": ""}
 
 
 def is_empty(tags):
+    """Do the tags say nothing at all?"""
     return not tags["shows"] and not tags["shot"] and not tags["note"]
 
 
 class CameraTags:
+    """Every camera's tags, now and per take, and the instruments to pick from."""
+
     def __init__(self, path):
         self.path = path
         self.lock = threading.Lock()
@@ -68,9 +75,12 @@ class CameraTags:
             return {camera: dict(tags) for camera, tags in self.cameras.items()}
 
     def for_take(self, take_id, recorded=None):
-        """{camera id: (tags, source)} for a take: its own copy where the editor changed one
-        ("take"), else what was copied at REC (recorded, from the take record: "recorded"),
-        else the camera's current tags ("current"). Cameras with none are left out."""
+        """What each camera showed in a take: {camera id: (tags, source)}.
+
+        {camera id: (tags, source)} for a take: its own copy where the editor changed one ("take"),
+        else what was copied at REC (recorded, from the take record: "recorded"), else the camera's
+        current tags ("current"). Cameras with none are left out.
+        """
         recorded = recorded if isinstance(recorded, dict) else {}
         with self.lock:
             own = dict(self.takes.get(take_id) or {})
@@ -123,7 +133,9 @@ class CameraTags:
 
     def set_for_take(self, take_id, camera_id, tags):
         """One take's tags for a camera (the editor), leaving the camera's current ones alone.
-        Stored even when empty: "this camera shows nothing in particular in this take"."""
+
+        Stored even when empty: "this camera shows nothing in particular in this take".
+        """
         if not isinstance(take_id, str) or not TAKE.match(take_id):
             raise ValueError("bad take id %r" % (take_id,))
         camera_id = self._camera_id(camera_id)
@@ -167,12 +179,3 @@ class CameraTags:
         with open(temporary, "w") as f:
             json.dump({"instruments": self.instruments, "cameras": self.cameras, "takes": self.takes}, f, indent=1)
         os.replace(temporary, self.path)
-
-
-def describe(tags):
-    """The tags in words for the camera table: "tenor sax, trumpet · close · from the side"."""
-    parts = [", ".join(tags["shows"]) or "not said", tags["shot"] or "shot size not said"]
-    if tags["note"]:
-        parts.append(tags["note"])
-    return " · ".join(parts)
-

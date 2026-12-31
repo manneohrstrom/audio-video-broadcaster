@@ -1,4 +1,4 @@
-// The header while Sync is open (docs/editor-plan.md section 4b): where the audio sits, how
+// The header while Sync is open (docs/editor.md, "Audio and sync"): where the audio sits, how
 // far it has moved, nudge buttons, and Save / Cancel. Save makes the new place part of the
 // edit, like a cut: undo takes it back, and checkpoints keep it (user, 2026-12-31).
 //

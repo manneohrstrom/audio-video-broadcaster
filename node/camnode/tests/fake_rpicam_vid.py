@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Stand-in for rpicam-vid in tests. Behaviour via env:
-FAKE_SYNC_DELAY (s, default 0.2), FAKE_DROP (comma list of frame indexes to skip),
-FAKE_CRASH=1 (on stop: exit 134 without writing --save-pts),
-FAKE_DIE_AFTER (s: exit 1 on its own), FAKE_IGNORE_SIGNAL=1."""
+"""Stand-in for rpicam-vid in tests.
+
+Behaviour via env: FAKE_SYNC_DELAY (s, default 0.2), FAKE_DROP (comma list of frame indexes to
+skip), FAKE_CRASH=1 (on stop: exit 134 without writing --save-pts), FAKE_DIE_AFTER (s: exit 1 on its
+own), FAKE_IGNORE_SIGNAL=1.
+"""
 import os
 import signal
 import sys

@@ -1,6 +1,7 @@
-"""Camera moves: a slow zoom or drift over one shot, made in the edit (a "Ken Burns"; user,
-2026-11-28: "to give the cuts a bit more life"). The cameras don't move; the render crops a
-slowly changing part of each picture and scales it back to 1080p.
+"""Camera moves: a slow zoom or drift over one shot, made in the edit (a "Ken Burns").
+
+(user, 2026-11-28: "to give the cuts a bit more life") The cameras don't move; the render crops
+a slowly changing part of each picture and scales it back to 1080p.
 
 A cut may carry a move for its shot: {"kind": ..., "amount": 0..1}.
   in     a slow push in on the middle of the picture
@@ -21,7 +22,7 @@ faster: 1.5 % per second at the default amount, 3 % at amount 1 (user, 2026-12-2
 The editor's preview does the same (hub/hubd/static/editor/js/camera-move.js; the two are
 tested against the same numbers). The render does it in each shot's decoder with ffmpeg's
 perspective filter (sub-pixel, cubic): zoompan and scale+crop place the picture on whole
-pixels, and on a move this slow that shows as stepping (spike 2026-11-28, docs/progress.md).
+pixels, and on a move this slow that shows as stepping (measured 2026-11-28, docs/measurements.md).
 """
 
 KINDS = ("in", "out", "left", "right")
@@ -42,9 +43,12 @@ def clean_move(move):
 
 
 def path(move, visible_seconds):
-    """The move as straight lines over the shot: (zoom at the start, zoom at the end, centre x at
-    the start, centre x at the end), the centre as a share of the width (0.5: the middle).
-    visible_seconds: how long the shot is on screen, its dissolves included."""
+    """The move as straight lines over the shot: zoom and centre, at its start and its end.
+
+    The move as straight lines over the shot: (zoom at the start, zoom at the end, centre x at the
+    start, centre x at the end), the centre as a share of the width (0.5: the middle).
+    visible_seconds: how long the shot is on screen, its dissolves included.
+    """
     full = MAX_GAIN * move["amount"]
     gain = min(full, max(SLOWEST_LIMIT, full / FULL_MOVE_S) * max(0.0, visible_seconds))
     if move["kind"] == "in":
@@ -64,8 +68,10 @@ def visible_span(shot_start, shot_end, dissolve_seconds):
 
 
 def rect_at(move, shot_start, shot_end, dissolve_seconds, seconds):
-    """(left, top, width, height) of the part of the picture shown at `seconds`, as shares of
-    the picture's width and height. Times in seconds of the song."""
+    """The part of the picture shown at `seconds`: (left, top, width, height).
+
+    As shares of the picture's width and height. Times in seconds of the song.
+    """
     start, end = visible_span(shot_start, shot_end, dissolve_seconds)
     zoom0, zoom1, x0, x1 = path(move, end - start)
     p = min(1.0, max(0.0, (seconds - start) / (end - start))) if end > start else 0.0
@@ -75,9 +81,12 @@ def rect_at(move, shot_start, shot_end, dissolve_seconds, seconds):
 
 
 def perspective_filter(move, shot_start_frame, shot_end_frame, dissolve_frames, first_decoded_frame, fps):
-    """ffmpeg's perspective filter doing the move in a decoder that hands over the song's output
-    frames from first_decoded_frame on (frames numbered from the song's start, at fps).
-    perspective's `in` counts the decoder's frames from 1 (checked on the hub's ffmpeg 7.1)."""
+    """ffmpeg's perspective filter doing the move in a shot's decoder.
+
+    ffmpeg's perspective filter doing the move in a decoder that hands over the song's output frames
+    from first_decoded_frame on (frames numbered from the song's start, at fps). perspective's `in`
+    counts the decoder's frames from 1 (checked on the hub's ffmpeg 7.1).
+    """
     start, end = visible_span(shot_start_frame, shot_end_frame, dissolve_frames)
     zoom0, zoom1, x0, x1 = path(move, (end - start) / fps)
     p = "clip(((in-1)+%d-(%.4f))/%.4f,0,1)" % (first_decoded_frame, start, max(end - start, 1e-6))

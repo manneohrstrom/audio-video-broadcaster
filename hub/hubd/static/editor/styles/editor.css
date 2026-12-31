@@ -110,7 +110,6 @@ a.button { text-decoration: none; color: var(--color-text); }
 .editor.look-step .look-panel { min-height: 0; overflow-y: auto; padding: var(--space-3) var(--space-1) var(--space-3) 0; align-content: start; }
 .editor.look-step .look-row { flex-wrap: wrap; overflow: visible; }
 .editor.look-step .adjust-grid { grid-template-columns: 1fr; }
-.editor.look-step .adjust-row { min-height: 0; }
 .video-stage { flex: 1; min-height: 0; container-type: size; display: grid; place-items: center; padding-block: var(--space-3) var(--space-1); }
 .video-window {
   position: relative; width: min(100cqw, calc((100cqh - 24px) * 16 / 9)); aspect-ratio: 16 / 9; max-width: 100%;
@@ -298,10 +297,6 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px va
 .look-tile.selected { color: var(--color-text); }
 .look-tile.selected canvas { box-shadow: 0 0 0 3px var(--color-accent); }
 .on-dot { position: absolute; right: 6px; top: 6px; width: 9px; height: 9px; border-radius: 50%; background: var(--color-accent); box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.5), 0 0 8px var(--color-accent); }
-.adjust-row { display: flex; align-items: center; gap: var(--space-3); min-height: 30px; color: var(--color-text-muted); flex-wrap: wrap; }
-.adjust-row strong { color: var(--color-text); min-width: 80px; }
-.adjust-row input[type=range] { width: min(360px, 50vw); }
-.adjust-row output { font: 500 13px var(--font-numbers); color: var(--color-text); min-width: 34px; }
 .adjust-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 6px var(--space-4); }
 .adjust-slider { display: grid; grid-template-columns: 84px 1fr 38px; align-items: center; gap: var(--space-2); color: var(--color-text-muted); }
 .adjust-slider.changed span { color: var(--color-text); }
@@ -310,16 +305,12 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px va
 .adjust-slider output { font: 500 12px var(--font-numbers); text-align: right; }
 .text-button { background: none; border: 0; padding: 0; color: var(--color-text-muted); text-decoration: underline; cursor: pointer; font: inherit; text-transform: none; letter-spacing: 0; }
 
-/* Look panel sections: each one grows downwards; the strength block opens under its row. */
+/* Look panel sections: each one grows downwards; the strength row opens under its tiles. */
 .look-section { display: grid; gap: var(--space-2); padding-bottom: var(--space-3); border-bottom: 1px solid var(--color-line); }
 .look-section:last-child { border-bottom: 0; }
 .section-header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .look-hint { margin: 0; color: var(--color-text-muted); font-size: var(--font-size-small); }
 .look-hint.problem { color: var(--color-problem); }
-.strength-block { display: grid; gap: var(--space-2); padding: 10px var(--space-3); background: var(--color-well); box-shadow: var(--well-depth); border-radius: var(--radius); }
-.strength-heading { display: flex; justify-content: space-between; align-items: baseline; }
-.strength-heading output { font: 500 13px var(--font-numbers); }
-.strength-block input[type=range] { width: 100%; }
 .strength-actions { display: flex; gap: var(--space-2); justify-content: flex-end; }
 .strength-row { display: grid; grid-template-columns: 84px 1fr 38px; align-items: center; gap: var(--space-2); padding: 6px 10px; background: var(--color-well); box-shadow: var(--well-depth); border-radius: var(--radius-small); }
 .strength-row span { color: var(--color-text); font-weight: 500; }
@@ -411,7 +402,7 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px va
 .story-cut-cameras { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-muted); }
 .story-cut-cameras small { color: var(--color-text-muted); }
 
-/* -- the AI cut (AiCutBar.js, AiCutSettings.js; docs/ai-cut-plan.md) */
+/* -- the AI cut (AiCutBar.js, AiCutSettings.js; docs/smart-cut.md) */
 .button.quiet { padding: 4px 11px; font-size: var(--font-size-small); color: var(--color-text-muted); }
 .button.quiet:hover:not(:disabled) { color: var(--color-text); }
 .button.signal-soft { background: color-mix(in srgb, var(--color-accent) 28%, var(--color-raised)); }

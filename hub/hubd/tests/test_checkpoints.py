@@ -18,9 +18,11 @@ class CheckpointsTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.now = 1_798_700_000.0
-        self.editor = ep.EditorProjects(FakeAudio(os.path.join(self.tmp, "audio")), read_take_document=lambda take: take_document(),
+        self.editor = ep.EditorProjects(FakeAudio(os.path.join(self.tmp, "audio")),
+                                        read_take_document=lambda take: take_document(),
                                         edits_dir=os.path.join(self.tmp, "edits"), clock=lambda: self.now)
-        self.checkpoints = checkpoints.Checkpoints(os.path.join(self.tmp, "checkpoints"), self.editor, clock=lambda: self.now)
+        self.checkpoints = checkpoints.Checkpoints(os.path.join(self.tmp, "checkpoints"), self.editor,
+                                                   clock=lambda: self.now)
 
     def save(self, start_s=0, look="normal", **more):
         return self.save_with(1, start_s, look, **more)
@@ -47,7 +49,8 @@ class CheckpointsTest(unittest.TestCase):
         self.save(35)
         named = self.checkpoints.make(TAKE, SONG, name="  The   solo ")
         self.assertEqual((named["name"], named["picture"]["camera"]), ("The solo", "cam2"))
-        self.assertEqual([c["id"] for c in self.checkpoints.list(TAKE, SONG)], [named["id"], first["id"]])   # newest first
+        # newest first
+        self.assertEqual([c["id"] for c in self.checkpoints.list(TAKE, SONG)], [named["id"], first["id"]])
 
     def test_the_same_state_isnt_kept_twice(self):
         self.save(5)
@@ -166,7 +169,8 @@ class CheckpointsTest(unittest.TestCase):
         self.now += 60
         self.checkpoints.restore(TAKE, SONG, first["id"])
         self.assertEqual(self.editor.project(TAKE, SONG)["newer_audio"], "mix.wav")
-        self.assertIsNone(self.checkpoints.use_latest_audio(TAKE, SONG))          # the video's checkpoint has it as it was
+        # the video's checkpoint has it as it was
+        self.assertIsNone(self.checkpoints.use_latest_audio(TAKE, SONG))
         self.assertEqual(self.audio_now(), (2, -8 * SECOND))
         edit = self.edit_now()
         self.assertEqual((edit["look"]["filter"], edit["trim_ns"][0], len(edit["cuts"])), ("noir", 5 * SECOND, 2))
@@ -188,7 +192,8 @@ class CheckpointsTest(unittest.TestCase):
     def test_a_page_with_the_replaced_audio_open_doesnt_bring_it_back(self):
         opened = self.save(5)["saved_at"]
         self.new_audio(FIRST_FRAME - 8 * SECOND)
-        saved = self.save(7, bounce_start_ns=FIRST_FRAME - 2 * SECOND, based_on=opened)       # the page still has the first
+        # the page still has the first
+        saved = self.save(7, bounce_start_ns=FIRST_FRAME - 2 * SECOND, based_on=opened)
         self.assertEqual(self.kinds(), ["before_new_audio"])                     # and nothing else to keep
         self.assertEqual((saved["song_version"], saved["bounce_start_ns"]), (2, None))
         self.assertEqual(self.audio_now(), (2, -8 * SECOND))

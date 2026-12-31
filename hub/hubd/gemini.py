@@ -1,5 +1,7 @@
-"""A small client for Google's Gemini API (AI Studio key), standard library only, for the AI
-cut (ai_cut.py, docs/ai-cut-plan.md): the models, a file upload, and one generateContent call.
+"""A small client for Google's Gemini API (AI Studio key), for the smart cut.
+
+The models, a file upload, and one generateContent call (ai_cut.py, docs/smart-cut.md).
+Standard library only.
 
 Checked against the live API 2026-11-28: generateContent with generationConfig.thinkingConfig
 (thinkingLevel for Gemini 3 and later, thinkingBudget for 2.5), responseMimeType
@@ -16,7 +18,6 @@ import urllib.error
 import urllib.request
 
 API = "https://generativelanguage.googleapis.com"
-UPLOAD_CHUNK = 1 << 20
 # How long to wait for an answer. Real calls took 13-139 s (2026-11-28 to 2026-12-24); the one that
 # went past this never came.
 ANSWER_TIMEOUT_S = 360
@@ -25,7 +26,8 @@ ANSWER_TIMEOUT_S = 360
 EXPLAINED = {
     "no_key": "There's no Gemini key on the hub: put the AI Studio key in ai_studio_key in the repo folder and deploy.",
     "key": "Google refused the key: check it in AI Studio (aistudio.google.com → API keys) and deploy it again.",
-    "credit": "The AI Studio credit is used up: top it up in AI Studio (aistudio.google.com → Billing), then try again.",
+    "credit": "The AI Studio credit is used up: top it up in AI Studio "
+              "(aistudio.google.com → Billing), then try again.",
     "rate": "Google's rate limit for this key was reached: wait a minute and try again.",
     "model": "That model isn't available for this key (any more): choose another in the smart cut settings.",
     "too_big": "The request was too big for the model: try a shorter answer or less thinking.",
@@ -39,6 +41,8 @@ EXPLAINED = {
 
 
 class GeminiError(Exception):
+    """A failed call, with a kind the editor can explain (see EXPLAINED)."""
+
     def __init__(self, kind, detail=""):
         self.kind = kind
         self.detail = detail
@@ -46,10 +50,12 @@ class GeminiError(Exception):
 
 
 def classify(status, message):
-    """The kind of an HTTP error from Google, from its status and message. Prepaid credit
-    running out comes back as 429 RESOURCE_EXHAUSTED like a rate limit ("Your prepayment
-    credits are depleted"); a rate limit says which limit and when to retry, and its text
-    also mentions "billing details", so the credit words are looked for first."""
+    """The kind of an HTTP error from Google, from its status and message.
+
+    Prepaid credit running out comes back as 429 RESOURCE_EXHAUSTED like a rate limit ("Your
+    prepayment credits are depleted"); a rate limit says which limit and when to retry, and its text
+    also mentions "billing details", so the credit words are looked for first.
+    """
     text = (message or "").lower()
     if status in (401, 403) or "api key" in text or "api_key" in text:
         return "key"
@@ -69,12 +75,15 @@ def classify(status, message):
 
 
 class Gemini:
+    """The Gemini API with this hub's key."""
+
     def __init__(self, key_path, timeout_s=ANSWER_TIMEOUT_S, opener=urllib.request.urlopen):
         self.key_path = key_path
         self.timeout_s = timeout_s
         self.opener = opener
 
     def key(self):
+        """The key from its file, read each time so that a new one needs no restart."""
         try:
             with open(self.key_path) as f:
                 key = f.read().strip()
@@ -85,6 +94,7 @@ class Gemini:
         return key
 
     def has_key(self):
+        """Is there a key on the hub?"""
         try:
             self.key()
             return True
@@ -119,8 +129,11 @@ class Gemini:
             raise GeminiError("network", str(getattr(error, "reason", error))[:200]) from None
 
     def models(self):
-        """[{id, name, thinking, input_tokens, output_tokens}] of the Gemini models this key can
-        use for text answers (no speech, image, live, embedding, robotics or Omni (video) models)."""
+        """The Gemini models this key can use for text answers.
+
+        [{id, name, thinking, input_tokens, output_tokens}] of the Gemini models this key can use
+        for text answers (no speech, image, live, embedding, robotics or Omni (video) models).
+        """
         found, token = [], None
         while True:
             url = API + "/v1beta/models?pageSize=200" + ("&pageToken=" + token if token else "")
@@ -130,11 +143,13 @@ class Gemini:
                 if ("generateContent" not in (model.get("supportedGenerationMethods") or [])
                         or not model_id.startswith("gemini")
                         or any(word in model_id for word in ("tts", "image", "live", "embedding", "robotics",
-                                                             "computer-use", "transcribe", "banana", "customtools", "omni"))):
+                                                             "computer-use", "transcribe", "banana", "customtools",
+                                                             "omni"))):
                     continue
                 found.append({"id": model_id, "name": model.get("displayName") or model_id,
                               "thinking": bool(model.get("thinking")),
-                              "input_tokens": model.get("inputTokenLimit"), "output_tokens": model.get("outputTokenLimit")})
+                              "input_tokens": model.get("inputTokenLimit"),
+                              "output_tokens": model.get("outputTokenLimit")})
             token = page.get("nextPageToken")
             if not token:
                 return found
@@ -163,8 +178,11 @@ class Gemini:
         return file["uri"]
 
     def generate(self, model, contents, config):
-        """One generateContent call. Returns (answer text, usage, finish reason, model version).
-        contents: the conversation so far (Gemini's format); config: its generationConfig."""
+        """One generateContent call.
+
+        Returns (answer text, usage, finish reason, model version). contents: the conversation so
+        far (Gemini's format); config: its generationConfig.
+        """
         answer, _ = self._request("POST", "%s/v1beta/models/%s:generateContent" % (API, model),
                                   body={"contents": contents, "generationConfig": config})
         candidates = answer.get("candidates") or []

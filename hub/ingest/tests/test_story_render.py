@@ -1,8 +1,11 @@
-"""The Instagram story (story_render.py): where the 9:16 slice sits, frame by frame, and one
+"""The Instagram story: where the slice sits, and one real render.
+
+The Instagram story (story_render.py): where the 9:16 slice sits, frame by frame, and one
 real render of a small synthetic take (about 5 s here) checked for size, length and framing.
 
 The synthetic cameras show a left-to-right ramp in brightness (16 at the left edge, 235 at
-the right), so the story's left column tells where the slice was taken from."""
+the right), so the story's left column tells where the slice was taken from.
+"""
 import json
 import os
 import shutil
@@ -124,15 +127,18 @@ W, H = 640, 360
 
 
 def make_camera(work, camera_id, reversed_ramp=False):
-    """A 6 s camera file showing the ramp (dark to bright, or bright to dark), laid out as
-    ingest lays them out (rewrap)."""
+    """A 6 s camera file showing the ramp (dark to bright, or bright to dark).
+
+    Laid out as ingest lays them out (rewrap).
+    """
     ramp = np.round(16 + np.arange(W) * 219 / (W - 1)).astype(np.uint8)
     if reversed_ramp:
         ramp = ramp[::-1].copy()
     picture = np.repeat(ramp[None, :], H, axis=0)
     mkv = os.path.join(work, camera_id + ".mkv")
     encoder = subprocess.Popen(
-        ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "gray", "-s", "%dx%d" % (W, H), "-framerate", "30",
+        ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "gray", "-s", "%dx%d" % (W, H), "-framerate",
+         "30",
          "-i", "-", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "4", "-pix_fmt", "yuv420p", "-g", "15", mkv],
         stdin=subprocess.PIPE)
     for _ in range(180):
@@ -150,20 +156,25 @@ def make_camera(work, camera_id, reversed_ramp=False):
 @unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
 class StoryRenderTest(unittest.TestCase):
     def test_a_dissolve_cut_mixes_the_two_slices(self):
-        """cam1: the ramp, framed left; cam2: the ramp reversed, framed right. At the cut, half
-        way through the dissolve, the story's left column is half cam1's left edge (16) and half
-        cam2's column 1312, which is bright-to-dark: 16 + 607 x 219 / 1919. A glide would show
-        both pictures' column 656 instead (125)."""
+        """cam1: the ramp, framed left; cam2: the ramp reversed, framed right.
+
+        At the cut, half way through the dissolve, the story's left column is half cam1's left edge
+        (16) and half cam2's column 1312, which is bright-to-dark: 16 + 607 x 219 / 1919. A glide
+        would show both pictures' column 656 instead (125).
+        """
         work = tempfile.mkdtemp()
         try:
             os.makedirs(os.path.join(work, "take"))
             take_doc = {"take_id": "20261124-120000", "cameras": {},
-                        "manifests": {"cam1": make_camera(work, "cam1"), "cam2": make_camera(work, "cam2", reversed_ramp=True)}}
+                        "manifests": {"cam1": make_camera(work, "cam1"),
+                                      "cam2": make_camera(work, "cam2", reversed_ramp=True)}}
             bounce = os.path.join(work, "bounce.wav")
-            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=440:d=8", "-ar", "48000", bounce],
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=440:d=8", "-ar", "48000",
+                            bounce],
                            check=True)
             edit = {"range_ns": [T0 + NS // 10, T0 + 5 * NS], "bounce_start_ns": T0, "dissolve_s": 0.3, "look": None,
-                    "cuts": [{"at_ns": 0, "camera": "cam1"}, {"at_ns": 2 * NS, "camera": "cam2"}],          # dissolve: the default
+                    # dissolve: the default
+                    "cuts": [{"at_ns": 0, "camera": "cam1"}, {"at_ns": 2 * NS, "camera": "cam2"}],
                     "story": {"range_ns": [NS // 2, 3 * NS + NS // 2], "framing": {"cam1": 0.0, "cam2": 1.0}}}
             with open(os.path.join(REPO, "hub/hubd/static/editor/looks.json")) as f:
                 looks = json.load(f)
@@ -176,20 +187,25 @@ class StoryRenderTest(unittest.TestCase):
             self.assertLess(abs(left_edge[0] - 16), 4)
             self.assertLess(abs(left_edge[45] - (16 + (16 + 607 * 219 / 1919)) / 2), 6)
             self.assertLess(abs(left_edge[-1] - (16 + 607 * 219 / 1919)), 4)          # cam2's slice, its own place
-            self.assertLess(abs(left_edge[50] - left_edge[-1]), 4)                     # after the dissolve: the same picture
+            # after the dissolve: the same picture
+            self.assertLess(abs(left_edge[50] - left_edge[-1]), 4)
         finally:
             shutil.rmtree(work, ignore_errors=True)
 
     def test_the_videos_dissolve_runs_past_the_cut(self):
-        """The YouTube video (EditRenderer), same two cameras: the dissolve is centred on the cut,
-        so a frame after it is still a mix (until 2026-11-24 it jumped to the new shot at the cut)."""
+        """The YouTube video (EditRenderer), same two cameras: the dissolve is centred on the cut.
+
+        So a frame after it is still a mix (until 2026-11-24 it jumped to the new shot at the cut).
+        """
         work = tempfile.mkdtemp()
         try:
             os.makedirs(os.path.join(work, "take"))
             take_doc = {"take_id": "20261124-120000", "cameras": {},
-                        "manifests": {"cam1": make_camera(work, "cam1"), "cam2": make_camera(work, "cam2", reversed_ramp=True)}}
+                        "manifests": {"cam1": make_camera(work, "cam1"),
+                                      "cam2": make_camera(work, "cam2", reversed_ramp=True)}}
             bounce = os.path.join(work, "bounce.wav")
-            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=440:d=8", "-ar", "48000", bounce],
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=440:d=8", "-ar", "48000",
+                            bounce],
                            check=True)
             edit = {"range_ns": [T0 + NS // 10, T0 + 3 * NS], "bounce_start_ns": T0, "dissolve_s": 0.3, "look": None,
                     "cuts": [{"at_ns": 0, "camera": "cam1"}, {"at_ns": NS, "camera": "cam2"}]}
@@ -217,7 +233,8 @@ class StoryRenderTest(unittest.TestCase):
             take_doc = {"take_id": "20261124-120000", "cameras": {},
                         "manifests": {camera: make_camera(work, camera) for camera in ("cam1", "cam2")}}
             bounce = os.path.join(work, "bounce.wav")
-            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=440:d=8", "-ar", "48000", bounce],
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=440:d=8", "-ar", "48000",
+                            bounce],
                            check=True)
             edit = {"range_ns": [T0 + NS // 10, T0 + 5 * NS], "bounce_start_ns": T0, "dissolve_s": 0.3, "look": None,
                     "cuts": [{"at_ns": 0, "camera": "cam1"}, {"at_ns": 2 * NS, "camera": "cam2", "story_glide": True}],

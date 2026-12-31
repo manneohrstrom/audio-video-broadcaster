@@ -64,7 +64,7 @@
     mode: "0644"
   notify: Restart hubd
 
-# The card calibration is gone (docs/colour-plan.md, 2026-11-28): the Pis' picture is set by eye.
+# The card calibration is gone (docs/colour.md, 2026-11-28): the Pis' picture is set by eye.
 - name: Old calibration modules removed
   ansible.builtin.file:
     path: "/opt/hubd/{{ item }}"
@@ -72,7 +72,7 @@
   loop: [calib.py, calibrate.py, card.json]
   notify: Restart hubd
 
-# The AI cut's Gemini key (docs/ai-cut-plan.md): ai_studio_key in the repo folder on the Mac
+# The AI cut's Gemini key (docs/smart-cut.md): ai_studio_key in the repo folder on the Mac
 # (in .gitignore, never in git), readable on the hub by hubd only. No key: the AI cut says so.
 - name: AI cut folder (the key; only studio can read it)
   ansible.builtin.file:
@@ -181,7 +181,7 @@
       state_dir: /var/lib/hubd
       lamp: "{{ hubd_lamp }}"
       scratch: "{{ hubd_scratch }}"
-      # A tripod phone locks its exposure at the Pis' shutter for each take (docs/colour-plan.md).
+      # A tripod phone locks its exposure at the Pis' shutter for each take (docs/colour.md).
       phone_shutter_us: "{{ hostvars[groups['nodes'][0]].cam_shutter_us }}"
   notify: Restart hubd
 

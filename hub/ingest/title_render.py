@@ -1,4 +1,4 @@
-"""The title sequence at the start of the video (user, 2026-11-21; docs/editor-plan.md section 5b).
+"""The title sequence at the start of the video (user, 2026-11-21; docs/editor.md, "Title sequence").
 
 With the title on, every video opens the same way, timed from the start of the video:
 
@@ -23,8 +23,8 @@ import os
 
 WIDTH, HEIGHT = 1920, 1080
 FONT = "Outfit-Bold.ttf"          # the title card and the strip's title
-PEOPLE_FONT = "Outfit-Regular.ttf" # the strip's people, lighter (user, 2026-11-29)
-BRAND_FONT = "Barlow-Elastic.otf" # "Brockley Live" (user, 2026-11-21: "Elastic", a Barlow Regular)
+PEOPLE_FONT = "Outfit-Regular.ttf"  # the strip's people, lighter (user, 2026-11-29)
+BRAND_FONT = "Barlow-Elastic.otf"  # "Brockley Live" (user, 2026-11-21: "Elastic", a Barlow Regular)
 CREAM = "#f3ead8"                 # "Brockley Live" and the strip's text (user: a creamy white)
 BRAND_TEXT = "Brockley Live"         # in Elastic, not capitals (user, 2026-11-21)
 
@@ -65,7 +65,6 @@ LOGO_WITHOUT_TITLE_S = 5.0
 LOGO_FADE_S = 1.0                 # the fade in of the logo, and with the sequence of the border too
 
 MAX_LINES = 8
-MAX_CHARACTERS = 80
 MEASURE_SCALE = 100               # advances measured at 100x the size (Pillow rounds them to whole px)
 
 
@@ -117,8 +116,10 @@ def logo_start_s(title):
 
 # -- layout: the same numbers as title-layout.js
 def letter_positions(text, size, tracking, advance):
-    """[(letter, x from the start of the row)] and the row's width (no spacing after the last
-    letter). advance(letter, size): the letter's advance in px."""
+    """[(letter, x from the start of the row)] and the row's width (no spacing after the last letter).
+
+    advance(letter, size): the letter's advance in px.
+    """
     positions, x = [], 0.0
     for index, letter in enumerate(text):
         positions.append((letter, x))
@@ -127,8 +128,10 @@ def letter_positions(text, size, tracking, advance):
 
 
 def card_size(text, advance, tracking=CARD_TRACKING, largest=CARD_SIZE):
-    """The card's font size: `largest` (CARD_SIZE in the video), smaller (whole px) when the
-    text would be wider than CARD_MAX_WIDTH."""
+    """The card's font size: `largest` (CARD_SIZE in the video), or smaller to fit.
+
+    Smaller (whole px) when the text would be wider than CARD_MAX_WIDTH.
+    """
     size = largest
     while size > 24 and letter_positions(text, size, tracking, advance)[1] > CARD_MAX_WIDTH:
         size -= 1
@@ -141,9 +144,12 @@ def card_baseline(size, cap_height=CAP_HEIGHT):
 
 
 def strip_layout(rows):
-    """(strip top, [baseline of each row]) for the strip along the bottom: DETAIL_LINE_SPACING
-    apart, with STRIP_TITLE_GAP more after the strip's title when people follow it.
-    rows: [(text, bold)] (strip_rows)."""
+    """Where the rows of the strip along the bottom go: (strip top, [baseline of each row]).
+
+    (strip top, [baseline of each row]) for the strip along the bottom: DETAIL_LINE_SPACING apart,
+    with STRIP_TITLE_GAP more after the strip's title when people follow it. rows: [(text, bold)]
+    (strip_rows).
+    """
     capitals = round(CAP_HEIGHT * DETAIL_SIZE)
     offsets, offset = [], 0
     for index in range(len(rows)):
@@ -156,9 +162,12 @@ def strip_layout(rows):
 
 # -- the cards as images (Pillow)
 class Letters:
-    """One font file at any size, for measuring and drawing single letters, or (shaped=True)
-    whole strings shaped with HarfBuzz (raqm; libraqm0 on the hub; where it's missing, e.g. a
-    Mac's Pillow, the plain layout: no alternates)."""
+    """One font file at any size, for measuring and drawing.
+
+    One font file at any size, for measuring and drawing single letters, or (shaped=True) whole
+    strings shaped with HarfBuzz (raqm; libraqm0 on the hub; where it's missing, e.g. a Mac's
+    Pillow, the plain layout: no alternates).
+    """
 
     def __init__(self, fonts_dir, font=FONT, shaped=False):
         from PIL import ImageFont, features         # only where titles are rendered (python3-pil on the hub)
@@ -170,15 +179,19 @@ class Letters:
         self.widths = {}
 
     def font(self, size):
+        """The font at this size, loaded once."""
         if size not in self.fonts:
             self.fonts[size] = self.ImageFont.truetype(self.path, size, layout_engine=self.layout)
         return self.fonts[size]
 
     def words(self, text, size):
-        """[(word, x)] and the width of a shaped string, word by word: each word is shaped on
-        its own and the spaces are plain advances, as Chrome's canvas does (it shapes and caches
-        words separately), so the alternates the preview shows are the ones rendered.
-        Measured at 100x the size, as advance."""
+        """A string shaped word by word: ([(word, x)], its width).
+
+        [(word, x)] and the width of a shaped string, word by word: each word is shaped on its own
+        and the spaces are plain advances, as Chrome's canvas does (it shapes and caches words
+        separately), so the alternates the preview shows are the ones rendered. Measured at 100x the
+        size, as advance.
+        """
         big = self.font(size * MEASURE_SCALE)
         space = big.getlength(" ") / MEASURE_SCALE
         placed, x = [], 0.0
@@ -195,6 +208,7 @@ class Letters:
         return self.words(text, size)[1]
 
     def advance(self, letter, size):
+        """A letter's width at this size."""
         key = (letter, size)
         if key not in self.widths:
             self.widths[key] = self.font(size * MEASURE_SCALE).getlength(letter) / MEASURE_SCALE
@@ -207,7 +221,9 @@ def _colour(hex_colour):
 
 def _text_layer(letters, rows, box, colour):
     """An RGBA image of the box (x, y, w, h) with each row's letters in `colour`.
-    rows: [(text, size, tracking, x of the row, baseline)], picture coordinates."""
+
+    rows: [(text, size, tracking, x of the row, baseline)], picture coordinates.
+    """
     from PIL import Image, ImageDraw
     x0, y0, w, h = box
     mask = Image.new("L", (w, h), 0)
@@ -228,7 +244,9 @@ def _text_layer(letters, rows, box, colour):
 
 def card_image(letters, text, colour, tracking=CARD_TRACKING, cap_height=CAP_HEIGHT, largest=CARD_SIZE):
     """(image, x, y): a centred card's text, cropped to its box, or None for no text.
-    largest: the size before a long text is made smaller (the YouTube thumbnail's is bigger)."""
+
+    largest: the size before a long text is made smaller (the YouTube thumbnail's is bigger).
+    """
     if not text:
         return None
     if letters.shaped:                              # "Brockley Live": a fixed text, always fits
@@ -244,8 +262,11 @@ def card_image(letters, text, colour, tracking=CARD_TRACKING, cap_height=CAP_HEI
 
 
 def strip_image(bold_letters, people_letters, rows):
-    """(image, x, y): the strip along the bottom with its rows ([(text, bold)], strip_rows),
-    left-aligned: the title in bold_letters, the people in people_letters; or None for no rows."""
+    """The strip along the bottom with its rows: (image, x, y), or None for no rows.
+
+    (image, x, y): the strip along the bottom with its rows ([(text, bold)], strip_rows),
+    left-aligned: the title in bold_letters, the people in people_letters; or None for no rows.
+    """
     if not rows:
         return None
     from PIL import Image
@@ -268,8 +289,11 @@ def _ramp(t, start, length):
 
 
 def opacities_at(title, t):
-    """How visible each layer is at t seconds into the video, as the filter graph fades them
-    (linear): {"black", "brand", "title", "strip"}. The editor's preview follows these."""
+    """How visible each layer is at t seconds into the video.
+
+    How visible each layer is at t seconds into the video, as the filter graph fades them (linear):
+    {"black", "brand", "title", "strip"}. The editor's preview follows these.
+    """
     if not is_shown(title):
         return {"black": 0.0, "brand": 0.0, "title": 0.0, "strip": 0.0}
     out_start, out = TITLE_OUT
@@ -278,7 +302,8 @@ def opacities_at(title, t):
         "black": 1.0 - _ramp(t, *VIDEO_IN),
         "brand": _ramp(t, *BRAND_IN) * (1.0 - _ramp(t, *BRAND_OUT)),
         "title": _ramp(t, *TITLE_IN) * (1.0 - _ramp(t, out_start, out)) if title_text(title) else 0.0,
-        "strip": _ramp(t, DETAILS_IN, DETAILS_FADE) * (1.0 - _ramp(t, strip_out, DETAILS_FADE)) if strip_rows(title) else 0.0,
+        "strip": _ramp(t, DETAILS_IN, DETAILS_FADE) * (1.0 - _ramp(t, strip_out, DETAILS_FADE))
+        if strip_rows(title) else 0.0,
     }
 
 
@@ -290,12 +315,13 @@ def fade_chain(start_in, fade_in, start_out, fade_out):
 
 
 def sequence_cards(title, work_dir, fonts_dir):
-    """The cards as PNG files in work_dir with where and when they show:
-    [(path, x, y, fade_chain)], in drawing order."""
+    """The cards as PNG files in work_dir, in drawing order: [(path, x, y, fade_chain)]."""
     letters = Letters(fonts_dir)
     out_start, out = TITLE_OUT
     cards = [
-        ("title-brand.png", card_image(Letters(fonts_dir, BRAND_FONT, shaped=True), BRAND_TEXT, CREAM, BRAND_TRACKING, BRAND_CAP_HEIGHT), fade_chain(BRAND_IN[0], BRAND_IN[1], BRAND_OUT[0], BRAND_OUT[1])),
+        ("title-brand.png", card_image(Letters(fonts_dir, BRAND_FONT, shaped=True), BRAND_TEXT, CREAM, BRAND_TRACKING,
+                                       BRAND_CAP_HEIGHT), fade_chain(BRAND_IN[0], BRAND_IN[1], BRAND_OUT[0],
+                                                                     BRAND_OUT[1])),
         ("title-title.png", card_image(letters, title_text(title), title.get("colour") or CREAM),
          fade_chain(TITLE_IN[0], TITLE_IN[1], out_start, out)),
         ("title-strip.png", strip_image(letters, Letters(fonts_dir, PEOPLE_FONT), strip_rows(title)),
@@ -313,17 +339,22 @@ def sequence_cards(title, work_dir, fonts_dir):
 
 
 def sequence_graph(graph, extra_inputs, title, work_dir, fonts_dir, fps):
-    """The filter graph (ending in [video], or None) with the title sequence: black, then the
-    video fading in, with the cards on top. Returns (extra_inputs, graph).
-    Each card is a one-frame PNG input looped by the loop filter (no -loop: a looping image
-    input made ffmpeg decode copies ahead, 2026-11-16), trimmed when it's gone."""
+    """The filter graph with the title sequence: (extra_inputs, graph).
+
+    The filter graph (ending in [video], or None) with the title sequence: black, then the video
+    fading in, with the cards on top. Returns (extra_inputs, graph). Each card is a one-frame PNG
+    input looped by the loop filter (no -loop: a looping image input made ffmpeg decode copies
+    ahead, 2026-11-16), trimmed when it's gone.
+    """
     first = 2 + sum(1 for part in extra_inputs if part == "-i")
     cards = sequence_cards(title, work_dir, fonts_dir)
     chains = [(graph[:-len("[video]")] + "[looked]") if graph else "[0:v]null[looked]",
               "[looked]fade=t=in:st=%.4f:d=%.4f[seq0]" % VIDEO_IN]
     for index, (path, x, y, fades) in enumerate(cards):
         extra_inputs = extra_inputs + ["-i", path]
-        chains.append("[%d:v]format=rgba,loop=loop=-1:size=1,setpts=N/%d/TB,%s[card%d]" % (first + index, fps, fades, index))
-        chains.append("[seq%d][card%d]overlay=x=%d:y=%d:format=auto:eof_action=pass[seq%d]" % (index, index, x, y, index + 1))
+        chains.append("[%d:v]format=rgba,loop=loop=-1:size=1,setpts=N/%d/TB,%s[card%d]"
+                      % (first + index, fps, fades, index))
+        chains.append("[seq%d][card%d]overlay=x=%d:y=%d:format=auto:eof_action=pass[seq%d]"
+                      % (index, index, x, y, index + 1))
     chains[-1] = chains[-1][:chains[-1].rindex("[")] + "[video]" if cards else chains[-1].replace("[seq0]", "[video]")
     return extra_inputs, ";".join(chains)

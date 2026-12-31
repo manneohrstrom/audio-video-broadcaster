@@ -1,213 +1,119 @@
-# Studio Multicam — Design Proposal
+# How it works, and why
 
-> **The project is finished at [1.0](release-1.0.md).** This is the proposal it was built from, with notes added along the way. It explains why; the [main README](../README.md) describes what was built. Where they differ (shutter now 30 ms, four cameras, ingest at real frame times, YouTube upload), the README and the code win.
+The design as it is built. The [main README](../README.md) shows how to use the rig, [measurements.md](measurements.md) has the numbers behind the choices here, and [changes.md](changes.md) says when things changed. Where this page and the code disagree, the code wins.
 
-Nov 7, 2026 · @Manne
+## The shape of it
 
-## Summary
+- **Cameras only capture.** Each Raspberry Pi Zero 2 W with a Camera Module 3 Wide records to its own SD card, or streams. Phones do the same from a web page.
+- **The hub does everything else:** a Raspberry Pi 5 on wired Ethernet with the clock, the control pages, ingest, sync, the editor, renders and uploads.
+- **Any browser is the screen.** No app and no cloud, except two optional services: YouTube uploads and the smart cut (Gemini).
 
-Build it as 2 camera nodes to start, scaling to 6 (Pi Zero 2 W + Camera Module 3 Wide) run by a Pi 5 as a studio hub. (This proposal originally said Pi 4; the hub turned out to be a Pi 5 Model B.) Each node has two pipelines that never run at the same time: MediaMTX for live feeds, and `rpicam-vid` with Raspberry Pi's software camera sync for offline takes.
+The hub runs three services, so slow work can't disturb a take: `hubd` (pages and control), `hub-ingest` (ingest, sync, renders) and `hub-upload` (YouTube). They're described in [hub/README.md](../hub/README.md), the camera agent in [node/README.md](../node/README.md).
 
-- **Live:** each camera serves 1080p30 H.264 on the LAN; the hub chooses which one the screens in the room show.
-- **Offline:** one REC / STOP button on the hub's web page (optionally a physical button too). All cameras stay frame-locked for the whole take ([Raspberry Pi docs](https://github.com/raspberrypi/documentation/pull/4049/files)). *Phase 1 finding:* they don't always start on the same frame. In the 4-camera run one node began one frame early, so each node's start time has to be recorded rather than assumed (see Synchronisation).
-- **Ingest:** after the session, overnight if need be, the hub pulls every file onto its external drive, rewraps it to `.mov` with a shared start timecode (no re-encode), verifies it, deletes it from the camera, and leaves the take on a drive you plug into the Mac. The shared timecode lines the angles up in the editor with no manual work.
-- **Resolution ceiling is 1080p.** The Pi's hardware H.264 encoder tops out at 1920×1080, so "highest sensible" means 1080p at a high bitrate ([Raspberry Pi](https://www.raspberrypi.com/news/raspberry-pi-camera-module-more-on-video-capture/)).
-- **The real constraint is the Zero 2 W's 2.4 GHz-only Wi-Fi, not compute.** It caps live bitrate and makes moving an hour of footage take hours, not minutes. That's acceptable here: takes move to the hub overnight, so it only limits live bitrate.
+## What the hardware allows
 
-## Requirements and assumptions
+| Part | Limit | What follows |
+|---|---|---|
+| Zero 2 W's H.264 encoder | 1920×1080 at 30 fps | 1080p30 is the ceiling, for takes and LIVE |
+| Zero 2 W's CPU and memory | 4× Cortex-A53 at 1 GHz, 512 MB | Capture and store only. Even the default denoise drops frames, so it's off (`--denoise cdn_off`) |
+| Zero 2 W's Wi-Fi | 2.4 GHz only, shared by all cameras | The real bottleneck: it limits LIVE's bitrate and how fast takes come in |
+| Camera Module 3 Wide | 1080p is scaled from the 2304×1296 mode (56 fps at most) | The full field of view, with room over 30 fps for the sync |
+| Wide lens | Sharp from about 1 m to infinity | One fixed focus per camera, no autofocus |
+| Pi 5 (1 GB) | No hardware video encoder, little memory | Ingest copies instead of re-encoding; renders are slow and one job runs at a time |
 
-Requirements, from the brief:
+## A take
 
-1. **Live mode:** every camera over Wi-Fi at the highest sensible resolution, for screens in the room (the brief said OBS; replaced 2026-12-27).
-2. **Offline mode:** one start/stop control; all cameras start together and stay in sync; best quality to local storage.
-3. **After a take:** files onto the Mac in as few steps as possible, then deleted from the cameras.
-4. **A Pi as the central point** is acceptable. The brief said Pi 4; the hub is a Pi 5.
+One REC / STOP for everything. The cameras use the software sync built into `rpicam-vid`: all but one start as clients and wait, then the last starts as the server, and they agree on a moment to begin.
 
-Assumptions (correct any of these in review):
+- **Checks first.** REC refuses, with the reason, if an online camera isn't clock-synced, is hot, throttled or short of space, or if the hub has no working microphone. Cameras that are offline are left out with a warning. Phones never block REC.
+- **Red only when in sync.** A client can report "Sync achieved" while starting late. The hub compares every camera's start; more than a frame out, it starts again by itself, up to twice, then records with a warning. Each start uses its own network port, so a late packet from the previous one can't confuse it.
+- **Raw H.264** at about 16 Mbps, with every frame's time in a separate file. A raw stream survives a power cut; an MP4 may not.
+- **The camera's manifest** has the wall-clock time of its first frame, the frame count, the gaps (dropped frames) and a checksum.
+- **`rpicam-vid` sometimes crashes as it exits**, after everything is written. Takes are stopped with SIGINT, which makes that rare, and the frame times are rebuilt from the metadata if they're lost.
+- **Settings are fixed for the whole take**, on every Pi. See [colour.md](colour.md).
 
-- 2 camera nodes to start, scaling to 4 and possibly 6; sessions up to about 2 hours.
-- 30 fps throughout, matching the phones, with the shutter locked at 1/50 s; any whole multiple of 1/100 s avoids flicker from UK mains lighting.
-- Studio audio is captured separately on your interface/DAW. The Pi cameras have no microphone.
-- Pi 5 hub on wired Ethernet; takes land on a portable exFAT drive that moves between the hub and the Mac; the Mac is wired or on 5 GHz during live sessions.
-- Everything stays on the home LAN: no cloud, no remote access, no YouTube from the hub in v1.
+## Time
 
-## Hardware reality
+Everything lines up through one clock: the hub's. Four rules follow, and they matter more than anything else in the code.
 
-The Zero 2 W can do 1080p30 comfortably because encoding runs in hardware; everything above 1080p, and everything network-heavy, is where it runs out.
+1. **Every Pi takes its time from the hub** (chrony), and a phone's page measures its offset to the hub.
+2. **Cameras are aligned by the wall-clock time of their first frame**, never by frame number. Even with camera sync, one camera can start a frame early.
+3. **Every frame keeps its real time.** The sensor runs at about 30.011 fps. Stamped as exactly 30, video would drift 1.3 s an hour against the audio.
+4. **A dropped frame never shifts the frames after it.** It becomes one long frame, and is listed in the manifest's `gaps`.
 
-| Part | Limit | What it means for the design |
-| --- | --- | --- |
-| H.264 encoder | 1920×1080 max, in hardware ([Raspberry Pi](https://www.raspberrypi.com/news/raspberry-pi-camera-module-more-on-video-capture/)) | 1080p30 is the ceiling for both modes; 50 or 60 fps is only possible at 720p. Software encoding above that is unusable on this CPU. |
-| Camera Module 3 sensor modes | 4608×2592 @ 14 fps, 2304×1296 @ 56 fps, 1536×864 @ 120 fps ([spec](https://electronics.semaf.at/Raspberry-Pi-Camera-Module-3-Standard-76)) | 1080p is scaled down from the binned 2304×1296 mode, so you keep the full field of view. 56 fps max leaves headroom over 30 fps, which the sync algorithm needs. |
-| Wide lens | 120° diagonal, 102° horizontal, f/2.2, 2.75 mm, PDAF autofocus ([spec](https://littlebirdelectronics.com.au/products/raspberry-pi-camera-module-3-wide-2)) | Very deep depth of field: lock focus once per position rather than letting it hunt. |
-| Wi-Fi | 2.4 GHz 802.11 b/g/n only, onboard antenna ([DigiKey](https://www.digikey.com/en/product-highlight/r/raspberry-pi/raspberry-pi-zero-2-w)) | All cameras share one 2.4 GHz channel's airtime. This sets live bitrate and offload time. |
-| CPU / RAM | 4× Cortex-A53 @ 1 GHz, 512 MB | Fine for hardware encode plus a small agent. No CPU-heavy denoise or transcoding on the node. *Phase 1:* even the default colour denoise (`cdn_fast`) drops about 6% of frames at 1080p30 at normal clocks, so takes use `--denoise cdn_off` (0 drops in 62 min on four nodes). |
-| USB | One USB 2.0 OTG port | The only route to wired Ethernet or a microphone. |
-| Storage | 32 GB microSD, \~25 GB free after the OS | About 3.5 hours of recording at 16 Mbps (7.2 GB/hour). 16 Mbps is a cap: in Phase 1 a dim, static scene averaged about 8 Mbps (3.7 GB in 62 min), so real capacity is often higher. |
+The render puts frames onto an exact 30 fps grid, locked to the mix. That happens once, on the finished cut.
 
-The sensor-mode and lens figures come from reseller pages that reproduce Raspberry Pi's spec sheet; I have not checked them against the official datasheet.
+**Audio.** The hub records its USB microphone during every take and matches your mix (the *bounce*) to that recording. The microphone's own clock is far off, so each 100 ms is stamped with the hub's time. If the hub isn't sure of the match it says so, and you place the audio by hand in the editor. [editor.md](editor.md#audio-and-sync) has the details.
 
-## Architecture
+**Phones** have a fixed delay of about 40 ms between capture and the page. It's corrected with one value per model.
 
-See the diagram in the [main README](../README.md#how-it-works).
+## LIVE and the show
 
-The nodes only capture; the hub owns orchestration, time and storage; the Mac only consumes. Live video is passed on by a MediaMTX on the hub, repackaged and never re-encoded *(2026-12-27, user decision; before that the Pis streamed straight to OBS)*. The control API is plain HTTP, so a physical button, a Stream Deck or a phone shortcut can drive it later.
+- **The Pis stream** RTSP over TCP at about 5 Mbps from MediaMTX; phones send WebRTC, up to 8 Mbps. A MediaMTX on the hub passes it on untouched.
+- **The hub decides** which camera is on, when it changes and the look (`hub/hubd/show.py`). You steer it from the show view, usually on a phone, or leave it to the auto-cut. No page has to stay open.
+- **Screens** (`/screen`, any browser, any number) fetch one camera at a time and apply the look themselves. The hub fetches each Pi's stream once, however many screens show it.
+- **Screens take turns at a change**, about a second apart, so that only one at a time needs two streams.
+- **LIVE looks the same as a take.** Every picture setting goes to both.
+- **LIVE can be saved as a take** (on by default). Each Pi records its own stream, each phone makes its own full-quality recording. **LIVE has priority:** nothing that goes wrong with the recording, a full card included, may stop or degrade it. A phone sends its recording only after LIVE, because uploading beside the stream ruined the picture. There's no camera sync here; the clocks line the cameras up.
 
-## Mode A: live, on screens in the room
+## Phones as cameras
 
-Each node runs [MediaMTX](https://github.com/bluenviron/mediamtx) with its built-in Raspberry Pi camera source. The first design used OBS on the Mac as the switcher; since 2026-12-27 (user decision) the hub does it:
+- A web page, no app: `/phone/tripod` for phones in brackets (a dark screen, nothing to press), `/phone` for handheld ones. Chrome gives a page the camera over plain HTTP only after a one-off setting ([runbook](runbook.md#phone-as-a-camera-offline-takes)).
+- A phone is known by an id its Chrome keeps (`phone-k7q2`), and can be given a name.
+- During a take it uploads in pieces of about 2 s to the hub's SD card, and keeps each on the phone until the hub has it. After a Wi-Fi drop or a reload it sends the rest.
+- Dropped frames are tolerated and marked, not repaired.
+- iPhones don't work: their browsers lack a capture feature the page needs.
 
-- **The hub decides** which camera is on, when the next one comes and the look (`hub/hubd/show.py`). Decisions come from the hub page's show view (buttons), usually on a phone, or from the auto-cut. No page has to stay open.
-- **The screens** (`/screen`, any browser, any number) receive one camera at a time and apply the look themselves. Each change is announced with its moment, so a screen connects to the next camera beforehand and they all change together. A camera picked by hand comes about 1.2 s later.
-- **The way there:** a Pi streams RTSP over TCP to the hub's MediaMTX, only while a screen shows it and once however many screens there are; phones send WebRTC. The screens get WebRTC (`hub/hubd/relay.py`).
-- **Bitrate:** 1080p30 at 4–5 Mbps per camera.
-- **Recording:** with "save live sessions to disk" on, what's on air is also a take: each Pi records its own stream beside MediaMTX, each phone its own full-quality capture. LIVE has priority; whatever goes wrong with the recording, LIVE goes on.
+## Ingest
 
-## Mode B: offline synchronised recording
+After 30 quiet minutes, or on **ingest now**, the hub collects each take. For each camera: pull, check the checksum, copy into a `.mov` with real frame times and a time-of-day timecode, verify every frame's time, write to the drive, mark as verified. A phone's pieces are joined first.
 
-REC starts a frame-locked take on every camera and STOP ends it. Underneath, the hub drives the software camera synchronisation built into `rpicam-vid`: one camera is the sync server, the rest are clients, and they can be separate Pis on the same network ([Raspberry Pi docs](https://github.com/raspberrypi/documentation/pull/4049/files)).
+- **Copied, not re-encoded** (`-c copy`). The older way, re-encoding onto an exact 30 fps grid, is still there as `video_timing: conform`.
+- **It stops the moment you press REC or LIVE**, and picks up where it was.
+- **A camera deletes its copy as soon as the hub has verified its own on the drive.** Until then it keeps it.
+- **Rough sections:** any 2 seconds missing 3 frames or more are marked, so an edit can avoid them.
+- A step that fails three times in a row is given up on and shown, and the recording stays on the camera.
 
-What happens on REC:
+Afterwards the hub makes what the editor needs: timeline thumbnails, small 540p copies and movement readings. These stay on its SD card.
 
-1. The hub checks every node is online, clock-synced, cool enough and has free space. If any check fails it refuses to arm and says which camera and why.
-2. It stops live mode on any node running it, since only one process can own the camera.
-3. It starts `rpicam-vid --sync client` on all nodes but one. Clients wait; Raspberry Pi recommends starting clients first for exactly this reason ([docs](https://github.com/raspberrypi/documentation/pull/4049.diff)).
-4. It starts `rpicam-vid --sync server` on the last node. The server runs a fixed number of frames (100 by default, about 3.3 s at 30 fps), then every camera starts recording at the sync point. *Phase 1 finding:* this isn't exact to the frame. One of four nodes started one frame early (one extra frame, every frame shifted by one), so each node logs the wall-clock time of its own first frame.
-5. The UI shows each camera recording, with elapsed time, recording time left and dropped frames.
+## The drive is the record
 
-On STOP the hub signals all nodes; each closes its file and writes a manifest (camera, wall-clock time of its first frame, frame count, checksum). Stop points differ by a few milliseconds, which the edit trims anyway.
+The USB drive is exFAT, labelled `STUDIO`. Everything lasting about a take is in its folder: the cameras' `.mov` files, `take.json`, `audio/` and `edits/`.
 
-**Format:** raw H.264 at 1080p30, about 16 Mbps, plus per-frame timestamps (`--save-pts`, [docs](https://www.raspberrypi.com/documentation/accessories/camera-software.html)). A raw stream survives a crash or power cut as a truncated but playable file; an MP4 written on the node can be unreadable if it isn't closed cleanly. The hub rewraps to `.mov` later without re-encoding.
+- **Delete the folder and the take is gone** from the hub too, within about ten minutes. Plug the drive into another hub and its takes appear there.
+- **The hub's SD card has only copies and work in progress:** phone uploads, videos waiting for YouTube, thumbnails and preview copies. It also keeps the hub's own settings.
+- **Mounted only when needed:** read-write while writing, read-only while something is played (and for 5 minutes after), otherwise not at all. So it can usually be pulled safely; **eject drive** makes sure.
+- **Files are written as `.part`** and renamed once checked. exFAT has no journal, so the drive is also checked when plugged in and before every write.
+- **The hub deletes from it only when asked:** *delete take* and *delete edit*, each after a confirmation.
+- Only a drive with that label is ever written to.
 
-The server role is assigned per take, so any node can lead if one is missing.
+**Recording time** is limited by the cameras' cards and the hub's SD card, not by the drive. The page shows how long the next take can be, and the hub stops a take before space runs out.
 
-## Synchronisation
+## One thing at a time
 
-Four things have to line up, and each gets its own mechanism; only the last one needs anything from you.
+The hub has 1 GB of memory, and a render alone needs most of what `hub-ingest` is allowed (700 MB). So its work is one queue, in this order:
 
-| What must line up | Mechanism | Expected accuracy |
-| --- | --- | --- |
-| Frames across cameras | libcamera software sync. Clients keep adjusting frame timing to match the server for the whole take, so long takes don't drift apart ([libcamera](https://patchwork.libcamera.org/patch/22684/raw/)). | *Measured:* time-aligned within about 17 ms (the stopwatch's resolution) on all four nodes, with no drift from 25 to 61.5 min |
-| Node clocks | chrony on every node, served by the hub. The sync algorithm passes wall-clock time between devices ([libcamera](https://patchwork.libcamera.org/patch/21512/)), so I inferred NTP quality bounds sync quality. *Phase 1:* one node's chrony reported offsets up to 41 ms during a Wi-Fi dropout, and its frames didn't shift, so frame sync seems less sensitive to NTP than inferred. Clocks still matter for timecode. | *Measured:* ±0.1–2.5 ms with the hub on Wi-Fi; 13–144 µs with the hub wired |
-| Files on the editor's timeline | The hub stamps each `.mov` with a start timecode from that node's first-frame wall-clock time, rounded to the take's common frame grid. A single shared timecode isn't enough, because a node can start one frame early (Phase 1). | Identical across cameras once start offsets are applied |
-| Video against studio audio | Default: a clap or slate at the start of each take. Built: a scratch mic on the hub, matched against the DAW bounce. | Clap: about a frame, by hand. Scratch mic: automatic when the room and the bounce share sound. |
+1. **Audio** (syncs, beats, copies to the drive): seconds, and someone is waiting. A render suspends itself for it.
+2. **Videos and stories**, in the order they were asked for.
+3. **Ingest and preview copies**, which make way for both.
 
-The editor lines the take's clips up by **timecode**. Audio-waveform sync is not an option for these cameras because they record no sound.
+Recording and LIVE come before all of it. A render that needs more memory slows down on swap instead of taking the hub with it. Uploads run beside the queue, in their own service.
 
-**Why not just NTP and a scheduled start:** that aligns the first frame, but each camera module runs off its own clock and the angles slide apart over an hour. I haven't measured the drift for Camera Module 3; the software sync makes it moot. This is reasoning, not a measurement.
+## Network, power and heat
 
-## Ingest and cleanup
+- **Wi-Fi:** aim for −60 dBm or better at each camera, on a quiet 2.4 GHz channel. Power saving must be off on the Pis; with it on, sync messages arrive late and frames are lost. The router has to pass multicast.
+- **Phones and screens belong on 5 GHz**, out of the cameras' way.
+- **Power:** a proper supply for every Pi. Two supplies that were too weak crashed the hub during renders.
+- **Heat:** the Pis throttle at 80 °C. The cameras stay in the 40s and 50s; the hub needs its fan for renders.
+- **Everything is installed by Ansible** with pinned versions, so an update can't change how the cameras behave. See [versions.md](versions.md).
 
-After STOP the hub does everything; your only step is pressing Eject and moving the drive to the Mac.
+## Roads not taken
 
-1. **Pull:** `rsync` over SSH from each node into `takes/<date>_<take>/`, resumable after any drop. It runs only when no take or live session is active, typically overnight, so it never competes with live video or sync traffic for airtime.
-2. **Rewrap:** `ffmpeg -c copy` from raw H.264 to `.mov` at a fixed 30 fps, adding the shared start timecode and camera name. No re-encode, so it is quick on the Pi 5 (which has no hardware H.264 encoder, so it couldn't transcode cheaply anyway).
-3. **Verify:** the `.mov` frame count must match the node's manifest; dropped frames (gaps in `--save-pts`) are flagged in the UI. Counts can differ between cameras by a frame at the start, which is expected and not an error.
-4. **Delete from the node** as soon as verify passes and the take is on the drive (user decision 2026-11-17: simpler, and the cards stay nearly empty; the drive is then the only copy until it goes to the Mac). Until 2026-11-17 cameras kept verified takes until they needed the space. A take that fails verify stays on the camera and the UI says so.
-5. **Publish:** the take appears on the external drive as one folder with one `.mov` per camera. The hub deletes from the drive only when you ask it to: **delete take** or **delete edit** in the archive (user, 2026-11-21) removes one take's folder and everything the hub keeps for it, after a confirmation. It also works on a take whose ingest failed or stopped half way, and then also deletes the recordings still on the cameras (user, 2026-11-21; a camera that's offline is asked again when it's back). Otherwise clearing old takes is your call, since you may be editing from it.
-
-| Getting it to the Mac | Your steps | Notes |
-| --- | --- | --- |
-| Swap the drive (default) | Press Eject on the hub page, move the drive to the Mac | exFAT, so the Mac reads it directly; edit from it or copy off |
-| Download | Press download on a video or bounce in the archive | No swap; finished videos and bounces only |
-
-**Swapping safely:**
-
-- The hub mounts the drive read-write only while it is writing, so whenever the hub page shows it idle, it's safe to pull. Eject forces that state.
-- Playback on the hub page (added 2026-11-15) mounts it read-only, and it's unmounted 5 minutes after the last playback. A read-only mount writes nothing and never marks exFAT dirty, so pulling the drive mid-playback is harmless.
-- The hub writes only to a drive with its own label (for example `STUDIO`), never to a random USB stick, and resumes by itself when the drive comes back.
-- While the drive is on the Mac, takes wait on the cameras (about 3.5 hours each at 16 Mbps), and REC warns before space runs out.
-- **Record-time limit** (hubd 0.3.0, user request 2026-11-16): the hub page shows how long the next take can run, from every Pi camera's free space and the hub's SD card (phone uploads during the take, plus ingest's peak afterwards: every Pi camera pulled, and two working copies of the largest camera; 15 GB kept in reserve). During a take it counts down (amber in the last 5 min), and at zero hubd presses STOP itself. REC is refused below 2 min. The STUDIO drive is not a limit: ingest just waits. Code: `hub/hubd/budget.py`; settings under `budget` in the hub config.
-- **The drive is the record of every take** (user, 2026-11-17, `docs/stick-db-plan.md`). Everything lasting about a take is in its folder: the cameras, `take.json` (with the take-log record under `recording`), `audio/` (bounces, syncs, the scratch mic), and `edits/<song>/` (videos, the edit each was made from, and `working-edit.json`, the editor's working cut, copied about 2 minutes after the last change). Deleting the folder deletes the take; the hub then forgets it and drops its caches. The hub page lists the takes on the drive that's plugged in, plus takes still in flight. Takes on another drive are counted in one line, and while the drive is out its takes stay listed, greyed. A drive moved to a freshly set-up hub brings its takes along: they're adopted as ingested, their audio is staged again, and their thumbnails and proxies are made when the editor first opens them. The hub's SD card keeps only caches and work in flight.
-- exFAT has no journal, so a power cut mid-write can damage it. The hub writes to temporary names and renames when done, and checks the drive each time it's plugged in. Always eject on the Mac too.
-- A portable SSD now suits better than a hard drive: it travels well, and should handle multicam scrubbing far better than a spinning disk (my inference). 2 TB holds about 55 hours of 5-camera footage.
-- Power the drive separately. On a 3 A supply the Pi 5 limits all USB ports to 600 mA combined, too little for many bus-powered drives. The official 27 W supply raises this to 1.6 A. The current drive has its own supply.
-
-**Offload time doesn't matter: it runs overnight.** For reference, a 1-hour take on 5 cameras at 16 Mbps (36 GB), with about 25 Mbps of usable 2.4 GHz throughput (my estimate):
-
-| Setup | Data | Time until all files reach the hub |
-| --- | --- | --- |
-| Wi-Fi, 16 Mbps recordings | 36 GB | About 3.2 hours |
-| Wi-Fi, 10 Mbps recordings | 22.5 GB | About 2 hours |
-| USB Ethernet per node (\~90 Mbps each, in parallel) | 36 GB | About 11 minutes |
-
-**Overnight routine.** Leave the cameras powered after a session. The hub pulls, rewraps and verifies each take onto its external drive, marks each camera as collected, and can then shut the cameras down.
-
-- Masters stay at 16 Mbps, or up to about 20 Mbps if quality matters more than hours per card; transfer time no longer limits the bitrate.
-- Each 32 GB card holds about 3.5 hours at 16 Mbps. On longer days the hub also pulls between sessions whenever it's idle.
-- A 2 TB drive holds about 55 hours of 5-camera footage at 16 Mbps, or 46 hours with six. With six cameras each hour of takes needs roughly 4 hours to offload, so a long day can finish the next morning; the cards' 3.5 hours of space covers that.
-- Until a take is backed up elsewhere, the drive is its main copy, and it now travels; the cameras' lazily deleted copies are only a short-term backup. Back up to the Mac or a second drive promptly.
-- Recording no longer needs proxies, a dedicated access point, a board swap or PoE. A clean 2.4 GHz channel still helps live mode.
-
-## Image consistency
-
-Mismatched colour and brightness between angles is the most visible flaw in a multicam cut, and per-camera auto modes guarantee it. So every camera runs locked settings during a take, set once from the hub.
-
-- **White balance:** fixed gains (`--awbgains`), the same for every Pi, set by eye on the hub's cameras view to match the phones, which keep their own automatic white balance (user decision 2026-11-28, `docs/colour-plan.md`; until then each Pi calibrated itself from a card, `docs/phase4-plan.md` Track B).
-- **Exposure:** fixed shutter and gain (`--shutter`, `--gain`). The shutter is 30 ms for every Pi, in takes and LIVE (`cam_shutter_us`, user decision 2026-11-21; it was 1/50 s): more light for the small sensor in a dim studio, and still a whole multiple of the 100 Hz flicker from UK mains lighting, so no banding. The gain is part of the Pis' shared picture. Tripod phones lock their exposure for each take at the same shutter; handheld phones stay automatic.
-- **Focus:** a manual lens position per camera, set from a snapshot in the hub UI. Autofocus hunting mid-take is worse than slight softness, and the wide lens has deep depth of field. The Pis are fixed on the wall, so this is set once and kept; phones use continuous autofocus, tripod and handheld alike (user, 2026-11-28).
-- **Profiles:** settings live on the hub per camera and are pushed when arming, so a moved camera keeps its look.
-- **Left out of v1:** HDR mode (limited to 30 fps and untested with sync) and lens-distortion correction (the editor can add it if needed).
-
-Option names `--awbgains`, `--shutter` and `--gain` are from the [Raspberry Pi docs](https://www.raspberrypi.com/documentation/accessories/camera-software.html); the manual-focus options (`--autofocus-mode manual --lens-position <dioptres>`) were confirmed in Phase 1.
-
-## Network, power and thermals
-
-Most failures in a rig like this are radio and power, not software, so the hub watches both and blocks REC when either looks bad.
-
-- **Wi-Fi:** give the cameras the quietest 2.4 GHz channel (1, 6 or 11), turn off Wi-Fi power saving on every node (a common cause of latency spikes, from experience rather than a source), and keep the Mac and hub off 2.4 GHz.
-- **Sync traffic:** the sync server broadcasts timing to clients over the network ([libcamera](https://patchwork.libcamera.org/patch/22503/raw/)). Some routers throttle or drop broadcast/multicast on Wi-Fi, so Phase 1 tests this on your router first. *Phase 1:* the home router passes it. All four nodes reached "Sync achieved" on 2.4 GHz channel 7 of the home network, which isn't yet a dedicated channel.
-- **Wired upgrade:** a USB-Ethernet adapter per Zero, or a PoE splitter that supplies power and Ethernet over the one port, makes each camera a single cable. It fixes live reliability, offload time and broadcast filtering at once. I haven't picked products yet.
-- **Power:** a proper 5 V 2.5 A supply per node. Under-voltage throttles the chip and drops frames; the agent reports it.
-- **Heat:** a heatsink on each Zero. The agent reports temperature and throttling, and the hub warns before arming. *Phase 1:* the nodes peaked at 40–42 °C over 62 min of recording with no throttling. The hub's fan runs from the Pi 5 fan header under stock kernel control (on at 50 °C).
-- **SD cards:** high-endurance cards. The write rate (2 MB/s at 16 Mbps) is easy; hours of sustained writing is what wears consumer cards.
-
-## Options considered
-
-Option A is the recommendation; the others are either fallbacks if Phase 1 disappoints or deliberately out of scope.
-
-| Option | Verdict | Why |
-| --- | --- | --- |
-| A. `rpicam-vid` software sync for takes, MediaMTX for live | **Recommended** | Frame-locked takes using Raspberry Pi's own maintained tooling; MediaMTX is the simplest robust live server. Frame-locked capture is also what any later multi-view or virtual-camera work would need. |
-| B. MediaMTX for both modes, toggling recording via its API | Rejected | One pipeline is simpler, but starts snap to the next keyframe and nothing keeps the cameras frame-locked. |
-| C. NTP plus a scheduled start, no camera sync | Fallback | Aligns the first frame, then the angles drift apart over long takes. |
-| D. Custom Picamera2 agent driving the camera directly | Plan B | More telemetry and control, but more code to own. Only if the CLI route falls short in Phase 1. |
-| E. Pi hub switches and streams to YouTube itself | Out of scope for v1 | Decoding 4–5 1080p feeds, compositing and re-encoding is beyond the hub. The Pi 5 has no hardware H.264 encoder at all. *(2026-12-27: the hub does choose the camera for screens in the room, by passing on one untouched stream; it still decodes nothing.)* |
-| F. Wi-Fi vs wired cameras | Start on Wi-Fi, design for wired | Wi-Fi keeps placement free; wired is a drop-in upgrade with no software change. |
-
-## Risks and mitigations
-
-The top risk is that software sync behaves worse on Zero 2 W over Wi-Fi than the docs suggest; Phase 1 exists to find that out before the rest is built. Likelihoods are my estimates.
-
-| Risk | Likelihood | Impact | Mitigation |
-| --- | --- | --- | --- |
-| Software sync misbehaves on Zero 2 W + Camera Module 3 over Wi-Fi | Medium | High | Measured first in Phase 1; fallback C |
-| Router drops or throttles sync broadcasts | Low–medium | High | Tested in Phase 1; dedicated access point or wired |
-| 2.4 GHz congestion drops live frames | Medium | Medium | Bitrate budget, clean channel, wired upgrade |
-| OS updates change camera behaviour | Medium | Medium | Pin package versions; provision every node from one Ansible playbook |
-| Thermal throttling in long takes | Low–medium | Medium | Heatsinks, telemetry, warning before arming |
-| SD card fills mid-take | Low | High | Hub refuses to arm below a floor and shows time left |
-| Crash or power cut mid-take | Low | Medium | Raw H.264 survives truncated; hub rebuilds the manifest |
-| Files deleted before they're safe | Low | High | Delete only after the hub has verified its copy, or on an explicit delete take |
-
-## Implementation plan
-
-Four phases, each ending in something usable. Phase 1 is a go/no-go on the two riskiest assumptions before most of the code is written.
-
-1. **Phase 1, spike (about half a day, two cameras).** Run `rpicam-vid` software sync on two nodes over Wi-Fi, film a phone stopwatch, and measure the offset at the start and after 60 minutes. Then stream from all nodes at once and measure throughput with `iperf3`.
-   - Gate: under one frame of offset after an hour, and 30 Mbps of combined live traffic without drops (two nodes at 15 Mbps each, standing in for six at 5 Mbps).
-2. **Phase 2, control.** Node agent (Python, systemd), hub API and web UI (REC/STOP, LIVE, status), chrony, mDNS, Ansible provisioning for nodes and hub. You get synced takes on SD and live feeds.
-3. **Phase 3, ingest.** Pull, rewrap with timecode, verify, lazy delete, exFAT swap-drive handling (mount on demand, Eject), optional network share and Mac auto-pull. You get the full loop from the REC button to files ready to edit.
-4. **Phase 4 and after.** Calibration (replaced by setting the picture by eye, 2026-11-28) and focus help, the recording light, phones as cameras, bounce upload and automatic sync, the editor and render, and YouTube upload. What was built is described in the [main README](../README.md); what was dropped is in [release-1.0.md](release-1.0.md).
-
-### Editing
-
-The editor is our own (user decision 2026-11-15). It runs in the browser; the hub stores, cuts and renders. Its inputs all come from the rig: every camera on one clock and timecode, each camera's gaps and rough sections, the synced bounce, beats and movement. The cut is made by hand, or by the smart cut (Gemini listening to the bounce, user 2026-11-28, [ai-cut-plan.md](ai-cut-plan.md); it replaced the rule-based automatic cut), and a shot can have a slow camera move ([camera-moves.md](camera-moves.md)). Besides the YouTube video it makes Instagram stories: a 9:16 slice of the same video, placed per camera (user, 2026-11-24). See [editor-plan.md](editor-plan.md).
-
-One repository:
-
-- `node/`: camnode agent, MediaMTX config template, systemd units
-- `hub/`: control API and UI, editor, ingest and upload workers, chrony config
-- `mac/`: the YouTube sign-in script
-- `deploy/`: Ansible inventory and playbooks
-- `docs/`: runbook for setup, daily use and troubleshooting
+| Option | Why not |
+|---|---|
+| MediaMTX for takes as well as LIVE | Starts snap to the next keyframe, and nothing keeps the cameras in step |
+| A timed start on synced clocks, no camera sync | Each camera runs on its own clock, so the frames slide against each other. Only LIVE saved as a take works without the sync, lined up by frame times |
+| Our own camera program (Picamera2) | More code to own; `rpicam-vid` turned out to be good enough |
+| Setting the sensor to exactly 30 fps | It moves in steps: 30.011 or 29.987, nothing between |
+| Re-encoding at ingest | About an hour of work per camera-hour, for what the render does anyway |
+| HTTPS on the hub | A one-off Chrome setting per device does the job |

@@ -13,7 +13,8 @@ def edit(**changes):
     document = {"range_ns": [1000 * NS, 1100 * NS], "bounce_start_ns": 990 * NS, "dissolve_s": 0.3,
                 "cuts": [{"at_ns": 0, "camera": "cam1"}, {"at_ns": 10 * NS, "camera": "cam2"},
                          {"at_ns": 40 * NS, "camera": "cam3"}, {"at_ns": 90 * NS, "camera": "cam1"}],
-                "title": {"on": True, "text": "Song", "lines": [], "colour": "#ffffff", "start_s": 15.0, "duration_s": 6}}
+                "title": {"on": True, "text": "Song", "lines": [], "colour": "#ffffff", "start_s": 15.0,
+                          "duration_s": 6}}
     document.update(changes)
     return document
 

@@ -9,8 +9,9 @@ Where the slice sits is set per camera (story "framing": {camera: 0..1}, 0 at th
 At a cut the slice glides from one camera's place to the next one's over the dissolve, with
 the dissolve's own curve, so it never jumps while two pictures are mixed (a cut marked
 "story_glide"). Otherwise, by default (user, 2026-11-24: "sometimes you want a dissolve instead
-of a move", then "can it default to the dissolve mode?"), the slice stays where the outgoing camera's is and the incoming picture is shifted sideways so its
-own slice lands there: the two slices cross-fade, and after the dissolve the slice is at the
+of a move", then "can it default to the dissolve mode?"), the slice
+stays where the outgoing camera's is and the incoming picture is shifted sideways so its own
+slice lands there: the two slices cross-fade, and after the dissolve the slice is at the
 incoming camera's place, unshifted (the same picture). The editor's preview
 (static/editor/js/story.js) does the same.
 
@@ -37,8 +38,10 @@ def slice_left(position):
 
 
 def story_range_ns(edit):
-    """[start, end] of the story in ns from the start of the song's range: its own, else
-    30 s from the video's start (trim_ns), shorter if the video is."""
+    """[start, end] of the story in ns from the start of the song's range.
+
+    Its own, else 30 s from the video's start (trim_ns), shorter if the video is.
+    """
     story = edit.get("story") or {}
     if story.get("range_ns"):
         return [int(story["range_ns"][0]), int(story["range_ns"][1])]
@@ -48,15 +51,20 @@ def story_range_ns(edit):
 
 
 def story_edit(edit):
-    """The edit as the story renders it: its range as the video's start and end, no title
-    sequence, no border and logo (both are drawn for the 16:9 frame)."""
+    """The edit as the story renders it.
+
+    Its range as the video's start and end, no title sequence, no border and logo (both are drawn
+    for the 16:9 frame).
+    """
     return dict(edit, trim_ns=story_range_ns(edit), title=None, branding=False)
 
 
 def positions_per_frame(shots, framing, half_dissolve):
     """The slice's left edge (pixels) at every output frame of the story.
-    shots: edit_render.Shot list (first_frame, end_frame, camera_id), in order.
-    framing: {camera: 0..1}; a camera that isn't in it is centred."""
+
+    shots: edit_render.Shot list (first_frame, end_frame, camera_id), in order. framing: {camera:
+    0..1}; a camera that isn't in it is centred.
+    """
     if not shots:
         return []
     left = [slice_left(framing.get(shot.camera_id, CENTRE)) for shot in shots]
@@ -79,8 +87,10 @@ def positions_per_frame(shots, framing, half_dissolve):
 
 
 def dissolve_shift(shots, framing, incoming_index):
-    """How far (pixels, even for 4:2:0) to shift the incoming picture at a dissolve cut so its
-    slice lands on the outgoing camera's; 0 for a gliding cut."""
+    """How far (pixels, even for 4:2:0) to shift the incoming picture at a dissolve cut.
+
+    So that its slice lands on the outgoing camera's; 0 for a gliding cut.
+    """
     incoming = shots[incoming_index]
     if incoming_index == 0 or not incoming.story_dissolve:
         return 0
@@ -91,8 +101,10 @@ def dissolve_shift(shots, framing, incoming_index):
 
 
 def shift_picture(picture, shift, width=SOURCE_WIDTH, height=SOURCE_HEIGHT):
-    """A yuv420p frame (flat uint8 array) moved `shift` pixels to the right (left if negative),
-    the edge column repeated into the gap. `shift` is even, so the chroma moves half as far."""
+    """A yuv420p frame (flat uint8 array) moved `shift` pixels to the right (left if negative).
+
+    The edge column is repeated into the gap. `shift` is even, so the chroma moves half as far.
+    """
     if not shift:
         return picture
     out = np.empty_like(picture)
@@ -124,8 +136,10 @@ def runs(positions):
 
 
 def x_expression(positions):
-    """crop's x as an expression of the frame number n: one term per run, so it's short
-    between cuts and a few terms per dissolve."""
+    """crop's x as an expression of the frame number n.
+
+    One term per run, so it's short between cuts and a few terms per dissolve.
+    """
     terms = ["%d*between(n,%d,%d)" % (x, first, last) for first, last, x in runs(positions) if x]
     return "+".join(terms) or "0"
 
@@ -146,10 +160,12 @@ class StoryRenderer(edit_render.EditRenderer):
         self.positions = positions_per_frame(self.shots, self.framing, self.half_dissolve)
 
     def dissolve(self, outgoing, incoming, mix, incoming_index):
+        """One frame of a dissolve, with the incoming picture shifted so that the two slices line up."""
         shift = dissolve_shift(self.shots, self.framing, incoming_index)
         return super().dissolve(outgoing, shift_picture(incoming, shift), mix, incoming_index)
 
     def encoder_command(self, out_path):
+        """The encoder's command: the 9:16 slice cut out last, no title, the sound faded in and out."""
         return edit_render.encoder_command(self.bounce, self.audio_start_s(), self.total_frames, out_path,
                                            self.effects, self.work_dir, downbeats_s=self.downbeats_s,
                                            title=None, fonts_dir=self.fonts_dir,

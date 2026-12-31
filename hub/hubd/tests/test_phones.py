@@ -1,3 +1,4 @@
+"""Phones as cameras (phones.py): polls, uploads in pieces, finishing and rejoining."""
 import io
 import json
 import os
@@ -50,12 +51,14 @@ class PhonesTest(unittest.TestCase):
 
     def test_how_far_a_recording_kept_on_the_phone_has_come(self):
         take = "20261116-100000"
-        self.ph.finish(take, "phone-aaaa", {"clock": clock_samples(), "chunks": 4})      # recorded on air: nothing sent yet
+        # recorded on air: nothing sent yet
+        self.ph.finish(take, "phone-aaaa", {"clock": clock_samples(), "chunks": 4})
         self.poll(state="live", on_air=True)
         self.assertEqual(self.ph.sending(take, "phone-aaaa"), {"sent": 0, "stuck": False, "held": True, "lost": False})
         chunks(self.ph, take, "phone-aaaa", n=3)
         self.poll()
-        self.assertEqual(self.ph.sending(take, "phone-aaaa"), {"sent": 75, "stuck": False, "held": False, "lost": False})
+        self.assertEqual(self.ph.sending(take, "phone-aaaa"),
+                         {"sent": 75, "stuck": False, "held": False, "lost": False})
         self.poll(leftovers_checked=True, sending={"left": 1, "total": 4})
         self.assertFalse(self.ph.sending(take, "phone-aaaa")["lost"])
         self.poll(leftovers_checked=True, sending=None)
@@ -98,18 +101,23 @@ class PhonesTest(unittest.TestCase):
         self.assertEqual(man["missing_chunks"], [1])
         self.assertEqual(self.ph.have("20261116-100000", "phone1"), {"have": [0, 2], "complete": False})
         chunks(self.ph, "20261116-100000", "phone1", n=3)                    # the phone resends
-        self.assertTrue(self.ph.finish("20261116-100000", "phone1", {"clock": clock_samples(), "chunks": 3})["complete"])
+        self.assertTrue(self.ph.finish("20261116-100000", "phone1",
+                                       {"clock": clock_samples(), "chunks": 3})["complete"])
 
     def test_pieces_the_phone_lost_dont_hold_the_take_back(self):
-        """A phone that couldn't read pieces back (Chrome's blob storage ran out, 2026-12-07) finishes
-        without them: the take is complete, the hole is a gap in the frame times."""
+        """A phone that couldn't read pieces back finishes without them.
+
+        (Chrome's blob storage ran out, 2026-12-07) The take is complete, the hole is a gap in the
+        frame times.
+        """
         chunks(self.ph, "20261116-100000", "phone1", n=4)
         cdir = os.path.join(self.ph.take_dir("20261116-100000", "phone1"), "chunks")
         for n in ("000001.json", "000001.h264", "000003.json", "000003.h264"):
             os.remove(os.path.join(cdir, n))
         man = self.ph.finish("20261116-100000", "phone1", {"clock": clock_samples(), "chunks": 4, "lost": [1]})
         self.assertEqual((man["complete"], man["missing_chunks"]), (False, [3]))   # 3 isn't given up: still wanted
-        man = self.ph.finish("20261116-100000", "phone1", {"clock": clock_samples(), "chunks": 4, "lost": [1, 3, "x", -1, True]})
+        man = self.ph.finish("20261116-100000", "phone1", {"clock": clock_samples(), "chunks": 4,
+                                                           "lost": [1, 3, "x", -1, True]})
         self.assertEqual((man["complete"], man["chunks"], man["lost_chunks"]), (True, 2, [1, 3]))
         self.assertEqual((man["frames"], man["dropped_frames"]), (120, 60))        # chunk 1's 60 frames are a gap
 
@@ -214,7 +222,7 @@ class PhonesTest(unittest.TestCase):
         self.poll(page="pageBBBBBBBB")                                       # the reloaded page takes over at once
 
     def test_phones_are_never_asked_for_the_card(self):
-        """Phones keep their automatic colour (docs/colour-plan.md): no picture mode, no card."""
+        """Phones keep their automatic colour (docs/colour.md): no picture mode, no card."""
         self.poll(state="ready")
         snap = self.ph.snapshot(free_gb=100)["phone-aaaa"]
         self.assertNotIn("picture", snap)
@@ -224,7 +232,8 @@ class PhonesTest(unittest.TestCase):
         self.poll(charging=False, battery=30, visible="hidden", rtt_ms=90, storage_free_gb=2)
         p = self.ph.snapshot(free_gb=3.0)["phone-aaaa"]["problems"]
         text = " | ".join(p)
-        for want in ("phone-aaaa not charging", "not in front", "Wi-Fi slow", "hub has room for 0.4 h", "phone storage low"):
+        for want in ("phone-aaaa not charging", "not in front", "Wi-Fi slow", "hub has room for 0.4 h",
+                     "phone storage low"):
             self.assertIn(want, text)
         self.ph.given_name = lambda name: "Left wide"
         self.assertIn("Left wide not charging", " | ".join(self.ph.snapshot(free_gb=3.0)["phone-aaaa"]["problems"]))
@@ -258,7 +267,8 @@ class HubPhonesTest(unittest.TestCase):
         self.assertEqual((cmd["action"], cmd["take_id"]), ("rec", take["take_id"]))
         summary = self.hub.stop()
         self.assertEqual(summary["phones"], ["phone-0001"])
-        self.assertEqual(self.hub.phone_poll(dict(body, state="recording", take=take["take_id"], done_cmd=cmd["id"]))["cmd"]["action"], "stop")
+        self.assertEqual(self.hub.phone_poll(dict(body, state="recording", take=take["take_id"],
+                                                  done_cmd=cmd["id"]))["cmd"]["action"], "stop")
         self.assertIn("phone-0001", self.hub.snapshot()["phones"])
         # take list: uploading until the phone finishes, then frames
         cams = self.hub.ingest_state()["takes"][take["take_id"]]["recorded"]["cameras"]

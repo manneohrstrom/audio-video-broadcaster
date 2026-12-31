@@ -1,4 +1,6 @@
-"""The editor's render over awkward footage (2026-11-17): cameras that start late or stop
+"""The render over awkward footage: gaps, late starts and a phone.
+
+The editor's render over awkward footage (2026-11-17): cameras that start late or stop
 early, dropped frames, a phone. Every output frame is checked against the hub-clock time
 it should show: in sync (within a frame), held across dropped frames, black where the
 camera wasn't recording (as in the editor's preview). Takes about 7 s (one 1080p render).
@@ -66,7 +68,8 @@ def make_camera(camera_id, number, kind, first_s, length_s, fps, drops):
     mkv = os.path.join(WORK, camera_id + ".mkv")
     encoder = subprocess.Popen(
         ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "gray", "-s", "%dx%d" % (W, H),
-         "-framerate", "30", "-i", "-", "-vf", "settb=1/90000,setpts='(%s)/(%r*TB)'" % (index_expr, fps), "-fps_mode", "passthrough",
+         "-framerate", "30", "-i", "-", "-vf", "settb=1/90000,setpts='(%s)/(%r*TB)'" % (index_expr, fps), "-fps_mode",
+         "passthrough",
          "-c:v", "libx264", "-preset", "ultrafast", "-crf", "8", "-pix_fmt", "yuv420p", "-g", "15", mkv],
         stdin=subprocess.PIPE)
     for index in kept:
@@ -84,7 +87,8 @@ def make_camera(camera_id, number, kind, first_s, length_s, fps, drops):
                 "sync_role": "server" if camera_id == "cam1" else "client", "label": camera_id}
     if kind == "phone":
         manifest.update(source="phone", fps_measured=fps)
-    rough = [{"start_wallclock_ns": T0 + int((first_s + a - 1) * NS), "end_wallclock_ns": T0 + int((first_s + b + 1) * NS)}
+    rough = [{"start_wallclock_ns": T0 + int((first_s + a - 1) * NS), "end_wallclock_ns": T0
+              + int((first_s + b + 1) * NS)}
              for a, b in drops]
     return manifest, {"rough": rough, "timing": "real"}, times
 
@@ -114,7 +118,8 @@ def render_and_read():
             camera_id, number, kind, first_s, length_s, fps, drops)
     take_doc = {"take_id": "20261114-202934", "manifests": manifests, "cameras": states}
     bounce = os.path.join(WORK, "bounce.wav")
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=440:d=30", "-ar", "48000", bounce], check=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=440:d=30", "-ar", "48000", bounce],
+                   check=True)
     edit = {"range_ns": list(RANGE), "bounce_start_ns": T0, "dissolve_s": DISSOLVE_S, "look": None,
             "cuts": [{"at_ns": int(s * NS), "camera": c} for s, c in CUTS_S]}
     with open(os.path.join(REPO, "hub/hubd/static/editor/looks.json")) as f:
@@ -129,7 +134,8 @@ def check(frames, times, total):
     numbers = {c[0]: c[1] for c in CAMERAS}
     spans = {c[0]: (min(times[c[0]].values()), max(times[c[0]].values())) for c in CAMERAS}
     cut_frames = [round(s * 30) for s, _ in CUTS_S]
-    problems, counts = [], {"in sync": 0, "black (not recording)": 0, "held (dropped frames)": 0, "dissolve (skipped)": 0}
+    problems, counts = [], {"in sync": 0, "black (not recording)": 0, "held (dropped frames)": 0,
+                            "dissolve (skipped)": 0}
     for k, got in enumerate(frames):
         if any(abs(k - c) <= 5 for c in cut_frames[1:]):
             counts["dissolve (skipped)"] += 1

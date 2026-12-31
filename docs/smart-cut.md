@@ -1,23 +1,10 @@
-# AI cut plan ("Smart cut" on screen)
+# The smart cut
 
-User decisions (2026-11-28). On screen it is the **Smart cut**, with no star or other "AI"
-sign (user: the kids hate the notion of AI); in the code and the API it stays `ai_cut`. The AI agent was dropped at 1.0 (`docs/release-1.0.md`); the
-user asked for it again in this form after a manual test in AI Studio ("it looks pretty
-good"). The user judges the cuts; this plan gives them the building blocks to tune the
-model, its cost and the prompts themselves.
+Gemini listens to the mix and cuts the song. You press the button; nothing runs by itself. On screen it's the **Smart cut**, with no "AI" in sight (the kids hate the notion of it); in the code and the API it's `ai_cut`.
 
-## What it is
-
-- **Smart cut** is a button in the editor's Cut step. Gemini listens to the song's bounce and
-  gets a description of what each camera shows (no video). It sends back a list of
-  decisions: which camera from when, and why. The hub places each cut on a bar and checks it.
-- **Nothing is automatic any more** (user: "all triggered by user action"). A song opened for
-  the first time starts with one cut: the first Pi camera for the whole song. The rule-based
-  cut (`auto_cut.py`: beats, movement, the wide camera) and the quick mix's cut as a starting
-  point are removed. Cutting by hand stays as it is.
-- **Gemini through AI Studio**, the user's API key (`ai_studio_key` in the repo folder on the
-  Mac, in `.gitignore`, copied to the hub by Ansible like the YouTube login; never in git).
-  The hub makes the calls: the bounce, the beats and the edits are there.
+- Gemini gets the mix and a description of what each camera shows. It gets no pictures. It sends back a list of decisions: which camera from when, and why. The hub places each cut on a bar and checks it.
+- It runs through Google AI Studio with your own key: `ai_studio_key` in the repo folder on the Mac (in `.gitignore`), copied to the hub by the deploy. The hub makes the calls.
+- It makes the main video's cut only: no story, no look, no colour.
 
 ## Two steps per run
 
@@ -26,7 +13,7 @@ model, its cost and the prompts themselves.
    something out of their usual role, and moments worth a camera.
 2. **Edit** (same conversation): from the listening and the camera table, the cuts:
    `{time_s, land, camera, why, move, strength}` in time order, and a short summary. `move` is the shot's
-   camera move (`none`, `in`, `out`, `left`, `right`; 2026-11-28, `docs/camera-moves.md`).
+   [camera move](editor.md#camera-moves) (`none`, `in`, `out`, `left`, `right`).
 
 Both answers are JSON, enforced by Gemini's structured output (`responseJsonSchema`).
 The listening is reused when the bounce, the model, its settings and the listen prompt are
@@ -34,8 +21,7 @@ unchanged, so tuning the edit prompt re-runs only step 2.
 
 ## Prompts
 
-Three layers (user decision 2026-12-25: "a great editor that can listen and cut", and per cut "the
-actual note to the editor just like you were working with a real life editor"):
+Three layers, like working with a real editor:
 
 - **The editor** (the directions, in the settings; the user's to change): how to listen, and what good
   cutting is in any style. No style of its own: it must cut for energy, for fluidity or for a chill mood alike.
@@ -68,8 +54,7 @@ The note ("cut it like a film editor would", "relaxed, long shots, hardly any mo
 edit prompt after the direction, under "THE NOTE FOR THIS CUT:", before the fixed part.
 
 The settings show the full prompts as they will be sent (a preview), the fixed parts and the
-schemas, each with a copy button, and reset to the default (until 2026-12-25 the prompts from
-the manual test). For trying it by hand (user, 2026-11-28): the bounce exactly as sent (mono
+schemas, each with a copy button, and reset to the default. For trying it by hand: the bounce exactly as sent (mono
 MP3) can be downloaded, and every run's details show both prompts, the settings and schema sent
 with each, the raw answers, tokens, cost and what the hub changed, with the whole run as JSON.
 
@@ -92,11 +77,11 @@ Every camera, Pi or phone, gets the same setting with the same API and UI:
 - **Note:** free text ("from the back", "bass not very visible").
 
 Set on the hub page (the camera's current role), copied into each take at REC (the take
-record, `camera_tags`), and adjustable for one take in the editor (its AI cut settings,
-Cameras). Takes recorded before this use the camera's current tags. `{{cameras}}` is built
+record, `camera_tags`), and adjustable for one take in the editor (Smart cut settings,
+Cameras; roles can be copied from one take to another). Takes recorded before this use the camera's current tags. `{{cameras}}` is built
 from the take's tags, the camera's name and its mount (fixed, tripod, handheld).
-The instruments to pick from are a list kept on the hub, not in the config (user: who comes in
-changes from take to take): it starts with standard names, and "+ instrument" adds one (a
+The instruments to pick from are a list kept on the hub, not in the config, because who comes in
+changes from take to take: it starts with standard names, and "+ instrument" adds one (a
 cello), for every camera. Standard names help the cut; an unusual one only makes it less good.
 
 ## Placing the cuts (the hub, after step 2)
@@ -108,15 +93,13 @@ cello), for every camera. Standard names help the cut; an unusual one only makes
 - A shot never sits on a camera without a picture ("Cameras with gaps", below). Dropped frames
   in a shot are tolerated, as everywhere, and said in the note.
 - A cut before the video starts opens it (the last such one). Cuts after the song's end, to
-  unknown cameras, or less than 1 s after the previous one are left out (Gemini 3 Flash went
-  on cutting past the end of a 12-minute song in the first test: the edit prompt now says
-  where the video starts and ends).
+  unknown cameras, or less than 1 s after the previous one are left out (one model
+  went on cutting past the end of the song, so the prompt says where the video starts and ends).
 - Every change the hub makes is kept on the cut (`note`), next to the model's `reason`.
 
 ## Cameras with gaps
 
-Added 2026-12-25 (user: "handle phones that have gaps more effectively"). `hub/hubd/footage.py`
-tells two kinds apart; in the takes of 2026-12-07 every gap was under 0.3 s or over 270 s:
+`hub/hubd/footage.py` tells two kinds of gap apart:
 
 - **Dropped frames:** a slight stutter, tolerated and marked (rough sections), as before.
 - **A hole** (1 s or more without a frame): the camera stopped. A phone that stops and sends one
@@ -133,7 +116,7 @@ tells two kinds apart; in the takes of 2026-12-07 every gap was under 0.3 s or o
 
 ## Runs, cost and errors
 
-- Every run is kept on the hub's SD card (`<state>/ai_cut/<take>/<song>/<run>.json`): the
+- Every run is kept on the hub's SD card (`<state>/ai_cut/runs/<take>/<song>/<run id>.json`): the
   settings, both prompts as sent, Gemini's raw answers, tokens per call, the cost, the
   listening, the cuts and the hub's changes, the time taken, or the error.
 - **Cost:** Gemini reports the tokens; the hub prices them with `ai_prices.json` (per model:
@@ -149,8 +132,7 @@ tells two kinds apart; in the takes of 2026-12-07 every gap was under 0.3 s or o
 
 ## The editor
 
-- **AI cut** and a settings key next to it, above the timeline in the Cut step (next to
-  Zoom). Pressing AI cut shows the estimate and the steps as they run (preparing the
+- **Smart cut** and a settings key next to it, above the timeline in the Cut step. Pressing it shows the estimate and the steps as they run (preparing the
   bounce, uploading it, listening, editing, placing the cuts), then the cost.
 - The result replaces the song's cut through the edit history: Undo brings back the cut from
   before. Opening the song never runs anything; the cut is saved like any other.
@@ -162,14 +144,3 @@ tells two kinds apart; in the takes of 2026-12-07 every gap was under 0.3 s or o
   bad edit.
 - **Runs:** the song's runs with time, model, cost and number of cuts; any run's cut can be
   used again.
-
-## Order of work
-
-1. Camera tags: store, API, hub page, take copy at REC, per-take copy in the editor.
-2. The first camera for a new song; the rule-based cut removed.
-3. On the hub: the Gemini client (standard library), the AI cut job (prompts, the two calls,
-   placing, cost, runs), the API, the key deployed.
-4. The editor: the button, settings, progress, reasons, Music lane, runs.
-
-Not in it: the vertical story (the AI cut makes the main video's cut only), sending
-pictures or video to the model, colour or look decisions.

@@ -25,6 +25,7 @@ export function fmtEta(seconds) {
   return minutes < 60 ? `about ${minutes} min` : `about ${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
 
+/** "1.2 GB" or "35 MB" */
 export function fmtBytes(bytes) {
   return bytes >= 1e9 ? (bytes / 1e9).toFixed(1) + " GB" : Math.max(1, Math.round(bytes / 1e6)) + " MB";
 }

@@ -19,6 +19,8 @@ CAMERA_METRICS = ("temp_c", "wifi_dbm", "wifi_mbps", "free_gb", "load")
 
 
 class HealthHistory:
+    """The last hours of the hub's and the cameras' measurements, for the monitor's graphs."""
+
     def __init__(self, clock=time.monotonic):
         self.clock = clock
         self.lock = threading.Lock()
@@ -36,12 +38,14 @@ class HealthHistory:
             for name, points in self.hub.items():
                 points.append((hub_health or {}).get(name))
             for camera, status in camera_statuses.items():
-                series = self.cameras.setdefault(camera, {name: collections.deque(maxlen=POINTS) for name in CAMERA_METRICS})
+                series = self.cameras.setdefault(camera, {name: collections.deque(maxlen=POINTS)
+                                                          for name in CAMERA_METRICS})
                 for name, points in series.items():
                     points.append((status or {}).get(name))          # None while offline: a gap in the line
         return True
 
     def as_dict(self):
+        """Everything kept so far, as the monitor reads it."""
         with self.lock:
             return {"interval_s": SAMPLE_S, "points": POINTS,
                     "hub": {name: list(points) for name, points in self.hub.items()},

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""hubd: studio hub control service (Phase 2).
+"""hubd: studio hub control service.
 
 Polls every camnode, runs REC/STOP/LIVE across the rig, serves the web UI.
 Standard library only. Config: /etc/hubd/config.json (rendered by Ansible).
@@ -66,7 +66,7 @@ DEFAULT_CONFIG = {
     "youtube_spool_dir": "/var/lib/hubd/youtube/uploads",
     "drive_mount": "/mnt/studio",       # hub-ingest owns mounting; hubd only reads
     "static_dir": os.path.join(HERE, "static"),
-    # Phones' picture (docs/colour-plan.md, user 2026-11-28): their own automatic white balance
+    # Phones' picture (docs/colour.md, user 2026-11-28): their own automatic white balance
     # and continuous autofocus; a tripod phone locks its exposure for each take at this shutter,
     # the Pis' (Ansible gives it cam_shutter_us). The phone page does the rest.
     "phone_shutter_us": 30000,
@@ -76,7 +76,7 @@ DEFAULT_CONFIG = {
     "ai_prices_path": os.path.join(HERE, "ai_prices.json"),
     # Phone notifications (notify.py): the ntfy topic, deployed from ntfy_topic on the Mac.
     "ntfy_topic_path": notify.DEFAULT_TOPIC_PATH,
-    # Phone cameras (docs/phone-plan.md): footage staged here during a take.
+    # Phone cameras (docs/design.md, "Phones as cameras"): footage staged here during a take.
     "phones_dir": None,                 # default: <state_dir>/phones
     # Fixed capture->page delay per phone model (ms), subtracted from first-frame times.
     # Spike 2026-11-15 on a Pixel 3: ~40 ms. One tested phone stands for all.
@@ -106,9 +106,9 @@ DEFAULT_CONFIG = {
     # measured rates take over after a minute.
     "budget": {"hub_reserve_gb": 15.0, "node_reserve_gb": 1.0, "pi_mbps": 10.0, "phone_mbps": 15.0,
                "warn_s": 300, "min_rec_s": 120, "auto_stop": True, "drive_reserve_gb": 0.5},
-    # Recording light (lamp.py, Phase 4 C1). type null = no bulb. See lamp.DEFAULT_LAMP.
+    # Recording light (lamp.py). type null = no bulb. See lamp.DEFAULT_LAMP.
     "lamp": {"type": None},
-    # Bounce uploads and the hub mic recording (audio.py, scratch.py; Phase 4 Track A),
+    # Bounce uploads and the hub mic recording (audio.py, scratch.py),
     # staged here per take and copied to the drive by hub-ingest. Default <state_dir>/audio.
     "audio_dir": None,
     "scratch": {},          # see scratch.DEFAULT_SCRATCH; device null = first USB mic
@@ -143,7 +143,9 @@ def memory_mb(meminfo="/proc/meminfo"):
 
 def hub_health(state_dir, sysfs="/sys", vcgencmd="vcgencmd", meminfo="/proc/meminfo"):
     """The hub's own temperature, fan, clock, throttling, load, memory, swap and SD space.
-    Every field is None if its source is missing (e.g. not on a Pi)."""
+
+    Every field is None if its source is missing (e.g. not on a Pi).
+    """
     t = _read(os.path.join(sysfs, "class/thermal/thermal_zone0/temp"), int)
     fan = None
     for h in glob.glob(os.path.join(sysfs, "class/hwmon/hwmon*")):
@@ -167,6 +169,7 @@ def hub_health(state_dir, sysfs="/sys", vcgencmd="vcgencmd", meminfo="/proc/memi
 
 
 def load_config(path):
+    """The defaults with the config file's values over them."""
     cfg = json.loads(json.dumps(DEFAULT_CONFIG))
     if path and os.path.exists(path):
         with open(path) as f:
@@ -189,10 +192,12 @@ class HttpNodes:
         return "http://%s.local:%d%s" % (node, self.port, path)
 
     def get(self, node, path, timeout=1.5):
+        """GET from a camera's camnode; returns its JSON."""
         with urllib.request.urlopen(self._url(node, path), timeout=timeout) as r:
             return json.load(r)
 
     def post(self, node, path, body=None, timeout=10, raw=False):
+        """POST to a camera's camnode; returns its JSON, or the bytes with raw."""
         req = urllib.request.Request(self._url(node, path), method="POST",
                                      data=json.dumps(body or {}).encode(),
                                      headers={"Content-Type": "application/json"})
@@ -230,10 +235,14 @@ HttpNodes.still = _still
 
 
 class NodeError(Exception):
+    """A camera refused a request or couldn't do it."""
+
     pass
 
 
 class Refused(Exception):
+    """REC, STOP or LIVE can't go ahead; carries the problems to show."""
+
     def __init__(self, reasons):
         super().__init__("; ".join(reasons))
         self.reasons = reasons
@@ -245,10 +254,12 @@ def log(msg):
 
 
 def arm_problems(name, st, checks, still_is_idle=False):
-    """Reasons a node may not start a take. st is its last /status or None.
-    still_is_idle: a still being taken ("snapshot": the cameras view, every 5 s while it is
-    open) is no problem. True for the status the page shows (it made
-    the cards grow and shrink); REC itself stays strict, after waiting for stills to end."""
+    """Reasons a node may not start a take.
+
+    st is its last /status or None. still_is_idle: a still being taken ("snapshot": the cameras
+    view, every 5 s while it is open) is no problem. True for the status the page shows (it made the
+    cards grow and shrink); REC itself stays strict, after waiting for stills to end.
+    """
     if st is None:
         return ["%s offline" % name]
     p = []
@@ -274,7 +285,10 @@ def arm_problems(name, st, checks, still_is_idle=False):
 
 
 def sync_warnings(diffs, limit_us):
-    """diffs: {camera: sync_difference_us}. Human-readable warnings for bad starts."""
+    """Warnings in words for cameras that started badly synced.
+
+    diffs: {camera: sync_difference_us}.
+    """
     out = []
     for n, d in sorted(diffs.items()):
         if d is not None and abs(d) > limit_us:
@@ -284,16 +298,21 @@ def sync_warnings(diffs, limit_us):
 
 
 def exit_ok(c):
-    """A camera's exit is fine: code 0, or the known rpicam exit crash (SIGABRT,
-    "malloc_consolidate") after every file was written (the PTS file came out complete)."""
+    """Was the camera's exit fine?
+
+    Code 0, or the known rpicam exit crash (SIGABRT, "malloc_consolidate") after every file was
+    written (the PTS file came out complete).
+    """
     return c.get("exit_code") in (0, None) or (c.get("exit_code") in (-6, 134) and c.get("pts_source") == "save-pts")
 
 
 def drive_view(takes, index):
-    """Fit the take list to the STUDIO drive (stick-db-plan S3, user decisions 2026-11-17).
-    Takes ingested to another drive are taken out and counted ("3 takes on another
-    drive"). While the indexed drive is out, its takes stay listed, marked drive_absent
-    (greyed: no playback, no editing). Takes still in flight are always listed."""
+    """Fit the take list to the STUDIO drive (user decisions 2026-11-17).
+
+    Takes ingested to another drive are taken out and counted ("3 takes on another drive"). While
+    the indexed drive is out, its takes stay listed, marked drive_absent (greyed: no playback, no
+    editing). Takes still in flight are always listed.
+    """
     drive_id = index.get("drive_id")
     if not drive_id:
         return {"drive_id": None, "present": None, "other_drive_takes": 0}
@@ -310,6 +329,7 @@ def drive_view(takes, index):
 
 
 def take_summary(take_id, manifests, errors, limit_us=1000):
+    """What the page says about a finished take, from the cameras' manifests."""
     cams = {}
     wcs = []
     for name, m in sorted(manifests.items()):
@@ -333,17 +353,19 @@ def take_summary(take_id, manifests, errors, limit_us=1000):
     }
 
 
-
 ACTIVE_JOB = ("queued", "rendering", "paused", "checking", "writing", "syncing")
 UNREAD_NOTE = "the hub starts it after its current step"
 
 
 def unread_ingest_jobs(cfg):
-    """Render and sync requests still waiting in hub-ingest's commands folder (it reads them
+    """Render and sync requests hub-ingest hasn't read yet, as queued jobs.
+
+    Render and sync requests still waiting in hub-ingest's commands folder (it reads them
     only between its steps, so during a long render a new request waits there unseen), as
     queued jobs keyed the way hub-ingest keys them in state.json:
-    {"renders": {"<take>/<song>:edit|story:<checkpoint>" or "<take>/<song>/v<N>": job},
-     "syncs": {"<take>/<song>/v<N>": job}}."""
+    {"renders": {"<take>/<song>:edit|story:<checkpoint>": job},
+     "syncs": {"<take>/<song>/v<N>": job}}.
+    """
     out = {"renders": {}, "syncs": {}}
     folder = os.path.join(cfg["ingest_dir"], "commands")
     try:
@@ -363,17 +385,19 @@ def unread_ingest_jobs(cfg):
         take, song, version = request.get("take"), request.get("song"), request.get("version")
         if not (isinstance(take, str) and isinstance(song, str) and isinstance(version, int)):
             continue
-        kind = request.get("kind") if request.get("kind") in ("edit", "story") else None
+        kind = request.get("kind")
         if cmd == "sync":
             key, group = "%s/%s/v%d" % (take, song, version), "syncs"
+        elif kind not in ("edit", "story"):
+            continue
         else:
-            key, group = ("%s/%s:%s" % (take, song, kind) if kind else "%s/%s/v%d" % (take, song, version)), "renders"
-            if kind and request.get("checkpoint"):
+            key, group = "%s/%s:%s" % (take, song, kind), "renders"
+            if request.get("checkpoint"):
                 key += ":" + str(request["checkpoint"])
         if key in out[group]:
             continue                          # asked twice: ingest takes the first
         out[group][key] = {"take": take, "song": song, "version": version, "status": "queued",
-                           "kind": kind or "quick", "checkpoint": request.get("checkpoint") if kind else None,
+                           "kind": kind, "checkpoint": request.get("checkpoint"),
                            "queued_at": queued_at, "status_note": UNREAD_NOTE, "progress": None, "error": None,
                            "youtube": kind == "edit" and request.get("youtube") is True,
                            "youtube_channel": request.get("youtube_channel") if kind == "edit" else None}
@@ -381,8 +405,11 @@ def unread_ingest_jobs(cfg):
 
 
 def with_unread_jobs(jobs, unread):
-    """hub-ingest's jobs with the requests it hasn't read yet: an unread request shows as
-    queued unless ingest already has that job running or queued (it then ignores the request)."""
+    """hub-ingest's jobs with the requests it hasn't read yet.
+
+    An unread request shows as queued unless ingest already has that job running or queued (it then
+    ignores the request).
+    """
     merged = dict(jobs)
     for key, job in unread.items():
         if (merged.get(key) or {}).get("status") not in ACTIVE_JOB:
@@ -398,8 +425,10 @@ def song_jobs(jobs, take, song, kind):
 
 
 def shown_job(jobs):
-    """The one to show of these: the one being made, else the next in the queue, else the
-    newest finished or failed one. None without any."""
+    """The one job to show of these, or None without any.
+
+    The one being made, else the next in the queue, else the newest finished or failed one.
+    """
     running = [job for job in jobs if job.get("status") in ACTIVE_JOB and job["status"] != "queued"]
     queued = [job for job in jobs if job.get("status") == "queued"]
     ended = sorted((job for job in jobs if job.get("status") not in ACTIVE_JOB),
@@ -408,6 +437,8 @@ def shown_job(jobs):
 
 
 class Hub:
+    """The rig as one thing: the cameras' state, REC, STOP and LIVE, and what the pages ask for."""
+
     def __init__(self, cfg, nodes=None, clock=time.time, sleep=time.sleep, mic=None):
         self.cfg = cfg
         self.nodes = nodes or HttpNodes(cfg["node_port"])
@@ -434,7 +465,7 @@ class Hub:
         self.nodes_live, self.relive_at = None, {}
         self.record_too = live_record.Switch(os.path.join(cfg["state_dir"], "live_record.json"))
         self.names = names.Names(os.path.join(cfg["state_dir"], "names.json"))   # user's names: cameras, takes
-        # What each camera shows (docs/ai-cut-plan.md): current ones, and per take.
+        # What each camera shows (docs/smart-cut.md): current ones, and per take.
         self.tags = camera_tags.CameraTags(os.path.join(cfg["state_dir"], "camera_tags.json"))
         self.budget = budget.limits(None, 0, {}, {})
         self.relay = relay.Relay(cfg)
@@ -464,7 +495,7 @@ class Hub:
         adir = cfg.get("audio_dir") or os.path.join(cfg["state_dir"], "audio")
         self.audio = audio.Audio(adir, takes=self.take_ids, busy=self.rig_busy, log=log)
         self.history = health_history.HealthHistory()           # the page's sparklines
-        # The editor (docs/editor-plan.md, M-E3): one song version at a time.
+        # The editor (docs/editor.md): one song version at a time.
         self.editor = editor_projects.EditorProjects(
             self.audio, read_take_document=self.read_take_document,
             edits_dir=os.path.join(cfg["state_dir"], "edits"),
@@ -473,19 +504,22 @@ class Hub:
             proxies_dir=os.path.join(cfg["state_dir"], "proxies"),
             request_thumbnails=lambda take_id: self.ingest_command("thumbs", take=take_id),
             read_drive_edit=self.read_drive_edit, sync_job=self.sync_job, names=self.names, tags=self.tags)
-        self.checkpoints = checkpoints.Checkpoints(os.path.join(cfg["state_dir"], "checkpoints"), self.editor, clock=clock)
+        self.checkpoints = checkpoints.Checkpoints(os.path.join(cfg["state_dir"], "checkpoints"), self.editor,
+                                                   clock=clock)
         self.scratch = mic or scratch.Scratch(cfg.get("scratch"), adir, log)
-        # The AI cut (docs/ai-cut-plan.md): only when the user presses the editor's AI cut.
+        # The AI cut (docs/smart-cut.md): only when the user presses the editor's AI cut.
         self.notifier = notify.from_config(cfg)
         self.ai_cut = ai_cut.AiCut(cfg["state_dir"], gemini.Gemini(cfg["ai_key_path"]), self.editor,
                                    cfg["ai_prices_path"], clock=clock, notifier=self.notifier)
 
     @property
     def state(self):
+        """idle, starting, recording or stopping."""
         return self._state
 
     @state.setter
     def state(self, value):
+        """idle, starting, recording or stopping."""
         self._state = value
         self.gen += 1
         if getattr(self, "lamp", None):
@@ -493,10 +527,12 @@ class Hub:
 
     # -- polling
     def poll_once(self):
-        """Fetch every node's /status. If REC/STOP changed the rig state while
-        the fetch was in flight, the answers are stale (e.g. "recording" read
-        just before a STOP finished) and are dropped: storing them would make
-        _adopt take over a take that has already ended."""
+        """Fetch every node's /status.
+
+        If REC/STOP changed the rig state while the fetch was in flight, the answers are stale (e.g.
+        "recording" read just before a STOP finished) and are dropped: storing them would make
+        _adopt take over a take that has already ended.
+        """
         with self.lock:
             gen = self.gen
 
@@ -517,8 +553,11 @@ class Hub:
             self._adopt()
 
     def _record(self, n, st):
-        """Store one poll answer. A missed answer keeps the last good status until
-        offline_after_misses polls in a row have failed. Changes are logged."""
+        """Store one poll answer.
+
+        A missed answer keeps the last good status until offline_after_misses polls in a row have
+        failed. Changes are logged.
+        """
         if st is not None:
             if self.status[n] is None or self.misses[n]:
                 log("%s online%s" % (n, " again after %d missed polls" % self.misses[n] if self.misses[n] else ""))
@@ -563,6 +602,7 @@ class Hub:
         return recorded | set(self.read_ingest_file().get("takes") or {})
 
     def read_ingest_file(self):
+        """hub-ingest's state.json, or {} when it can't be read."""
         try:
             with open(os.path.join(self.cfg["ingest_dir"], "state.json")) as f:
                 return json.load(f)
@@ -587,6 +627,7 @@ class Hub:
         return rig, lamp.read_ingest_state(os.path.join(self.cfg["ingest_dir"], "state.json"))
 
     def poll_forever(self, stop):
+        """Look at the cameras, the hub and what is on air, over and over, until stop is set."""
         while not stop.is_set():
             t = time.monotonic()
             self.poll_once()
@@ -600,6 +641,7 @@ class Hub:
             stop.wait(max(0.1, self.cfg["poll_s"] - (time.monotonic() - t)))
 
     def snapshot(self):
+        """The whole rig's state for the hub page (/api/status)."""
         with self.lock:
             return {"hub_version": VERSION, "state": self.state, "live": self.is_live(),
                     "record_too": self.record_too.on, "take": self.take, "hub": self.health,
@@ -619,6 +661,7 @@ class Hub:
 
     # -- phones
     def phone_poll(self, body):
+        """Answer a phone page's poll: what the rig is doing, and what the phone should do."""
         with self.lock:
             rig = {"state": self.state, "take_id": (self.take or {}).get("take_id")}
             live = self.phones_live
@@ -629,9 +672,11 @@ class Hub:
         return answer
 
     def show_cameras(self):
-        """The cameras for the show: the Pis, then the phones that are connected. "starting": a Pi
-        whose stream (re)starts, as every Pi's does when LIVE starts and it gets its picture
-        settings (push_live)."""
+        """The cameras for the show: the Pis, then the phones that are connected.
+
+        "starting": a Pi whose stream (re)starts, as every Pi's does when LIVE starts and it gets
+        its picture settings (push_live).
+        """
         with self.lock:
             modes = {n: (st or {}).get("mode") for n, st in self.status.items()}
         listed = [{"id": n, "on_air": mode == "live", "starting": mode == "live-starting"} for n, mode in modes.items()]
@@ -652,6 +697,7 @@ class Hub:
 
     # -- take log
     def read_log(self):
+        """The take log, oldest first; [] when it can't be read."""
         try:
             with open(self.log_path) as f:
                 return json.load(f)
@@ -659,6 +705,7 @@ class Hub:
             return []
 
     def append_log(self, entry):
+        """Add a take to the take log."""
         log = self.read_log() + [entry]
         tmp = self.log_path + ".tmp"
         with open(tmp, "w") as f:
@@ -666,6 +713,7 @@ class Hub:
         os.replace(tmp, self.log_path)
 
     def last_take(self):
+        """The newest take in the log, or None."""
         log = self.read_log()
         return log[-1] if log else None
 
@@ -692,12 +740,16 @@ class Hub:
             self.sleep(0.3)
 
     def pick_server(self, names):
+        """The camera that is the sync server: the configured one if it takes part, else the first."""
         return self.cfg["sync_server"] if self.cfg["sync_server"] in names else names[0]
 
     # -- record-time limit (budget.py)
     def compute_budget(self, names=None, phone_names=None):
-        """How long the current (or next) take can run. Before REC: the online
-        cameras and the ready phones; during a take: its cameras and its phones."""
+        """How long the current (or next) take can run.
+
+        Before REC: the online cameras and the ready phones; during a take: its cameras and its
+        phones.
+        """
         b = self.cfg["budget"]
         hub_free = self.health.get("free_gb")
         with self.lock:
@@ -706,7 +758,8 @@ class Hub:
         elapsed = max(0.0, self.clock() - take["recording_at"]) if take else 0.0
         on_air = bool((take or {}).get("on_air"))
         if names is None:
-            names = [n for n in take["nodes"] if n not in take.get("stopped_early", {})] if take else [n for n in self.cfg["nodes"] if status[n] is not None]
+            names = ([n for n in take["nodes"] if n not in take.get("stopped_early", {})] if take
+                     else [n for n in self.cfg["nodes"] if status[n] is not None])
         if phone_names is None:
             phone_names = set(self.phones.ready())
             if take:
@@ -735,8 +788,10 @@ class Hub:
 
     def drive_waiting(self, current_take=None):
         """(STUDIO drive free bytes or None, bytes of earlier takes not on it yet).
-        Waiting footage is estimated from its length at the default rates; refreshed
-        at most every 30 s (it reads the take log and the phone manifests)."""
+
+        Waiting footage is estimated from its length at the default rates; refreshed at most every
+        30 s (it reads the take log and the phone manifests).
+        """
         now = self.clock()
         c = getattr(self, "_drive_cache", None)
         if c and now - c[0] < 30 and c[1] == current_take:
@@ -771,7 +826,8 @@ class Hub:
             log("record-time estimate failed: %s" % e)
             return
         with self.lock:
-            out = (live_record.out_of_room(r, self.clock() - self.take["recording_at"]) if (self.take or {}).get("on_air")
+            out = (live_record.out_of_room(r, self.clock() - self.take["recording_at"])
+                   if (self.take or {}).get("on_air")
                    else r["remaining_s"] is not None and r["remaining_s"] <= 0)
             due = self.state == "recording" and self.cfg["budget"]["auto_stop"] and out
             take_id = (self.take or {}).get("take_id")
@@ -800,7 +856,7 @@ class Hub:
         with self.lock:
             self.message = "Take %s stopped automatically: %s.%s" % (take_id, why, " LIVE goes on." if on_air else "")
 
-    # -- per-camera settings kept on the hub, sent with every arm and snapshot (Track B)
+    # -- per-camera settings kept on the hub, sent with every arm and snapshot
     # The IMX708's analogue gain stops at 16; above that the camera makes up the rest with
     # digital gain (checked on cam4, 2026-11-19). Up to 2x digital for the dim studio (user,
     # 2026-11-19): more noise, and lamps in the picture clip sooner, so no further.
@@ -808,6 +864,7 @@ class Hub:
     SETTING_RANGES = {"lens_position": (0.0, 15.0), "gain": (1.0, MAX_GAIN), "awb_gains": (0.3, 10.0)}
 
     def set_camera_settings(self, cam, body):
+        """Check and keep a camera's own settings; raises ValueError for a bad one."""
         if cam not in self.cfg["nodes"]:
             raise ValueError("unknown camera %s" % cam)
         new = {}
@@ -837,7 +894,7 @@ class Hub:
                 log("live settings for %s not applied: %s" % (cam, e))
         return out
 
-    # The Pis' picture (docs/colour-plan.md, user 2026-11-28): one gain and one pair of colour
+    # The Pis' picture (docs/colour.md, user 2026-11-28): one gain and one pair of colour
     # gains for all of them, set by eye on the cameras view against the phones (which keep
     # their automatic picture). No card, no calibration: the four Pis are the same camera in
     # the same light, so one setting fits them all.
@@ -866,10 +923,13 @@ class Hub:
             self.nodes.post(cam, "/live/settings", {"settings": s}, timeout=10)
         return s
 
-    # -- snapshot page (Track B, B1)
+    # -- snapshot page
     def snap(self, cam, overrides=None):
-        """(jpeg, info) from one camera. Idle: a still with the take settings (plus overrides,
-        e.g. a focus being tried). Live: one frame from its stream. Never during a take."""
+        """(jpeg, info) from one camera.
+
+        Idle: a still with the take settings (plus overrides, e.g. a focus being tried). Live: one
+        frame from its stream. Never during a take.
+        """
         if cam not in self.cfg["nodes"]:
             raise ValueError("unknown camera %s" % cam)
         with self.lock:
@@ -890,7 +950,9 @@ class Hub:
 
     def still(self, cam, settings=None):
         """(jpeg, metadata) from an idle camera: the hub's settings for it plus `settings`.
-        One per camera at a time; REC waits for any in flight."""
+
+        One per camera at a time; REC waits for any in flight.
+        """
         if cam not in self.cfg["nodes"]:
             raise ValueError("unknown camera %s" % cam)
         with self.lock:
@@ -911,6 +973,7 @@ class Hub:
 
     @contextlib.contextmanager
     def taking_still(self, cam):
+        """Context: this camera is busy with a still, so that the page can say so."""
         with self.lock:
             self.shooting[cam] += 1
         try:
@@ -925,6 +988,7 @@ class Hub:
         return self.shooting[cam] > 0 or self.clock() - self.shot_at[cam] < SHOT_LINGER_S
 
     def grab_live(self, cam):
+        """One frame (JPEG) from the camera's live stream."""
         url = "rtsp://%s.local:8554/cam" % cam
         with self.taking_still(cam):
             r = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-rtsp_transport", "tcp", "-i", url,
@@ -935,6 +999,7 @@ class Hub:
         return r.stdout
 
     def arm_body(self, cam, take_id, role):
+        """What arm sends to one camera: the take, its sync role and port, and its own settings."""
         # Every take (and every restart) syncs on its own UDP port: a late multicast packet
         # from an earlier start can't be mistaken for this one. MMSS of the take id: unique
         # within the hour, and a restart always gets a new take id.
@@ -945,8 +1010,10 @@ class Hub:
         return b
 
     def holding_cameras(self):
-        """Context: stop new stills (the cameras view) and wait for the
-        ones in flight, so REC/LIVE find every camera free."""
+        """Context: stop new stills and wait for the ones in flight.
+
+        So REC and LIVE find every camera free (the stills are the cameras view's).
+        """
         hub = self
 
         class Hold:
@@ -961,12 +1028,14 @@ class Hub:
         return Hold()
 
     def wait_for_snapshots(self, timeout=5.0):
+        """Wait until no still is being taken, at most timeout seconds."""
         end = time.monotonic() + timeout
         while self.snaps_in_flight and time.monotonic() < end:
             time.sleep(0.05)
 
     # -- REC
     def rec(self, names=None):
+        """The REC key: start a take, or record what is on air when LIVE is on and the switch is too."""
         if not self.op_lock.acquire(blocking=False):
             raise Refused(["another operation is in progress"])
         try:
@@ -988,10 +1057,12 @@ class Hub:
             raise Refused(["LIVE isn't recorded: %s" % e])
 
     def _rec(self, names, attempt=1, missing_before=None, restarts=None):
-        """names=None (the REC button): every camera that is online; offline ones
-        are skipped with a warning. An explicit list is strict: all must be ready.
-        Either way, an online camera that isn't ready blocks the take.
-        attempt > 1: a restart after a follower started out of sync (resync_limit_us)."""
+        """names=None (the REC button): every camera that is online; offline ones are skipped with a warning.
+
+        An explicit list is strict: all must be ready. Either way, an online camera that isn't ready
+        blocks the take. attempt > 1: a restart after a follower started out of sync
+        (resync_limit_us).
+        """
         with self.lock:
             if self.state != ("starting" if attempt > 1 else "idle"):
                 raise Refused(["rig is %s" % self.state])
@@ -1097,8 +1168,10 @@ class Hub:
     RELIVE_EVERY_S = 30
 
     def keep_live(self):
-        """Every poll: a Pi that restarted during LIVE (power, a crash) goes back on air. Its
-        recording doesn't start again: LIVE is what matters (user, 2026-12-27)."""
+        """Every poll: a Pi that restarted during LIVE (power, a crash) goes back on air.
+
+        Its recording doesn't start again: LIVE is what matters (user, 2026-12-27).
+        """
         with self.lock:
             now = self.clock()
             for n in sorted(self.nodes_live or ()):
@@ -1133,10 +1206,13 @@ class Hub:
 
     # -- STOP
     def stop_everything(self):
-        """The STOP key ends whatever is running: a take, or LIVE and its recording (user,
-        2026-12-27: you start with LIVE or REC, and you stop with STOP)."""
+        """The STOP key ends whatever is running: a take, or LIVE and its recording.
+
+        (user, 2026-12-27: you start with LIVE or REC, and you stop with STOP)
+        """
         with self.lock:
-            on_air = (self.take or {}).get("on_air") if self.state == "recording" else self.state == "idle" and self.is_live()
+            on_air = ((self.take or {}).get("on_air") if self.state == "recording"
+                      else self.state == "idle" and self.is_live())
         return self.live(False) if on_air else self.stop()
 
     def stop(self):
@@ -1187,12 +1263,15 @@ class Hub:
 
     # -- ingest (separate service; files only)
     def ingest_state(self, limit=50):
-        """hub-ingest's state, merged with the take log so that takes still only on
-        the cameras are listed too (with recorded=..., and no ingest steps yet)."""
+        """hub-ingest's state, merged with the take log.
+
+        So takes still only on the cameras are listed too (with recorded=..., and no ingest steps
+        yet).
+        """
         st = self.read_ingest_file() or {"status": "ingest service not running", "takes": {}}
         takes = st.setdefault("takes", {})
         removed = st.get("removed_takes") or {}     # deleted from the drive by the user: not listed
-        index = st.pop("drive_index", None) or {}   # what's on the drive (stick-db-plan S2)
+        index = st.pop("drive_index", None) or {}   # what's on the drive
         # Takes that came in on the drive have their take-log record in take.json; the hub's
         # own log comes after, so it wins for takes recorded here.
         from_drive = [t["recording"] for t in (index.get("takes") or {}).values() if t.get("recording")]
@@ -1220,13 +1299,14 @@ class Hub:
             }
             for part, m in self.phones.manifests(tid).items():
                 done = bool(m and m.get("complete"))            # every piece on the hub (ingest joins them)
-                takes[tid]["recorded"]["cameras"][part] = {"label": (m or {}).get("label"),
-                    "frames": m.get("frames") if done else None, "dropped": (m.get("dropped_frames") or 0) if done else 0,
-                    "phone": True, "uploading": not done}
+                takes[tid]["recorded"]["cameras"][part] = {
+                    "label": (m or {}).get("label"), "frames": m.get("frames") if done else None,
+                    "dropped": (m.get("dropped_frames") or 0) if done else 0, "phone": True, "uploading": not done}
                 if not done:
                     takes[tid]["recorded"]["cameras"][part].update(self.phones.sending(tid, part))
                 if done:
-                    takes[tid]["recorded"]["length_s"] = max(takes[tid]["recorded"]["length_s"], m.get("duration_s") or 0)
+                    takes[tid]["recorded"]["length_s"] = max(takes[tid]["recorded"]["length_s"],
+                                                             m.get("duration_s") or 0)
         for tid in self.deletes_asked():
             if tid in takes:
                 takes[tid].update(deleting=True, delete_error=None)
@@ -1239,7 +1319,8 @@ class Hub:
         videos = st.get("videos") or {}
         for tid, t in st["takes"].items():
             of_take = {k.split("/", 1)[1]: j for k, j in jobs.items() if k.startswith(tid + "/")}
-            for song_kind in {k.rsplit(":", 1)[0] for k in of_take if k.count(":") == 2}:      # one to show of each kind
+            # one to show of each kind
+            for song_kind in {k.rsplit(":", 1)[0] for k in of_take if k.count(":") == 2}:
                 song_id, kind = song_kind.split(":")
                 of_take[song_kind] = shown_job(song_jobs(jobs, tid, song_id, kind))
             a = self.audio.summary(tid, set(copied.get(tid) or {}),
@@ -1259,17 +1340,21 @@ class Hub:
         return st
 
     def job_in_the_table(self, job):
+        """The parts of a render job that the archive's table shows."""
         out = {k: job.get(k) for k in ("kind", "status", "progress", "eta_s", "error", "status_note", "version",
                                        "checkpoint", "queued_at", "finished", "youtube")}
         out["youtube_channel"] = self.youtube_channel_name(job.get("youtube_channel")) if job.get("youtube") else None
         return out
 
     def add_youtube(self, take, song, job):
-        """The YouTube upload with the song's video render (a fourth step after Write to drive)
-        and with every finished video (its link in YouTube Studio)."""
+        """Put the YouTube upload with the song's video render and with every finished video.
+
+        A fourth step after Write to drive for the render, a link in YouTube Studio for a video.
+        """
         if song.get("render") is not None:
             song["render"].update(youtube=job.get("youtube"), upload_error=job.get("upload_error"),
-                                  youtube_channel=self.youtube_channel_name(job.get("youtube_channel")) if job.get("youtube") else None,
+                                  youtube_channel=self.youtube_channel_name(job.get("youtube_channel"))
+                                  if job.get("youtube") else None,
                                   upload=self.youtube_upload(job.get("upload")))
         song["videos"] = [dict(v, youtube=None if v.get("format") == "story"       # stories never go to YouTube
                                else self.youtube_upload("%s_%s_video%s" % (take, song["id"], v.get("number"))))
@@ -1284,6 +1369,7 @@ class Hub:
         os.utime(p)
 
     def drive_mounted(self):
+        """Is the STUDIO drive mounted now?"""
         try:
             with open("/proc/mounts") as f:
                 return any(line.split()[1] == self.cfg["drive_mount"] for line in f)
@@ -1328,9 +1414,11 @@ class Hub:
         return edit if isinstance(edit, dict) else None
 
     def media_file(self, take_id, rel, wait_s=8.0):
-        """(path, None) or (None, http_code). rel: "cam1.mov", "edits/<song>/<name>.mp4" or
-        "edits/<song>/<name>-thumbnail.jpg" (already checked by the route's pattern). Waits
-        for hub-ingest to mount the drive."""
+        """(path, None) or (None, http_code).
+
+        rel: "cam1.mov", "edits/<song>/<name>.mp4" or "edits/<song>/<name>-thumbnail.jpg" (already
+        checked by the route's pattern). Waits for hub-ingest to mount the drive.
+        """
         self.touch_lease()
         if not rel.endswith((".mov", ".mp4", ".jpg")):
             rel += ".mov"
@@ -1344,10 +1432,13 @@ class Hub:
         return (p, None) if os.path.isfile(p) else (None, 404)
 
     def delete_blockers(self, take_id):
-        """Why the take can't be deleted now ([] if it can). Ingested takes and ones whose
-        ingest failed or stopped half way (user, 2026-11-21: "should operate also on faulty
-        data"); hub-ingest also deletes the copies left on the cameras. Not while ingest is
-        working on the take, and the drive must be plugged in when part of the take is on it."""
+        """Why the take can't be deleted now ([] if it can).
+
+        Ingested takes and ones whose ingest failed or stopped half way (user, 2026-11-21: "should
+        operate also on faulty data"); hub-ingest also deletes the copies left on the cameras. Not
+        while ingest is working on the take, and the drive must be plugged in when part of the take
+        is on it.
+        """
         if self.rig_busy():
             return ["not while a take or live session is running"]
         st = self.read_ingest_file()
@@ -1376,8 +1467,10 @@ class Hub:
         owner = "%s/%s" % (take_id, song) if song else take_id
         uploads = "%s_%s_" % (take_id, song) if song else take_id + "_"
         reasons = []
-        for jobs, what in ((st.get("renders") or {}, "a video is being made"), (st.get("syncs") or {}, "a bounce is syncing")):
-            if any(k.startswith((owner + "/", owner + ":")) and j.get("status") in ("queued", "rendering", "paused", "checking",
+        for jobs, what in ((st.get("renders") or {}, "a video is being made"),
+                           (st.get("syncs") or {}, "a bounce is syncing")):
+            if any(k.startswith((owner + "/", owner + ":")) and j.get("status") in ("queued", "rendering", "paused",
+                                                                                    "checking",
                                                                                     "writing", "syncing")
                    for k, j in jobs.items()):
                 reasons.append(what)
@@ -1392,8 +1485,10 @@ class Hub:
 
     def request_delete_song(self, take_id, song):
         """The hub page's "delete edit": one song with its audio, cut, checkpoints and videos.
+
         It leaves the page at once; hub-ingest removes the files (ingest.clean_deleted_songs).
-        Videos already on YouTube stay there."""
+        Videos already on YouTube stay there.
+        """
         if self.rig_busy():
             raise Refused(["not while a take or live session is running"])
         st = self.read_ingest_file()
@@ -1414,18 +1509,23 @@ class Hub:
         return self.audio.delete_song(take_id, song)
 
     def take_camera_tags(self, take, summary):
-        """The take record's camera_tags: each of its cameras' role, as copied at REC. A camera
-        without tags then (a phone that joined later, one tagged during the take) gets its tags
-        as they are at STOP."""
+        """The take record's camera_tags: each of its cameras' role, as copied at REC.
+
+        A camera without tags then (a phone that joined later, one tagged during the take) gets its
+        tags as they are at STOP.
+        """
         at_rec = take.get("camera_tags") or {}
         now = self.tags.current()
         cameras = list(take.get("nodes") or []) + [names.base_camera(p) for p in summary.get("phones") or []]
         return {c: at_rec.get(c) or now[c] for c in cameras if at_rec.get(c) or now.get(c)}
 
     def request_delete_take(self, take_id):
-        """The hub page's "delete take": the take's folder on the drive (cameras, bounces, videos,
+        """Ask hub-ingest to delete a take: the hub page's "delete take".
+
+        The hub page's "delete take": the take's folder on the drive (cameras, bounces, videos,
         edits) and everything the hub keeps for it. Done by hub-ingest, which mounts the drive
-        read-write (ingest.run_deletes). Videos already on YouTube stay there."""
+        read-write (ingest.run_deletes). Videos already on YouTube stay there.
+        """
         if not audio.TAKE.match(take_id or ""):
             raise ValueError("bad take id")
         reasons = self.delete_blockers(take_id)
@@ -1449,6 +1549,7 @@ class Hub:
         return out
 
     def ingest_command(self, cmd, **fields):
+        """Leave a command for hub-ingest in its commands folder."""
         d = os.path.join(self.cfg["ingest_dir"], "commands")
         os.makedirs(d, exist_ok=True)
         p = os.path.join(d, "%d-%s.json" % (time.time_ns(), cmd))
@@ -1472,9 +1573,12 @@ class Hub:
         return {"overlays": out}
 
     def look_tables(self):
-        """The colour tables the editor offers as filters (user, 2026-12-01: macOS's Photo
-        Effect Process): <id>.cube files made on the Mac by mac/make_look_table.swift and
-        copied by the deploy to <state_dir>/look-tables; named by their TITLE line."""
+        """The colour tables the editor offers as filters.
+
+        The colour tables the editor offers as filters (user, 2026-12-01: macOS's Photo Effect
+        Process): <id>.cube files made on the Mac by mac/make_look_table.swift and copied by the
+        deploy to <state_dir>/look-tables; named by their TITLE line.
+        """
         folder = os.path.join(self.cfg["state_dir"], "look-tables")
         out = []
         for file_name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
@@ -1496,8 +1600,10 @@ class Hub:
         return {"tables": out}
 
     def youtube_channels(self):
-        """[{id, name}]: the channels the hub has a login for (mac/youtube_login.py, copied by
-        the deploy to channels/<id>.json)."""
+        """The channels the hub has a login for: [{id, name}].
+
+        (mac/youtube_login.py makes a login; the deploy copies it to channels/<id>.json)
+        """
         folder = self.cfg["youtube_channels_dir"]
         out = []
         for file_name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
@@ -1540,11 +1646,13 @@ class Hub:
 
     def request_edit_render(self, take, song, youtube_channel=None, kind="edit"):
         """The editor's edit as the finished video (hub-ingest's edit_render.py), when idle.
-        youtube_channel: then upload it (private) to that channel, when the hub is signed in
-        to it (the song's choice in the editor; None: no upload).
-        kind "story": its Instagram story instead (story_render.py; never uploaded).
-        The render is made from a checkpoint of the edit as it is now (checkpoints.py), so
-        several can wait in the queue while the edit goes on changing (user, 2026-12-31)."""
+
+        youtube_channel: then upload it (private) to that channel, when the hub is signed in to it
+        (the song's choice in the editor; None: no upload). kind "story": its Instagram story
+        instead (story_render.py; never uploaded). The render is made from a checkpoint of the edit
+        as it is now (checkpoints.py), so several can wait in the queue while the edit goes on
+        changing (user, 2026-12-31).
+        """
         if kind not in ("edit", "story"):
             raise ValueError("kind must be edit or story")
         path = self.editor.working_copy_path(take, song)
@@ -1566,7 +1674,8 @@ class Hub:
         jobs = song_jobs(self.render_jobs(), take, song, kind)
         if any(job.get("checkpoint") == checkpoint["id"] and job.get("status") in ACTIVE_JOB for job in jobs):
             return {"already": True, "checkpoint": checkpoint}
-        self.ingest_command("render", take=take, song=song, version=checkpoint["bounce_version"], kind=kind, checkpoint=checkpoint["id"],
+        self.ingest_command("render", take=take, song=song, version=checkpoint["bounce_version"], kind=kind,
+                            checkpoint=checkpoint["id"],
                             youtube=youtube_channel is not None, youtube_channel=youtube_channel,
                             song_name=song_name, take_name=self.names.take(take))
         return {"queued": "render", "checkpoint": checkpoint}
@@ -1581,8 +1690,11 @@ class Hub:
         return with_unread_jobs(jobs, unread_ingest_jobs(self.cfg)["renders"])
 
     def edit_render_status(self, take, song, kind="edit"):
-        """The render to show for this song's edit (kind "story": for its story): the one being
-        made, the next one, or the newest finished (or {}); and how many more are waiting."""
+        """The render to show for this song's edit (kind "story": for its story).
+
+        The render to show for this song's edit (kind "story": for its story): the one being made,
+        the next one, or the newest finished (or {}); and how many more are waiting.
+        """
         jobs = song_jobs(self.render_jobs(), take, song, "story" if kind == "story" else "edit")
         job = shown_job(jobs) or {}
         status = {k: job.get(k) for k in ("status", "progress", "eta_s", "error", "file", "status_note", "length_s",
@@ -1590,7 +1702,8 @@ class Hub:
                                           "thumbnail_error", "checkpoint")}
         status["waiting"] = sum(1 for other in jobs if other.get("status") == "queued" and other is not job)
         status["upload"] = self.youtube_upload(job.get("upload"))
-        status["youtube_channel"] = self.youtube_channel_name(job.get("youtube_channel")) if job.get("youtube") else None
+        status["youtube_channel"] = (self.youtube_channel_name(job.get("youtube_channel")) if job.get("youtube")
+                                     else None)
         return status
 
     def checkpoint_list(self, take, song):
@@ -1614,7 +1727,8 @@ class Hub:
 
     def sync_job(self, take, song, version):
         """hub-ingest's automatic sync job for this bounce version (also one it hasn't read yet), or None."""
-        jobs = with_unread_jobs((self.read_ingest_file() or {}).get("syncs") or {}, unread_ingest_jobs(self.cfg)["syncs"])
+        jobs = with_unread_jobs((self.read_ingest_file() or {}).get("syncs") or {},
+                                unread_ingest_jobs(self.cfg)["syncs"])
         return jobs.get("%s/%s/v%d" % (take, song, version))
 
     def request_sync(self, take, song, version):
@@ -1624,17 +1738,9 @@ class Hub:
             raise ValueError("that version isn't finished uploading")
         return self.ingest_command("sync", take=take, song=song, version=int(version))
 
-    def request_render(self, take, song, version):
-        """Quick mix (Phase 4 A4): hub-ingest renders it when the rig is idle."""
-        v = self.audio.version_info(take, song, int(version))
-        if not v.get("complete"):
-            raise ValueError("that version isn't finished uploading")
-        if not v.get("synced"):
-            raise ValueError("this song isn't synced to the take yet")
-        return self.ingest_command("render", take=take, song=song, version=int(version))
-
     # -- LIVE
     def live(self, on, names=None):
+        """Switch LIVE on or off, for all cameras or the named ones."""
         if not self.op_lock.acquire(blocking=False):
             raise Refused(["another operation is in progress"])
         try:
@@ -1690,6 +1796,8 @@ STATIC_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript", "
 
 
 class Handler(BaseHTTPRequestHandler):
+    """The hub's HTTP API, its pages and its media files."""
+
     hub = None
     server_version = "hubd/" + VERSION
 
@@ -1740,7 +1848,8 @@ class Handler(BaseHTTPRequestHandler):
     P_LATEST_AUDIO = re.compile(r"^/api/editor/(\d{8}-\d{6})/([a-z0-9-]{1,41})/latest-audio$")
     P_CHECKPOINTS = re.compile(r"^/api/editor/(\d{8}-\d{6})/([a-z0-9-]{1,41})/checkpoints$")
     P_CHECKPOINT = re.compile(r"^/api/editor/(\d{8}-\d{6})/([a-z0-9-]{1,41})/checkpoints/(\d{8}-\d{6}(?:-\d{1,3})?)$")
-    P_CHECKPOINT_RESTORE = re.compile(r"^/api/editor/(\d{8}-\d{6})/([a-z0-9-]{1,41})/checkpoints/(\d{8}-\d{6}(?:-\d{1,3})?)/restore$")
+    P_CHECKPOINT_RESTORE = re.compile(r"^/api/editor/(\d{8}-\d{6})/([a-z0-9-]{1,41})"
+                                      r"/checkpoints/(\d{8}-\d{6}(?:-\d{1,3})?)/restore$")
     P_EDITOR_RENDER = re.compile(r"^/api/editor/(\d{8}-\d{6})/([a-z0-9-]{1,41})/render$")
     P_EDITOR_WAVEFORM = re.compile(r"^/api/editor/(\d{8}-\d{6})/([a-z0-9-]{1,41})/v(\d{1,4})/waveform$")
     # Strip thumbnails (hub-ingest's thumbnails.py): index.json and sheet-NNN.jpg per camera.
@@ -1771,6 +1880,7 @@ class Handler(BaseHTTPRequestHandler):
         return True
 
     def do_HEAD(self):
+        """The headers of a media file, so that a player can ask for its size."""
         if self.MEDIA.match(self.path.split("?")[0]):
             return self._media(head=True)
         if self.MEDIA_AUDIO.match(self.path.split("?")[0]):
@@ -1895,6 +2005,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, {"error": str(e)})
 
     def do_GET(self):
+        """Serve the pages, their files, the media and everything that is only read."""
         h = self.hub
         if self.MEDIA.match(self.path.split("?")[0]):
             return self._media()
@@ -1910,7 +2021,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/show":                    # answers when it's news to the page (show.py)
             asked = urllib.parse.parse_qs(query)
             version = asked.get("after", [""])[0]
-            return self._send(200, h.show.wait(int(version) if version.isdigit() else None, asked.get("screen", [""])[0][:40]))
+            return self._send(200, h.show.wait(int(version) if version.isdigit() else None,
+                                               asked.get("screen", [""])[0][:40]))
         m = self.P_SHOW_STILL.match(path)
         if m:
             jpeg = h.live_stills.get(m.group(1))
@@ -2014,8 +2126,10 @@ class Handler(BaseHTTPRequestHandler):
             got = h.phones.get_snap(m.group(1))
             if not got:
                 return self._send(404, {"error": "no picture from this phone yet"})
-            return self._send(200, got[0], "image/jpeg", {"X-Snap-Info": json.dumps({"age_s": round(time.time() - got[1], 1)})})
-        if path in ("/", "/index.html", "/snap"): # the hub page (static/hub, Preact like the editor); /snap opens its focus view
+            return self._send(200, got[0], "image/jpeg",
+                              {"X-Snap-Info": json.dumps({"age_s": round(time.time() - got[1], 1)})})
+        # the hub page (static/hub, Preact like the editor); /snap opens its focus view
+        if path in ("/", "/index.html", "/snap"):
             return self._app_static("hub", "index.html")
         name = {"/phone": "phone.html", "/phone/tripod": "phone.html"}.get(path, path.lstrip("/"))
         if "/" in name or name.startswith("."):
@@ -2043,11 +2157,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, f.read(), content_type)
 
     def do_PUT(self):
+        """Take in an edit, or a piece of an audio upload."""
         m = self.P_EDITOR.match(self.path)
         if m:
             try:
                 edit = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
-                return self._send(200, self.hub.checkpoints.save_edit(m.group(1), m.group(2), edit.get("song_version"), edit))
+                return self._send(200, self.hub.checkpoints.save_edit(
+                    m.group(1), m.group(2), edit.get("song_version"), edit))
             except ValueError as e:
                 return self._send(400, {"error": str(e)})
         m = self.P_AUDIO_PIECE.match(self.path)
@@ -2078,6 +2194,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(507, {"error": "hub storage: %s" % e})
 
     def do_POST(self):
+        """Take in what phones send, and do what the pages' buttons ask for."""
         h = self.hub
         try:
             m = self.P_PHONE_SNAP_PUT.match(self.path)
@@ -2127,8 +2244,6 @@ class Handler(BaseHTTPRequestHandler):
             m = self.P_PHONE_DO.match(self.path)
             if m:                                  # from the hub page: flash its screen, or reload its page
                 return self._send(200, getattr(h.phones, m.group(2))(m.group(1)))
-            if self.path == "/api/render":
-                return self._send(200, h.request_render(b.get("take"), b.get("song"), b.get("version")))
             m = self.P_AUDIO_SONGS.match(self.path)
             if m:
                 return self._send(200, h.audio.new_song(m.group(1), b.get("name")))
@@ -2142,7 +2257,7 @@ class Handler(BaseHTTPRequestHandler):
                 if v.get("complete"):
                     if not was_there:              # it's the edit's audio from now on
                         h.checkpoints.new_audio(m.group(1), m.group(2), int(m.group(3)))
-                    h.request_sync(m.group(1), m.group(2), int(m.group(3)))    # automatic sync (Track A)
+                    h.request_sync(m.group(1), m.group(2), int(m.group(3)))    # automatic sync
                 return self._send(200, v)
             m = self.P_LATEST_AUDIO.match(self.path)
             if m:
@@ -2182,7 +2297,8 @@ class Handler(BaseHTTPRequestHandler):
             m = self.P_TAKE_DELETE.match(self.path)
             if m:                                  # the archive's "delete take"
                 return self._send(200, h.request_delete_take(m.group(1)))
-            if self.path == "/api/camera-tags":    # {"id", "tags": {"shows", "shot", "note"}}: the camera's current role
+            # {"id", "tags": {"shows", "shot", "note"}}: the camera's current role
+            if self.path == "/api/camera-tags":
                 return self._send(200, h.tags.set_camera(b.get("id"), b.get("tags")))
             if self.path == "/api/camera-tags/instrument":   # {"name"}: a new instrument to pick from
                 return self._send(200, h.tags.add_instrument(b.get("name")))
@@ -2216,9 +2332,11 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def _ai_cut_route(handler, method, body):
-    """The AI cut's routes (ai_cut.py): (status, document[, content type, headers]). For
-    looking into it by hand (user, 2026-11-28): a run as a JSON file (?download=1), and the
-    bounce exactly as sent to Gemini (a song's now, or a run's)."""
+    """The AI cut's routes (ai_cut.py): (status, document[, content type, headers]).
+
+    For looking into it by hand (user, 2026-11-28): a run as a JSON file (?download=1), and the
+    bounce exactly as sent to Gemini (a song's now, or a run's).
+    """
     ai = handler.hub.ai_cut
     path = handler.path.split("?")[0]
     if path == "/api/ai-cut/settings":
@@ -2268,11 +2386,13 @@ class DualStackServer(ThreadingHTTPServer):
     daemon_threads = True
 
     def server_bind(self):
+        """Listen on IPv4 as well as IPv6."""
         self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
         super().server_bind()
 
 
 def make_server(bind, port):
+    """The HTTP server: IPv4 and IPv6 when bind is every address, else that address alone."""
     if bind in ("", "::"):
         return DualStackServer(("::", port), Handler)
     srv = ThreadingHTTPServer((bind, port), Handler)
@@ -2281,6 +2401,7 @@ def make_server(bind, port):
 
 
 def main():
+    """Run the hub: its background threads, then the HTTP server."""
     cfg = load_config(os.environ.get("HUBD_CONFIG", "/etc/hubd/config.json"))
     hub = Hub(cfg)
     Handler.hub = hub

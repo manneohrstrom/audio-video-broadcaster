@@ -108,7 +108,7 @@ function PhonePanel({ id, phone, names, say, refresh }) {
   const mode = recording ? (st.on_air ? "live · ● rec" : "● rec") : { live: "live", ready: "ready", off: "camera off", finishing: "finishing", uploading: "uploading" }[st.state] || st.state || "–";
   const sending = sendingOf(st);
   const canReload = (st.state === "ready" || st.state === "off") && !st.queue && !sending;
-  // The picture (docs/colour-plan.md): automatic colour and focus on every phone; a tripod
+  // The picture (docs/colour.md): automatic colour and focus on every phone; a tripod
   // phone locks its exposure for each take (exposure_locked while it records).
   const tripod = phone.mode === "tripod";
   const picture = !tripod ? "automatic" : st.exposure_locked

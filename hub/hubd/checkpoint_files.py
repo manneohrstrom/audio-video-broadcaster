@@ -1,6 +1,7 @@
-"""Checkpoints on disk (user, 2026-12-31): one JSON file each, the whole edit as it was at a
-moment. Used by hubd (checkpoints.py, which makes them) and hub-ingest (which renders from
-them, copies them to the STUDIO drive and makes them for videos from before there were any).
+"""Checkpoints on disk (user, 2026-12-31): one JSON file each, the whole edit as it was at a moment.
+
+Used by hubd (checkpoints.py, which makes them) and hub-ingest (which renders from them, copies them
+to the STUDIO drive and makes them for videos from before there were any).
 
     <state_dir>/checkpoints/<take>/<song>/<id>.json      on the hub
     takes/<...>/edits/<song>/checkpoints/<id>.json       on the drive
@@ -26,6 +27,7 @@ NOT_THE_EDIT = ("version", "saved_at", "made_by", "notes", "based_on", "bounce_s
 
 
 def folder_of(root, take_id, song_id):
+    """The folder with this song's checkpoints."""
     return os.path.join(root, take_id, song_id)
 
 
@@ -72,13 +74,17 @@ def free_id(folder, at):
 
 
 def document(checkpoint_id, at, kind, edit, bounce_version, bounce_start_ns=None, name=None):
+    """A checkpoint as it is written to its file."""
     return {"id": checkpoint_id, "at": at, "kind": kind, "name": name, "bounce_version": bounce_version,
             "bounce_start_ns": bounce_start_ns, "edit": edit}
 
 
 def fingerprint(edit, bounce_start_ns):
     """The same for two edits that make the same video, whenever they were saved.
-    bounce_start_ns: where the audio really is then (the edit's own may be None: where the hub puts it)."""
+
+    bounce_start_ns: where the audio really is then (the edit's own may be None: where the hub puts
+    it).
+    """
     kept = {key: value for key, value in edit.items() if key not in NOT_THE_EDIT and value is not None}
     kept["audio_at_ms"] = None if bounce_start_ns is None else round(bounce_start_ns / 1e6)
     story = kept.get("story")

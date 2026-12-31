@@ -101,7 +101,8 @@ class LiveRecordTest(unittest.TestCase):
         snap = self.hub.snapshot()
         self.assertEqual((snap["state"], snap["live"], snap["take"]["on_air"]), ("recording", True, True))
         summary = self.hub.stop()
-        self.assertEqual((sorted(summary["cameras"]), summary["on_air"], summary["errors"]), (self.cfg["nodes"], True, {}))
+        self.assertEqual((sorted(summary["cameras"]), summary["on_air"], summary["errors"]),
+                         (self.cfg["nodes"], True, {}))
         self.assertEqual(self.hub.state, "idle")
         self.assertLive()
 
@@ -243,7 +244,8 @@ class LiveRecordTest(unittest.TestCase):
         take_id = self.hub.take["take_id"]
         self.hub = self.make()
         self.hub.poll_once()
-        self.assertEqual((self.hub.state, self.hub.take["take_id"], self.hub.take["on_air"]), ("recording", take_id, True))
+        self.assertEqual((self.hub.state, self.hub.take["take_id"], self.hub.take["on_air"]),
+                         ("recording", take_id, True))
         self.hub.stop()
         self.assertLive()
 
@@ -287,7 +289,8 @@ class LiveRecordTest(unittest.TestCase):
         answer = self.phone()
         self.assertEqual((answer["live"], answer["cmd"]["action"]), (True, "rec"))
         self.hub.stop()
-        answer = self.phone("recording", on_air=True, take=self.hub.last_take()["take_id"], done_cmd=answer["cmd"]["id"])
+        answer = self.phone("recording", on_air=True, take=self.hub.last_take()["take_id"],
+                            done_cmd=answer["cmd"]["id"])
         self.assertEqual((answer["live"], answer["cmd"]["action"]), (True, "stop"))
 
     def test_a_phone_that_gave_up_recording_is_not_asked_again(self):
