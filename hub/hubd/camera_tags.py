@@ -178,4 +178,6 @@ class CameraTags:
         temporary = self.path + ".tmp"
         with open(temporary, "w") as f:
             json.dump({"instruments": self.instruments, "cameras": self.cameras, "takes": self.takes}, f, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(temporary, self.path)

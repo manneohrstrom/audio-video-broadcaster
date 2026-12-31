@@ -40,6 +40,8 @@ class Switch:
         """Turn it on or off, and remember it."""
         with open(self.path + ".tmp", "w") as f:
             json.dump({"on": bool(on)}, f)
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(self.path + ".tmp", self.path)
         self.on = bool(on)
         return {"record_too": self.on}

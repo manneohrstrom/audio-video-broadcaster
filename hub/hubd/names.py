@@ -73,5 +73,7 @@ class Names:
             tmp = self.path + ".tmp"
             with open(tmp, "w") as f:
                 json.dump(self.names, f, indent=1)
+                f.flush()
+                os.fsync(f.fileno())
             os.replace(tmp, self.path)
         return self.all()

@@ -3,6 +3,7 @@ import sys
 import os
 import tempfile
 import unittest
+from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import hubd  # noqa: E402
 from working_mic import WorkingMic  # noqa: E402
@@ -231,6 +232,11 @@ class LiveRecordTest(unittest.TestCase):
         self.assertEqual(self.hub.state, "idle")
         self.assertIn("LIVE goes on", self.hub.message)
         self.assertLive()
+
+    def test_stop_pressed_as_the_recording_is_seen_to_have_ended(self):
+        with mock.patch.object(hubd.live_record, "check", return_value=True):
+            self.hub.check_on_air()                 # STOP has cleared the take meanwhile: nothing to stop
+        self.assertEqual(self.hub.snapshot()["state"], "idle")
 
     def test_an_offline_camera_is_not_taken_for_stopped(self):
         self.hub.live(True)

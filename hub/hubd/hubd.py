@@ -43,7 +43,7 @@ import traffic  # noqa: E402
 import editor_projects  # noqa: E402
 import health_history  # noqa: E402
 
-VERSION = "0.98.1"
+VERSION = "0.98.2"
 LOOK_TABLE_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")         # a colour table's file name
 YOUTUBE_CHANNEL_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")   # a channel login's file name
 SHOT_LINGER_S = 1.5         # the camera icon stays on this long after a still
@@ -456,6 +456,9 @@ class Hub:
         self.pool = ThreadPoolExecutor(max_workers=max(4, 2 * len(cfg["nodes"])))
         os.makedirs(cfg["state_dir"], exist_ok=True)
         self.log_path = os.path.join(cfg["state_dir"], "takes.json")
+        self.log_lock = threading.RLock()
+        self.unlogged = []                  # takes that couldn't be written to it yet (a full card)
+        self.failing = set()                # the polling's parts that failed last time (said once)
         self.phones = phones.Phones(cfg, clock=clock)
         # The ready phones stream too while this is on. None until the cameras have
         # answered once: after a hubd restart during LIVE it's taken over from them.
@@ -519,7 +522,6 @@ class Hub:
 
     @state.setter
     def state(self, value):
-        """idle, starting, recording or stopping."""
         self._state = value
         self.gen += 1
         if getattr(self, "lamp", None):
@@ -630,15 +632,27 @@ class Hub:
         """Look at the cameras, the hub and what is on air, over and over, until stop is set."""
         while not stop.is_set():
             t = time.monotonic()
-            self.poll_once()
-            self.health = hub_health(self.cfg["state_dir"])
-            with self.lock:
-                statuses = dict(self.status)
-            self.history.maybe_record(dict(self.health, **self.traffic.totals()), statuses)
-            self.keep_live()
-            self.check_on_air()
-            self.check_budget()
+            for part in (self.poll_once, self.check_health, self.keep_live, self.check_on_air, self.check_budget,
+                         self.retry_log):
+                self._poll_part(part)
             stop.wait(max(0.1, self.cfg["poll_s"] - (time.monotonic() - t)))
+
+    def _poll_part(self, part):
+        """One part of the polling. A failure is logged once and never ends the polling."""
+        try:
+            part()
+            self.failing.discard(part.__name__)
+        except Exception as e:  # noqa: BLE001 - without polling the hub sees no camera and never stops a full one
+            if part.__name__ not in self.failing:
+                self.failing.add(part.__name__)
+                log("polling: %s failed: %r" % (part.__name__, e))
+
+    def check_health(self):
+        """Every poll: the hub's own health, and a point for the monitor's charts now and then."""
+        self.health = hub_health(self.cfg["state_dir"])
+        with self.lock:
+            statuses = dict(self.status)
+        self.history.maybe_record(dict(self.health, **self.traffic.totals()), statuses)
 
     def snapshot(self):
         """The whole rig's state for the hub page (/api/status)."""
@@ -697,20 +711,68 @@ class Hub:
 
     # -- take log
     def read_log(self):
-        """The take log, oldest first; [] when it can't be read."""
+        """The take log, oldest first, with the takes that couldn't be written to it yet."""
+        with self.log_lock:
+            try:
+                written = self._written_log()
+            except (OSError, ValueError):
+                written = []
+            return written + self.unlogged
+
+    def _written_log(self):
+        """takes.json's list, [] when there is none yet. Raises when it can't be read or is damaged."""
         try:
             with open(self.log_path) as f:
-                return json.load(f)
-        except (OSError, ValueError):
+                written = json.load(f)
+        except FileNotFoundError:
             return []
+        if not isinstance(written, list):
+            raise ValueError("not a list of takes")
+        return written
 
     def append_log(self, entry):
-        """Add a take to the take log."""
-        log = self.read_log() + [entry]
+        """Add a take to the take log. Returns a problem to show, or None.
+
+        Never fails on the card: a take that can't be written now is kept and tried again (retry_log).
+        """
+        with self.log_lock:
+            self.unlogged.append(entry)
+            try:
+                return self._write_log()
+            except OSError as e:
+                log("take log not written: %s" % e)
+                return "The take is recorded, but the hub couldn't write it to its list (%s). It keeps trying." % e
+
+    def _write_log(self):
+        """Write takes.json with the takes still missing from it. Returns a problem to show, or None.
+
+        A damaged file is put aside, never overwritten.
+        """
+        problem = None
+        try:
+            written = self._written_log()
+        except ValueError as e:
+            aside = "%s.damaged-%s" % (self.log_path, time.strftime("%Y%m%d-%H%M%S", time.localtime(self.clock())))
+            os.replace(self.log_path, aside)
+            problem = "The hub's list of takes was damaged. It's kept as %s, and a new list is started." % aside
+            log("%s (%s)" % (problem, e))
+            written = []
         tmp = self.log_path + ".tmp"
         with open(tmp, "w") as f:
-            json.dump(log, f, indent=1)
+            json.dump(written + self.unlogged, f, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(tmp, self.log_path)
+        self.unlogged = []
+        return problem
+
+    def retry_log(self):
+        """Every poll: write the takes that couldn't be written to the take log before."""
+        with self.log_lock:
+            problem = self._write_log() if self.unlogged else None
+        if problem:
+            with self.lock:
+                self.message = problem
 
     def last_take(self):
         """The newest take in the log, or None."""
@@ -843,16 +905,18 @@ class Hub:
         except Exception as e:  # noqa: BLE001 - never breaks polling, and LIVE doesn't depend on it
             log("on-air take check failed: %s" % e)
             return
-        if over:
-            self.spawn(self._auto_stop, self.take["take_id"], "every camera had stopped recording")
+        with self.lock:
+            take_id = (self.take or {}).get("take_id")          # None: STOP came first
+        if over and take_id:
+            self.spawn(self._auto_stop, take_id, "every camera had stopped recording")
 
     def _auto_stop(self, take_id, why):
         with self.lock:
             on_air = (self.take or {}).get("on_air")
         try:
-            self.stop()
+            self.stop(take_id)
         except Refused:
-            return          # already stopping or stopped
+            return          # already stopping or stopped, or another take by now
         with self.lock:
             self.message = "Take %s stopped automatically: %s.%s" % (take_id, why, " LIVE goes on." if on_air else "")
 
@@ -884,6 +948,8 @@ class Hub:
             tmp = self.cam_settings_path + ".tmp"
             with open(tmp, "w") as f:
                 json.dump(self.cam_settings, f, indent=1)
+                f.flush()
+                os.fsync(f.fileno())
             os.replace(tmp, self.cam_settings_path)
             out = dict(self.cam_settings)
             live = (self.status.get(cam) or {}).get("mode") == "live"
@@ -1215,23 +1281,39 @@ class Hub:
                       else self.state == "idle" and self.is_live())
         return self.live(False) if on_air else self.stop()
 
-    def stop(self):
-        """End the take only. LIVE goes on when it's a recording of LIVE (out of room, all cameras stopped)."""
+    def stop(self, take_id=None):
+        """End the take only (with take_id: only if it's that one).
+
+        LIVE goes on when it's a recording of LIVE (out of room, all cameras stopped).
+        """
         if not self.op_lock.acquire(timeout=60):
             raise Refused(["another operation is in progress"])
         try:
             with self.lock:
                 if self.state != "recording":
                     raise Refused(["not recording (rig is %s)" % self.state])
+                if take_id and self.take["take_id"] != take_id:
+                    raise Refused(["take %s has ended" % take_id])
                 names = self.take["nodes"]
             return self._stop_all(names)
         finally:
             self.op_lock.release()
 
     def _stop_all(self, names, aborted=None, keep_state=False):
+        """Stop the cameras and the mic, and log the take. Whatever fails, the rig isn't left "stopping"."""
         with self.lock:
             self.state = "starting" if keep_state else "stopping"
             take = dict(self.take or {})
+        try:
+            return self._stop_and_log(names, take, aborted, keep_state)
+        except Exception as e:
+            log("take %s: STOP failed: %r" % (take.get("take_id"), e))
+            with self.lock:
+                self.state, self.take = "idle", None
+                self.message = "STOP went wrong: %s. Check that the cameras have stopped." % e
+            raise
+
+    def _stop_and_log(self, names, take, aborted, keep_state):
         # Only nodes that are mid-take; a node that never armed has nothing to stop.
         self.poll_once()
         with self.lock:
@@ -1252,13 +1334,14 @@ class Hub:
                               if sc else None)
         summary["restarts"] = take.get("restarts") or []
         summary["camera_tags"] = self.take_camera_tags(take, summary)
-        self.append_log(summary)
+        problem = self.append_log(summary)
         with self.lock:
             if keep_state:              # a restart: REC goes on, the rig isn't idle
                 self.take = None
                 return summary
             self.state, self.take = "idle", None
-            self.message = ("take aborted: %s" % aborted) if aborted else None
+            said = ["take aborted: %s" % aborted] if aborted else []
+            self.message = ". ".join(said + ([problem] if problem else [])) or None
         return summary
 
     # -- ingest (separate service; files only)

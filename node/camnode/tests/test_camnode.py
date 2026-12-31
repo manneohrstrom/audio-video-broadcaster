@@ -314,6 +314,55 @@ class AgentTest(unittest.TestCase):
             time.sleep(0.02)
         self.fail("sha256 never written after restart")
 
+    def full_card(self):
+        """The card has no room for a manifest, until the returned patch is stopped."""
+        write = camnode.write_json_atomic
+
+        def refuse(path, obj):
+            if path.endswith("manifest.json"):
+                raise OSError(28, "No space left on device")
+            write(path, obj)
+        patch = mock.patch.object(camnode, "write_json_atomic", refuse)
+        patch.start()
+        return patch
+
+    def test_a_full_card_at_stop_doesnt_leave_the_camera_stopping(self):
+        self.agent.arm("20261114-120000", "server")
+        self.wait_state("recording")
+        patch = self.full_card()
+        try:
+            man = self.agent.stop()
+        finally:
+            patch.stop()
+        self.assertEqual(man["take_id"], "20261114-120000")              # the hub gets its summary
+        self.assertEqual(self.agent.status()["mode"], "idle")
+        self.assertIn("No space left", self.agent.status()["last_error"])
+        self.assertEqual(self.agent.list_takes(), [])
+        self.agent.save_waiting()                                       # there is room again
+        self.assertEqual([m["take_id"] for m in self.agent.list_takes()], ["20261114-120000"])
+        self.assertEqual(self.agent.unsaved, {})
+
+    def test_a_card_still_full_at_the_next_start(self):
+        self.agent.arm("20261114-120000", "server")
+        self.wait_state("recording")
+        patch = self.full_card()
+        try:
+            self.agent.stop()
+            again = self.make()                                         # starts all the same
+        finally:
+            patch.stop()
+        again.save_waiting()
+        self.assertEqual([m["take_id"] for m in again.list_takes()], ["20261114-120000"])
+
+    def test_a_take_that_cant_be_finished_frees_the_camera(self):
+        self.agent.arm("20261114-120000", "server")
+        self.wait_state("recording")
+        with mock.patch.object(camnode, "build_manifest", side_effect=ValueError("bad times")):
+            with self.assertRaises(ValueError):
+                self.agent.stop()
+        self.assertEqual(self.agent.status()["mode"], "idle")
+        self.assertIn("bad times", self.agent.status()["last_error"])
+
     def test_take_files_are_flushed_at_stop(self):
         synced = []
         real_fsync = camnode.os.fsync

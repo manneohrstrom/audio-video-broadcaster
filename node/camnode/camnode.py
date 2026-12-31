@@ -20,7 +20,7 @@ import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.12.0"
+VERSION = "0.12.1"
 NOMINAL_MS = 1000.0 / 30
 TAKE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 WC_RE = re.compile(rb'"FrameWallClock":\s*(\d+)')
@@ -537,6 +537,7 @@ class Agent:
         self.live_proc = None     # its live_recorder.py
         self.last_error = None
         self.last_take = None     # manifest of the most recent take
+        self.unsaved = {}         # take folder: its manifest, when the card had no room for it
         self.still_proc = None    # rpicam-still while a snapshot runs
         self._probe = probe
         self._live_active = live_active
@@ -557,7 +558,6 @@ class Agent:
 
     @state.setter
     def state(self, value):
-        """idle, armed, recording, stopping, snapshot or switching."""
         self._state = value
         self.led.set(value)
 
@@ -578,7 +578,7 @@ class Agent:
                     cut_to_last_mark(d)
                     take["ended_early"] = "the camera restarted"
                 man = build_manifest(d, take, None, "recovered-after-agent-restart")
-                write_json_atomic(os.path.join(d, "manifest.json"), man)
+                self._write_manifest(d, man)            # its checksum: below
                 self.last_take = man
         # Takes still without a checksum: the agent (or the camera) restarted while _hash ran
         # after STOP (cam1, 2026-11-17: rebooted 3 min after a 20 min take). Without it the
@@ -673,11 +673,12 @@ class Agent:
                                 "free_gb_after": round(self.free_gb(), 2)}) + "\n")
 
     def housekeeping_forever(self, stop, every_s=600):
-        """Delete verified takes now and then while the camera is idle, until stop is set."""
+        """Now and then while the camera is idle: free space, and write what didn't fit before."""
         while not stop.wait(every_s):
             if self.state == "idle":
                 try:
                     self.delete_verified()      # ones marked while recording
+                    self.save_waiting()
                 except OSError:
                     pass
 
@@ -809,7 +810,7 @@ class Agent:
         proc.stdout.close()
         try:
             self._finish_live_take(take, rc)
-        except Exception as e:  # noqa: BLE001 - e.g. a full card; recover_incomplete tries again later
+        except Exception as e:  # noqa: BLE001 - recover_incomplete tries again at the next start
             self.last_error = "recording of LIVE not finished: %s" % e
         with self.lock:
             self.live_take = self.live_proc = None
@@ -832,9 +833,8 @@ class Agent:
             cut_to_last_mark(d)
         flush_to_card(d)
         man = build_manifest(d, take, 0 if report.get("ended") else rc, report.get("ended") or "recorder-crashed")
-        write_json_atomic(os.path.join(d, "manifest.json"), man)
         self.last_take = man
-        threading.Thread(target=self._hash_off_air, args=(d,), daemon=True).start()
+        self._save_manifest(d, man, self._hash_off_air)
 
     def _hash_off_air(self, d, every_s=5):
         """The checksum reads the whole recording back from the card: not while LIVE is on."""
@@ -1028,13 +1028,44 @@ class Agent:
             return self._finalize(take, rc, reason)
 
     def _finalize(self, take, rc, reason):
-        flush_to_card(take["dir"])
-        man = build_manifest(take["dir"], take, rc, reason)
-        write_json_atomic(os.path.join(take["dir"], "manifest.json"), man)
-        self.last_take = man
-        self.take, self.proc, self.state = None, None, "idle"
-        threading.Thread(target=self._hash, args=(take["dir"],), daemon=True).start()
-        return man
+        """Write the take's manifest. Whatever fails, the camera is free for the next take."""
+        try:
+            flush_to_card(take["dir"])
+            man = build_manifest(take["dir"], take, rc, reason)
+            self.last_take = man
+            self._save_manifest(take["dir"], man, self._hash)
+            return man
+        except Exception as e:
+            self.last_error = "take %s isn't finished: %s" % (take["take_id"], e)
+            raise
+        finally:
+            self.take, self.proc, self.state = None, None, "idle"
+
+    def _write_manifest(self, d, man):
+        """Write the manifest. False when it can't be now (a full card): save_waiting tries again."""
+        try:
+            write_json_atomic(os.path.join(d, "manifest.json"), man)
+        except OSError as e:
+            self.unsaved[d] = man
+            self.last_error = "take %s: its manifest isn't written yet: %s" % (man["take_id"], e)
+            sys.stderr.write(self.last_error + "\n")
+            return False
+        self.unsaved.pop(d, None)
+        return True
+
+    def _save_manifest(self, d, man, then_hash):
+        """Write the manifest, and when that worked start the video's checksum."""
+        if self._write_manifest(d, man):
+            threading.Thread(target=then_hash, args=(d,), daemon=True).start()
+
+    def save_waiting(self):
+        """Write the manifests that didn't fit on the card before."""
+        with self.lock:
+            for d, man in list(self.unsaved.items()):
+                if os.path.isdir(d):
+                    self._save_manifest(d, man, self._hash_off_air)
+                else:
+                    del self.unsaved[d]             # the take was deleted
 
     def _hash(self, d):
         """sha256 of the video after STOP, in the background, at low priority."""

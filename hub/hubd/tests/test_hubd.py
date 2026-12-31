@@ -7,6 +7,7 @@ import tempfile
 import time
 import threading
 import unittest
+from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import hubd  # noqa: E402
@@ -108,6 +109,66 @@ class HubTest(unittest.TestCase):
         self.assertEqual(tags["cam1"], {"shows": ["whole band"], "shot": "wide", "note": ""})
         self.assertEqual(tags["cam2"]["shows"], ["drums"])  # untagged at REC: as at STOP
         self.assertEqual(self.hub.snapshot()["camera_tags"]["cameras"]["cam1"]["shows"], ["keys"])
+
+    def test_a_full_card_at_stop_doesnt_leave_the_rig_stopping(self):
+        take_id = self.hub.rec()["take_id"]
+        with mock.patch.object(hubd.os, "replace", side_effect=OSError(28, "No space left on device")):
+            self.hub.stop()
+        self.assertEqual(self.hub.snapshot()["state"], "idle")
+        self.assertIn("No space left", self.hub.snapshot()["message"])
+        self.assertEqual(self.hub.read_log()[-1]["take_id"], take_id)            # listed all the same
+        self.assertFalse(os.path.exists(self.hub.log_path))
+        self.hub.retry_log()                                                    # there is room again
+        with open(self.hub.log_path) as f:
+            self.assertEqual([e["take_id"] for e in json.load(f)], [take_id])
+        self.assertEqual(len(self.hub.read_log()), 1)
+
+    def test_a_stop_that_fails_doesnt_leave_the_rig_stopping(self):
+        self.hub.rec()
+        with mock.patch.object(hubd, "take_summary", side_effect=KeyError("frames")):
+            with self.assertRaises(KeyError):
+                self.hub.stop()
+        self.assertEqual(self.hub.snapshot()["state"], "idle")
+        self.assertIn("STOP went wrong", self.hub.snapshot()["message"])
+
+    def test_a_damaged_take_list_is_put_aside_not_overwritten(self):
+        with open(self.hub.log_path, "w") as f:
+            f.write('[{"take_id": "20261101-200000"}, {"take')
+        take_id = self.hub.rec()["take_id"]
+        self.hub.stop()
+        self.assertEqual([e["take_id"] for e in self.hub.read_log()], [take_id])
+        self.assertIn("damaged", self.hub.snapshot()["message"])
+        aside = [n for n in os.listdir(self.cfg["state_dir"]) if n.startswith("takes.json.damaged-")]
+        with open(os.path.join(self.cfg["state_dir"], aside[0])) as f:
+            self.assertIn("20261101-200000", f.read())
+
+    def test_a_take_list_that_cant_be_read_now_is_left_alone(self):
+        with open(self.hub.log_path, "w") as f:
+            json.dump([{"take_id": "20261101-200000"}], f)
+        with mock.patch.object(self.hub, "_written_log", side_effect=OSError(5, "Input/output error")):
+            self.hub.append_log({"take_id": "20261102-200000"})
+        self.hub.retry_log()
+        self.assertEqual([e["take_id"] for e in self.hub.read_log()], ["20261101-200000", "20261102-200000"])
+
+    def test_a_failure_in_one_part_of_the_polling_doesnt_end_it(self):
+        stop, polled = threading.Event(), []
+        self.cfg["poll_s"] = 0
+        self.hub.check_on_air = mock.Mock(side_effect=TypeError("no take"), __name__="check_on_air")
+
+        def check_budget():
+            polled.append(1)
+            if len(polled) == 3:
+                stop.set()
+        self.hub.check_budget = check_budget
+        with mock.patch.object(hubd, "log") as log:
+            self.hub.poll_forever(stop)
+        self.assertEqual(len(polled), 3)
+        self.assertEqual(len([c for c in log.call_args_list if "check_on_air" in c[0][0]]), 1)      # said once
+
+    def test_the_auto_stop_never_ends_a_later_take(self):
+        self.hub.rec()
+        self.hub._auto_stop("20200101-000000", "every camera had stopped recording")
+        self.assertEqual(self.hub.snapshot()["state"], "recording")
 
     def test_rec_skips_offline_cameras(self):
         self.rig.offline.update(["cam2", "cam3", "cam4"])

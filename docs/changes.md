@@ -12,6 +12,11 @@ The detailed session log up to 2026-12-31, and the plans and test reports from b
 - **Docs reshaped** by topic: how things are now, measurements, limits, and this list. Phases, plans and "1.0" are gone.
 - **The code tidied:** every public function and class has a docstring, lines are at most 120 long, and each major folder has a README. What the code does hasn't changed, apart from the next point.
 - **Leftovers removed:** the test programs from building the rig (`hub/spike/`, `node/spike/`), the clap check (it assumed files of exactly 30 fps, which ingest no longer makes), and the quick mix, which had had no button since November. Not yet run on the hub.
+- **Fixed, found while reading the code:**
+  - A failure in the hub's polling no longer ends it (before, camera status and the stop on low space froze until a restart).
+  - STOP always frees the rig and the cameras. What a full card has no room for is kept and written later, and the page says so.
+  - A damaged list of takes is put aside, not overwritten. The list, names, camera roles and camera settings survive a power cut.
+  - Tested with made-up failures only, not yet on the rig.
 - **Edits.** A take's songs are called edits, each independent, in a block of its own with one table in time order. They can be deleted one by one.
 - **Checkpoints:** states of the whole edit to go back to, also made by every video. Undo covers every change, and several videos can wait in the queue. Before this, a change made while a render waited ended up in the video.
 - **Editing before the mix:** a new edit starts with the hub microphone's recording. REC therefore refuses without a microphone that records.
