@@ -7,6 +7,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import budget  # noqa: E402
 import hubd  # noqa: E402
+from working_mic import WorkingMic  # noqa: E402
 from test_hubd import FakeRig  # noqa: E402
 
 GB, M = 1e9, budget.MBPS
@@ -62,7 +63,7 @@ class HubBudgetTest(unittest.TestCase):
         self.rig = FakeRig(self.cfg["nodes"])
         for s in self.rig.st.values():
             s["free_gb"] = 20.0
-        self.hub = hubd.Hub(self.cfg, nodes=self.rig, clock=lambda: self.now[0], sleep=lambda s: None)
+        self.hub = hubd.Hub(self.cfg, nodes=self.rig, clock=lambda: self.now[0], sleep=lambda s: None, mic=WorkingMic())
         self.hub.health = {"free_gb": 100.0}
 
         self.hub.spawn = lambda fn, *a: fn(*a)
@@ -133,7 +134,7 @@ class DriveFitTest(unittest.TestCase):
         rig = FakeRig(cfg["nodes"])
         for st in rig.st.values():
             st["free_gb"] = 20.0
-        hub = hubd.Hub(cfg, nodes=rig, sleep=lambda s: None)
+        hub = hubd.Hub(cfg, nodes=rig, sleep=lambda s: None, mic=WorkingMic())
         hub.health = {"free_gb": 100.0}
         cam = lambda n: {"take_id": n, "frames": 3000, "duration_s": 100.0}  # noqa: E731
         for tid in ("20260101-000000", "20260102-000000", "20260103-000000", "20260104-000000"):

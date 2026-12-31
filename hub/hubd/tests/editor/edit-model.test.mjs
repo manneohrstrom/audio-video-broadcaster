@@ -105,15 +105,30 @@ test("cameraAt", () => {
 
 test("history: undo, redo, and a new change clears redo", () => {
   const history = new History();
-  let cuts = start();
-  history.record(cuts);
-  cuts = removeCut(cuts, 1);
-  cuts = history.undo(cuts);
-  assert.equal(summary(cuts), summary(start()));
-  cuts = history.redo(cuts);
-  assert.equal(cuts.length, 3);
-  history.record(cuts);
+  assert.equal(history.undo("now"), null);
+  history.record("one", "filter");
+  history.record("two", "title");
+  assert.equal(history.undoLabel, "title");
+  assert.deepEqual(history.undo("three"), { state: "two", label: "title" });
+  assert.equal(history.redoLabel, "title");
+  assert.deepEqual(history.redo("two"), { state: "three", label: "title" });
+  history.undo("three");
+  history.record("two", "cut");
   assert.equal(history.canRedo, false);
+});
+
+test("history: one drag, or a word typed, is one step", () => {
+  let now = 0;
+  const history = new History(200, () => now);
+  for (const state of ["a", "ab", "abc"]) { history.record(state, "title", "title:text"); now += 200; }
+  assert.equal(history.undoStack.length, 1);
+  history.record("abcd", "title", "title:strip");                  // another box
+  now += 5000;
+  history.record("abcde", "title", "title:strip");                 // the same box, later
+  assert.equal(history.undoStack.length, 3);
+  history.undo("x");
+  history.record("abcde", "title", "title:strip");                 // right after an undo: a step of its own
+  assert.equal(history.undoStack.length, 3);
 });
 
 // The AI cut's reasons and the hub's notes travel with the cuts (time-format.js).

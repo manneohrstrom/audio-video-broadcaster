@@ -1,8 +1,8 @@
-// Sync mode's header (sync by hand, docs/editor-plan.md section 4b): where the bounce sits,
-// how far it has moved, nudge buttons, and Save / Cancel.
+// The header while Sync is open (docs/editor-plan.md section 4b): where the audio sits, how
+// far it has moved, nudge buttons, and Save / Cancel. Save makes the new place part of the
+// edit, like a cut: undo takes it back, and checkpoints keep it (user, 2026-12-31).
 //
-// Moving the bounce changes the music under the pictures. The cut stays on the same frames:
-// its times are on the hub clock, so it fits the new placement when the editor reopens.
+// Moving the audio changes the music under the pictures: the cuts stay on the same frames.
 import { html } from "./html.js";
 import { FRAME_SECONDS } from "../editor-store.js";
 import { NS_PER_SECOND } from "../time-format.js";
@@ -15,12 +15,15 @@ const NUDGES = [
   { seconds: FRAME_SECONDS, label: "1 frame", key: "⇧.", icon: "nudgeLater" },
 ];
 
-/** What Sync mode started from, in words (project.sync_start.source). */
-function startingPointText(start) {
-  if (start.source === "automatic") return `from the automatic sync${start.confidence ? `, confidence ${start.confidence}` : ""}`;
-  if (start.source === "by hand") return "from your last sync by hand";
-  if (start.source === "best guess") return "from the automatic sync's best guess (it wasn't sure)";
-  return "at the start of the take (no automatic sync to start from)";
+/** Where the edit's audio sits now, in words. */
+export function positionText(store) {
+  const { source, confidence } = store.project.bounce.sync;
+  if (store.alignedByHand) return "where you put it";
+  if (source === "automatic") return `where the hub aligned it${confidence ? ` (confidence ${confidence})` : ""}`;
+  if (source === "by hand") return "where you put it";
+  if (source === "as before") return "where the audio before it was: the hub couldn't align it";
+  if (source === "best guess") return "at the hub's best guess: it wasn't sure";
+  return "at the start of the take: the hub couldn't align it";
 }
 
 /** "+0.120", "-1.033" (seconds; the LCD face has a plain hyphen, not a minus sign) */
@@ -36,39 +39,21 @@ function placementText(store) {
   return seconds < 0 ? `music starts ${amount} before the video` : `music starts ${amount} into the video`;
 }
 
-/** Leave Sync mode: back to the editor (if the bounce is synced) or to the hub page. */
-export function leaveSyncMode({ synced }) {
-  if (!synced) {
-    location.href = "/";
-    return;
-  }
-  const query = new URLSearchParams(location.search);
-  query.delete("mode");
-  location.search = query.toString();
-}
-
-export function SyncBar({ store }) {
-  const project = store.project;
-  const start = project.sync_start;
+export function SyncBar({ store, transport }) {
   const moved = store.bounceMovedSeconds;
-  const automaticNs = start.automatic_start_ns;
-  const isSynced = start.source === "automatic" || start.source === "by hand";
-  const saving = store.syncSaveState === "saving";
-
-  async function save() {
-    if (await store.saveBouncePlacement()) leaveSyncMode({ synced: true });
-  }
+  const automaticNs = store.automaticStartNs;
+  const close = save => { transport.pause(); store.closeSync(save); };
 
   return html`
     <header class="editor-header sync-header">
       <div class="song-title">
-        <strong>${project.song.name}</strong>
-        <span class="details">Sync by hand · bounce v${project.version} · ${project.bounce.file_name}</span>
+        <strong>${store.project.song.name}</strong>
+        <span class="details">Sync · ${store.project.bounce.file_name}</span>
       </div>
-      <div class="sync-nudges" role="group" aria-label="Move the bounce">
+      <div class="sync-nudges" role="group" aria-label="Move the audio">
         ${NUDGES.slice(0, 2).map(nudge => html`
           <button class="button small" onClick=${() => store.moveBounceBy(nudge.seconds)}
-                  title=${`Bounce earlier (${nudge.key})`}><${Icon} name=${nudge.icon} size=${16} />${nudge.label}</button>`)}
+                  title=${`Audio earlier (${nudge.key})`}><${Icon} name=${nudge.icon} size=${16} />${nudge.label}</button>`)}
         <div class="sync-readout" aria-live="polite">
           ${moved
             ? html`<strong class="lcd-text moved">${signedSeconds(moved)}<span class="unit">s</span></strong>`
@@ -77,19 +62,18 @@ export function SyncBar({ store }) {
         </div>
         ${NUDGES.slice(2).map(nudge => html`
           <button class="button small" onClick=${() => store.moveBounceBy(nudge.seconds)}
-                  title=${`Bounce later (${nudge.key})`}>${nudge.label}<${Icon} name=${nudge.icon} size=${16} /></button>`)}
+                  title=${`Audio later (${nudge.key})`}>${nudge.label}<${Icon} name=${nudge.icon} size=${16} /></button>`)}
       </div>
       <div class="header-actions">
-        <span class="sync-start" title=${start.reason || ""}>${startingPointText(start)}</span>
-        ${automaticNs != null && automaticNs !== store.bounceStartNs && start.source === "by hand" && html`
+        ${automaticNs !== store.bounceStartNs && store.project.bounce.sync.source === "automatic" && html`
           <button class="button" onClick=${() => store.setBounceStartNs(automaticNs)}
-                  title="Put the bounce where the automatic sync had it">Automatic</button>`}
+                  title="Put the audio where the hub aligned it">Automatic</button>`}
         <button class="button" disabled=${!moved} onClick=${() => store.setBounceStartNs(store.syncStartNs)}
                 title="Undo the moves: back to where Sync opened"><${Icon} name="reset" size=${16} />Reset</button>
-        <button class="button" onClick=${() => leaveSyncMode({ synced: isSynced })}
-                title="Leave without saving">Cancel</button>
-        <button class="button signal" disabled=${saving} onClick=${save}
-                title="Save this as the bounce's sync and go back to the editor"><${Icon} name="check" size=${16} />${saving ? "Saving…" : "Save sync"}</button>
+        <button class="button" onClick=${() => close(false)}
+                title="Leave without changing anything">Cancel</button>
+        <button class="button signal" onClick=${() => close(true)}
+                title="Keep the audio here"><${Icon} name="check" size=${16} />Save</button>
       </div>
     </header>`;
 }

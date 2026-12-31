@@ -39,7 +39,7 @@ function micText(scratch) {
   return {
     recording: html`Hub mic: <span class="bad">● recording</span> ${hms(sc.seconds || 0)}`,
     ready: "Hub mic: ready, listening along",
-    "no mic": "Hub mic: none plugged in (takes record without it)",
+    "no mic": html`Hub mic: <span class="bad">none plugged in: REC needs it</span>`,
     error: html`Hub mic: <span class="bad">${sc.error || "error"}</span>`,
   }[sc.state] || "";
 }

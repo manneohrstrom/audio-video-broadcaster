@@ -18,7 +18,9 @@ export function attachKeyboard(store, transport, page = document) {
     const target = event.target;
     const typing = (target.tagName === "INPUT" && !["range", "checkbox", "color", "button"].includes(target.type))
       || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable;
-    if (typing) return;
+    // … except undo in a box that is part of the edit: the browser's own knows only that box.
+    const isUndo = event.code === "KeyZ" && (event.metaKey || event.ctrlKey);
+    if (typing && !(isUndo && target.closest("[data-edit]"))) return;
     if (store.syncMode && (event.code === "Comma" || event.code === "Period") && !event.metaKey && !event.ctrlKey) {
       event.preventDefault();
       const direction = event.code === "Comma" ? -1 : 1;
@@ -36,7 +38,7 @@ export function attachKeyboard(store, transport, page = document) {
     } else if ((event.key === "Backspace" || event.key === "Delete") && store.selectedCutIndex > 0) {
       event.preventDefault();
       store.removeSelectedCut();
-    } else if (event.code === "KeyZ" && (event.metaKey || event.ctrlKey)) {
+    } else if (isUndo) {
       event.preventDefault();
       if (event.shiftKey) store.redo(); else store.undo();
     } else if ((event.code === "KeyI" || event.code === "KeyO") && !store.syncMode

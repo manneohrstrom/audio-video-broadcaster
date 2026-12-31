@@ -92,7 +92,7 @@ class FakeRunner:
         self.frames_override = None
         self.pause_on = None          # tool name that finds the rig busy
 
-    def run(self, cmd, pause="kill", nice=19, timeout=None, on_poll=None):
+    def run(self, cmd, pause="kill", nice=19, timeout=None, on_poll=None, busy=None):
         tool = cmd[0]
         self.cmds = getattr(self, "cmds", []) + list(cmd)
         if on_poll:
@@ -280,8 +280,7 @@ class IngestTest(Base):
         self.assertEqual(self.ing.tick(), "nothing to ingest")
 
     def test_a_sync_asked_for_mid_ingest_runs_before_the_rest(self):
-        """A bounce's sync takes seconds: it doesn't wait for a night's takes (user, 2026-12-07).
-        Ingest stops before the next camera; the next round reads the request and syncs first."""
+        """Audio takes seconds: it goes before the next camera (user, 2026-12-07 and 2026-12-31)."""
         take2 = "20261116-110000"
         for take in (TAKE, take2):
             self.rig.add_take("cam1", take=take)
@@ -295,20 +294,22 @@ class IngestTest(Base):
                     json.dump({"cmd": "sync", "take": take2, "song": "track-1", "version": 1}, f)
             return run(cmd, **kw)
         self.runner.run = run_then_ask
-        order = []
-        self.ing.run_syncs = lambda: order.append(("sync", [(k, j["status"]) for k, j in self.ing.state["syncs"].items()]))
-        self.assertEqual(self.ing.tick(), "a request first")
-        self.assertIn("written", self.ing.cam_state(TAKE, "cam1")["done"])
-        self.assertNotIn("checked", self.ing.cam_state(TAKE, "cam2")["done"])   # stopped before cam2
-        self.assertEqual(order, [])
-        self.runner.run = run
-        self.assertEqual(self.ing.tick(), "ingested")
-        self.assertEqual(order, [("sync", [(take2 + "/track-1/v1", "queued")])])  # first thing next round
+        done_by_then = []
+
+        def run_syncs():
+            for job in (self.ing.state.get("syncs") or {}).values():
+                if job["status"] == "queued":
+                    job["status"] = "synced"
+                    done_by_then.append([len(self.ing.cam_state(TAKE, cam)["done"]) for cam in ("cam1", "cam2")])
+        self.ing.run_syncs = run_syncs
+        self.assertEqual(self.ing.tick(), "ingested")                             # ingest just goes on afterwards
+        self.assertEqual(self.ing.state["syncs"][take2 + "/track-1/v1"]["status"], "synced")
+        self.assertGreater(done_by_then[0][0], 1)                                 # after cam1 ...
+        self.assertEqual(done_by_then[0][1], 1)                                   # ... and before cam2 (only copied)
         self.assertTrue(all(self.ing.state["takes"][t]["complete"] for t in (TAKE, take2)))
 
-    def test_a_youtube_video_renders_before_more_ingest(self):
-        """A YouTube video whose take is on the drive goes before ingesting other takes; other
-        renders still wait for the end of the round (user, 2026-12-08)."""
+    def test_videos_are_made_before_more_ingest(self):
+        """Audio, then videos, then ingest (user, 2026-12-31), for YouTube or not."""
         take2 = "20261116-110000"
         self.rig.add_take("cam1", take=take2)
         self.ing.state["takes"][TAKE] = {"complete": True}
@@ -321,7 +322,31 @@ class IngestTest(Base):
         self.ing.ingest_take = lambda take_id, cams: (order.append(take_id), ingest_take(take_id, cams))
         self.command("start")
         self.assertEqual(self.ing.tick(), "ingested")
-        self.assertEqual(order, ["edit", take2, "story"])
+        self.assertEqual(order, ["edit", "story", take2])
+
+    def test_copying_a_camera_makes_way_for_a_video(self):
+        """The copy stops (rsync goes on from there) and the next round makes the video first."""
+        take2 = "20261116-110000"
+        self.rig.add_take("cam1", take=take2)
+        self.ing.state["takes"][TAKE] = {"complete": True}
+        self.command("start")
+        run, order = self.runner.run, []
+
+        def ask_while_copying(cmd, busy=None, **kw):
+            if cmd[0] == "rsync" and not order:
+                self.assertFalse(busy())
+                self.ing.state["renders"] = {TAKE + "/song:edit:x": {"take": TAKE, "song": "song", "version": 1,
+                                                                     "kind": "edit", "status": "queued"}}
+                self.assertTrue(busy())
+                raise ingest.Paused()
+            return run(cmd, **kw)
+        self.runner.run = ask_while_copying
+        self.ing.render_edit_job = lambda job: (order.append("video"), job.update(status="done"))
+        ingest_take = self.ing.ingest_take
+        self.ing.ingest_take = lambda take_id, cams: (order and order.append(take_id), ingest_take(take_id, cams))
+        self.assertEqual(self.ing.tick(), "a request first")
+        self.assertEqual(self.ing.tick(), "ingested")
+        self.assertEqual(order, ["video", take2])
 
     def test_a_youtube_video_waiting_for_its_take_goes_before_the_next_take(self):
         take2 = "20261116-110000"
@@ -679,9 +704,13 @@ class AudioCopyTest(Base):
         self.assertEqual([r for r, _, _ in self.ing.audio_pending()[TAKE]], ["songs.json"])
 
     def test_tick_copies_audio_when_there_is_no_video_to_ingest(self):
+        """At once: the 30 minutes of quiet are for ingest (user, 2026-12-31)."""
         self.put(TAKE, "scratch/scratch.wav", b"RIFF" + b"\x01" * 10)
-        self.ing.manual = True
         self.ing.tick()
+        self.assertFalse(os.path.exists(self.folder()))                    # nothing of the take on the drive yet
+        self.ing.state["takes"][TAKE] = {"complete": True, "drive_id": self.drive.filesystem_id()}
+        self.ing.last_busy = self.now[0] - 5
+        self.assertEqual(self.ing.tick(), "waiting for 30 min idle")
         self.assertTrue(os.path.exists(os.path.join(self.folder(), "audio", "scratch", "scratch.wav")))
         self.assertFalse(self.drive.is_mounted)                            # unmounted after writing
 
@@ -689,8 +718,44 @@ class AudioCopyTest(Base):
         self.put(TAKE, "songs.json", b"{}")
         self.rig.busy = True
         self.ing.manual = True
+        self.ing.state["takes"][TAKE] = {"complete": True}
         self.ing.tick()
         self.assertFalse(os.path.exists(os.path.join(self.folder(), "audio")))
+
+    def test_a_copy_that_fails_says_why_and_holds_nothing_up(self):
+        self.put(TAKE, "track-1/v1/mix.wav", b"RIFF")
+        self.ing.state["takes"][TAKE] = {"complete": True}
+        copy, self.ing.copy_verified = self.ing.copy_verified, lambda src, dst: (_ for _ in ()).throw(RuntimeError("drive full"))
+        self.ing.do_audio()
+        self.assertEqual(self.ing.state["audio_error"], "drive full")
+        self.assertFalse(self.ing.audio_work() and self.ing.audio_to_copy())    # not tried again at once
+        self.ing.copy_verified, self.ing.audio_retry_at = copy, 0.0             # a minute later, with room
+        self.ing.do_audio()
+        self.assertIsNone(self.ing.state["audio_error"])
+        self.assertEqual(self.ing.audio_pending(), {})
+
+    def test_a_long_job_stops_for_audio_and_goes_on(self):
+        """A render asks "must I wait?" all the time: yes once, so its processes are suspended;
+        then the audio is done and it goes on, its place on the page as before."""
+        self.ing.state["takes"][TAKE] = {"complete": True}
+        working_on = {"kind": "proxy", "take": TAKE, "camera": "cam1", "started": self.now[0]}
+        self.ing.state.update(activity=working_on, step="proxy cam1")
+        must_wait = self.ing.pausing_for_audio(lambda: self.rig.busy)
+        self.assertFalse(must_wait())
+        self.put(TAKE, "track-1/v1/mix.wav", b"RIFF")
+        copied = os.path.join(self.folder(), "audio", "track-1", "v1", "mix.wav")
+        self.assertFalse(must_wait())                                           # it looks every 2 s
+        self.ing.audio_looked_at = float("-inf")
+        self.assertTrue(must_wait())
+        self.assertFalse(os.path.exists(copied))                                # only once it's suspended
+        self.assertFalse(must_wait())
+        self.assertTrue(os.path.exists(copied))
+        self.assertEqual((self.ing.state["activity"], self.ing.state["step"]), (working_on, "proxy cam1"))
+        self.rig.busy = True
+        self.assertTrue(must_wait())                                            # a take still stops it for as long as it lasts
+        self.assertTrue(must_wait())
+        self.rig.busy = False
+        self.assertFalse(must_wait())
 
 
 @unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
@@ -805,9 +870,112 @@ class EditRenderYouTubeTest(RenderFixture, Base):
         self.addCleanup(setattr, ingest.edit_render, "EditRenderer", originals[0])
         self.addCleanup(setattr, ingest.render, "probe_output", originals[1])
 
-    def queue_edit(self, youtube, take_name=None, channel=None):
-        with open(os.path.join(self.ing.cmd_dir, "1-render.json"), "w") as f:
-            json.dump({"cmd": "render", "take": TAKE, "song": "song", "version": 1, "kind": "edit",
+    def checkpoint(self, name, text):
+        """A checkpoint as hubd makes one: the edit with this title."""
+        folder = os.path.join(self.tmp, "hubd", "checkpoints", TAKE, "song")
+        ingest.checkpoint_files.write(folder, ingest.checkpoint_files.document(
+            name, 1.0, "video", {"cuts": [{"at_ns": 0, "camera": "cam1"}], "range_ns": [0, 6_000_000_000],
+                                 "title": {"on": True, "text": text, "lines": []}}, 1))
+        return name
+
+    def edit_beside(self, number):
+        with open(os.path.join(self.folder(), "edits", "song", "song-video%d.json" % number)) as f:
+            return json.load(f)
+
+    def test_a_series_from_one_song_is_made_in_order_each_from_its_checkpoint(self):
+        # Asked for one after the other while the edit goes on changing (user, 2026-12-31).
+        names = [self.checkpoint("20261231-10000%d" % n, "Clip %d" % n) for n in (3, 1, 2)]
+        for n, name in enumerate(names, 1):
+            self.queue_edit(n == 3, checkpoint=name, order=n)
+        self.ing.handle_commands()
+        jobs = self.ing.state["renders"]
+        self.assertEqual(len(jobs), 3)
+        for n, name in enumerate(names):
+            jobs["%s/song:edit:%s" % (TAKE, name)]["queued_at"] = 10.0 + n
+            jobs["%s/song:edit:%s" % (TAKE, name)]["youtube"] = False
+        self.ing.run_renders()
+        self.assertEqual([self.edit_beside(n)["title"]["text"] for n in (1, 2, 3)], ["Clip 3", "Clip 1", "Clip 2"])
+        videos = self.ing.state["videos"][TAKE]["song"]
+        self.assertEqual([(v["number"], v["checkpoint"]) for v in videos], list(zip((1, 2, 3), names)))
+        self.assertEqual(list(jobs), ["%s/song:edit:%s" % (TAKE, names[2])])       # the others are in the videos
+
+    def test_the_audio_sits_where_the_checkpoint_says(self):
+        # Also when it was never synced: the position is part of the edit (user, 2026-12-31).
+        os.remove(os.path.join(self.ing.cfg["audio_dir"], TAKE, "song", "v1", "sync.json"))
+        name = self.checkpoint("20261231-100001", "Clip")
+        folder = os.path.join(self.tmp, "hubd", "checkpoints", TAKE, "song")
+        document = ingest.checkpoint_files.read(os.path.join(folder, name + ".json"))
+        ingest.checkpoint_files.write(folder, dict(document, bounce_start_ns=1234567890))
+        self.queue_edit(False, checkpoint=name)
+        self.ing.handle_commands()
+        self.ing.run_renders()
+        self.assertEqual(self.edit_beside(1)["bounce_start_ns"], 1234567890)
+
+    def test_a_request_goes_between_two_videos_of_a_long_queue(self):
+        for n in (1, 2):
+            self.queue_edit(False, checkpoint=self.checkpoint("20261231-10000%d" % n, "Clip"), order=n)
+        self.ing.handle_commands()
+        make, made = self.ing.render_edit_job, []
+
+        def make_and_ask(job):
+            made.append(job["checkpoint"])
+            make(job)
+            if len(made) == 1:
+                self.command("start")
+        self.ing.render_edit_job = make_and_ask
+        self.ing.run_renders()
+        self.assertEqual(len(made), 1)
+        self.ing.handle_commands()
+        self.ing.run_renders()
+        self.assertEqual(len(made), 2)
+
+    def test_a_checkpoint_that_is_gone_fails_only_its_own_video(self):
+        self.queue_edit(False, checkpoint="20261231-100009", order=1)
+        self.queue_edit(False, checkpoint=self.checkpoint("20261231-100001", "Clip"), order=2)
+        self.ing.handle_commands()
+        self.ing.run_renders()
+        by_status = {j["status"]: j for j in self.ing.state["renders"].values()}
+        self.assertIn("checkpoint", by_status["error"]["error"])
+        self.assertEqual(by_status["done"]["video_number"], 1)
+
+    def test_checkpoints_go_to_the_drive_and_come_back_with_it(self):
+        name = self.checkpoint("20261231-100001", "Clip")
+        path = os.path.join(self.tmp, "hubd", "checkpoints", TAKE, "song", name + ".json")
+        os.utime(path, (1, 1))
+        self.ing.state["drive_index"] = {"drive_id": "X", "present": True, "takes": {TAKE: {}}}
+        self.assertEqual([p[:3] for p in self.ing.checkpoints_pending()], [(TAKE, "song", name)])
+        self.ing.update_drive_records()
+        copy = os.path.join(self.folder(), "edits", "song", "checkpoints", name + ".json")
+        self.assertTrue(os.path.exists(copy))
+        self.assertEqual(self.ing.checkpoints_pending(), [])
+        self.assertEqual(self.ing.checkpoints_pending(), [])                      # known by its time now
+        document = ingest.checkpoint_files.read(path)
+        document["name"] = "Reel 1"                                               # named later
+        ingest.checkpoint_files.write(os.path.dirname(path), document)
+        os.utime(path, (2, 2))
+        self.ing.update_drive_records()
+        self.assertEqual(ingest.checkpoint_files.read(copy)["name"], "Reel 1")
+        described = ingest.drive_records.describe_take(self.folder())
+        shutil.rmtree(os.path.join(self.tmp, "hubd", "checkpoints"))
+        self.ing.restore_checkpoints(TAKE, described)                             # the drive on a fresh hub
+        self.assertEqual(ingest.checkpoint_files.read(path)["name"], "Reel 1")
+        self.ing.forget_take(TAKE, "test")
+        self.assertFalse(os.path.exists(path))
+
+    def test_older_videos_get_a_checkpoint_from_the_edit_beside_them(self):
+        self.queue_edit(False)
+        self.ing.tick()
+        video = self.ing.state["videos"][TAKE]["song"][0]
+        del video["checkpoint"]                                                   # made before there were any
+        self.assertEqual(self.ing.import_video_edits(), 1)
+        folder = os.path.join(self.tmp, "hubd", "checkpoints", TAKE, "song")
+        found = ingest.checkpoint_files.read(os.path.join(folder, video["checkpoint"] + ".json"))
+        self.assertEqual((found["edit"]["title"]["text"], found["kind"], found["at"]), ("Blue in Green", "video", video["made_at"]))
+        self.assertEqual(self.ing.import_video_edits(), 0)
+
+    def queue_edit(self, youtube, take_name=None, channel=None, checkpoint=None, order=1):
+        with open(os.path.join(self.ing.cmd_dir, "%d-render.json" % order), "w") as f:
+            json.dump({"cmd": "render", "checkpoint": checkpoint, "take": TAKE, "song": "song", "version": 1, "kind": "edit",
                        "youtube": youtube, "youtube_channel": channel, "song_name": "Song name",
                        "take_name": take_name}, f)
 
@@ -1318,7 +1486,8 @@ class SyncJobTest(Base):
     def queue(self, v=1):
         with open(os.path.join(self.ing.cmd_dir, "%f-sync.json" % time.time()), "w") as f:
             json.dump({"cmd": "sync", "take": TAKE, "song": "track-1", "version": v}, f)
-        self.ing.handle_commands()
+        for doc in self.ing.take_commands(syncs=True):
+            self.ing.queue_sync(doc)
 
     def test_synced(self):
         self.queue()
@@ -1635,6 +1804,49 @@ class RemovedTakesTest(Base):
             self.assertFalse(os.path.exists(os.path.join(self.tmp, folder, TAKE)))
         self.assertEqual(os.listdir(spool), ["20261231-000000_track-1_video1.json"])   # other takes' stay
         self.assertEqual(self.ing.pending(), {})                 # the camera copy is verified: never pulled again
+
+    def test_a_deleted_song_goes_from_the_drive_and_the_hub_and_its_neighbour_stays(self):
+        """hubd puts it under "deleted" in songs.json (user, 2026-12-31)."""
+        self.ingest_one()
+        self.look()
+        hub, drive = os.path.join(self.tmp, "hubd"), self.folder()
+        audio_dir = os.path.join(self.ing.cfg["audio_dir"], TAKE)
+        spool = self.ing.cfg["youtube_spool_dir"] = os.path.join(self.tmp, "uploads")
+        os.makedirs(spool)
+
+        def files(song):
+            return [os.path.join(drive, "edits", song, song + "-video1.mp4"), os.path.join(drive, "audio", song, "v1", "mix.wav"),
+                    os.path.join(audio_dir, song, "v1", "mix.wav"), os.path.join(hub, "edits", TAKE, song + ".json"),
+                    os.path.join(hub, "checkpoints", TAKE, song, "20261231-100000.json"),
+                    os.path.join(hub, "waveforms", TAKE, song + "-v1.json"),
+                    os.path.join(hub, "ai_cut", "runs", TAKE, song, "20261231-100000.json"),
+                    os.path.join(spool, "%s_%s_video1.json" % (TAKE, song))]
+        others = [os.path.join(drive, "audio", "scratch", "scratch.wav"), os.path.join(audio_dir, "scratch", "scratch.wav")]
+        for path in files("track-1") + files("track-1-2") + others:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                f.write('{"status": "done"}')
+        for kind in ("renders", "syncs"):
+            self.ing.state[kind] = {"%s/%s/v1" % (TAKE, song): {"status": "done", "take": TAKE, "song": song, "version": 1}
+                                    for song in ("track-1", "track-1-2")}
+        self.ing.state["videos"] = {TAKE: {"track-1": [], "track-1-2": []}}
+        with open(os.path.join(audio_dir, "songs.json"), "w") as f:
+            json.dump({"take_id": TAKE, "songs": [], "deleted": ["track-1", "scratch", "../x"]}, f)
+
+        self.rig.busy = True
+        self.ing.clean_deleted_songs()
+        self.assertTrue(all(os.path.exists(path) for path in files("track-1")))          # waits for a quiet rig
+        self.rig.busy = False
+        drive_id, self.ing.state["takes"][TAKE]["drive_id"] = self.ing.state["takes"][TAKE]["drive_id"], "another"
+        self.ing.clean_deleted_songs()
+        self.assertTrue(all(os.path.exists(path) for path in files("track-1")))          # and for its own drive
+        self.ing.state["takes"][TAKE]["drive_id"] = drive_id
+        self.ing.clean_deleted_songs()
+        self.assertEqual([path for path in files("track-1") if os.path.exists(path)], [])
+        self.assertEqual([path for path in files("track-1-2") + others if not os.path.exists(path)], [])
+        self.assertEqual(list(self.ing.state["videos"][TAKE]), ["track-1-2"])
+        self.assertEqual(list(self.ing.state["syncs"]), [TAKE + "/track-1-2/v1"])
+        self.assertEqual(self.ing.songs_to_clean(), [])                                # done once
 
     def test_a_delete_left_half_way_is_finished_next_time(self):
         self.ingest_one()

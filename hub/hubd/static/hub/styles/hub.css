@@ -206,14 +206,6 @@ code { font-size: 13px; color: var(--color-text-muted); }
 .take.absent .key { pointer-events: none; }
 .camera-row { display: grid; grid-template-columns: minmax(52px, max-content) 1fr; gap: 8px; align-items: start; }
 .camera-name { font-weight: 600; font-size: 13px; padding-top: 4px; }
-.chips { display: flex; flex-wrap: wrap; gap: 5px; }
-.chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; background: var(--color-well); color: var(--color-text-dim); font-size: 12px; white-space: nowrap; }
-.chip.done { color: var(--color-good); }
-.chip.running { background: var(--chip-running-bg); color: var(--chip-running-text); }
-.chip.error { background: var(--chip-error-bg); color: var(--chip-error-text); }
-.meter { display: inline-block; width: 48px; height: 4px; border-radius: 2px; background: var(--color-line); overflow: hidden; }
-.meter i { display: block; height: 100%; background: var(--color-lcd); }
-.meter.wide { display: block; width: 100%; height: 8px; border-radius: 4px; background: var(--color-well); }
 .sending { display: inline-flex; align-items: center; gap: 8px; vertical-align: middle; color: var(--color-lcd); font-size: 13px; font-variant-numeric: tabular-nums; }
 .sending .meter { width: 72px; height: 7px; border-radius: 4px; }
 .sending .meter i { background: currentColor; transition: width 600ms; }
@@ -230,26 +222,50 @@ code { font-size: 13px; color: var(--color-text-muted); }
 .sending-list span { white-space: normal; }
 @keyframes lift { 0%, 100% { transform: translateY(1px); } 50% { transform: translateY(-2px); } }
 @media (prefers-reduced-motion: reduce) { .sending > svg, .sending .icon { animation: none !important; } }
-.spinner { width: 10px; height: 10px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; display: inline-block; animation: spin 0.9s linear infinite; }
-@keyframes spin { to { transform: rotate(360deg); } }
 .plays { display: flex; flex-wrap: wrap; gap: 6px; }
 
-.songs { display: grid; gap: 8px; margin-top: 4px; padding-top: 10px; border-top: 1px dashed var(--color-line); }
+.songs { display: grid; gap: 14px; margin-top: 4px; padding-top: 10px; border-top: 1px dashed var(--color-line); }
 .songs-head { display: flex; justify-content: space-between; align-items: center; color: var(--color-text-muted); font-size: 13px; font-weight: 600; }
-.song { display: grid; gap: 6px; padding: 10px 12px; border-radius: var(--radius); background: var(--color-well); box-shadow: var(--well-depth); }
-.song-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
-.song-name { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; }
-.bounces { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; color: var(--color-text-muted); align-items: center; }
-.bounce { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.sync.good { color: var(--color-good); }
-.video-version { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
-.video-version small { color: var(--color-text-muted); }
-/* An Instagram story among the videos: marked so it's easy to find on the phone */
-.story-badge {
-  display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600;
-  color: var(--color-well); background: var(--color-cream, #f3ead8);
+.songs-head > span { text-transform: uppercase; letter-spacing: 0.06em; }
+.song { display: grid; gap: 6px; padding: 12px 14px; border-radius: var(--radius); background: var(--color-well); box-shadow: var(--well-depth); }
+.song-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 10px; }
+.song-name { display: inline-flex; align-items: center; gap: 7px; font-weight: 700; font-size: 16px; }
+.song-keys { display: inline-flex; flex-wrap: wrap; gap: 8px; }
+
+/* Everything that happened to an edit, newest first (SongHistory.js) */
+.song-history { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 4px; }
+.song-history th { text-align: left; font-weight: 500; font-size: 12px; color: var(--color-text-dim); padding: 2px 12px 4px 0; }
+.song-history td { padding: 6px 12px 6px 0; border-top: 1px solid var(--color-line); vertical-align: middle; }
+.song-history td:last-child, .song-history th:last-child { padding-right: 0; }
+.song-history .when { white-space: nowrap; color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
+.song-history .what { white-space: nowrap; font-weight: 600; }
+.song-history .what span { display: inline-flex; align-items: center; gap: 6px; }
+.song-history .details { width: 100%; }
+.song-history .details > * + *, .song-history .details .key { margin-left: 6px; }
+.song-history .details b { font-weight: 600; }
+.song-history .details .chips { display: inline-flex; vertical-align: middle; }
+.song-history small { font-size: inherit; color: var(--color-text-muted); }
+.song-history small.bad { color: var(--color-problem); }
+.song-history small.warn { color: var(--color-warning); }
+.song-history .file-name { overflow-wrap: anywhere; }
+.song-history .keys > div { display: flex; justify-content: flex-end; gap: 6px; }
+.song-history .keys .key { white-space: nowrap; }
+.song-history .quiet .what, .song-history .quiet .details b { color: var(--color-text-muted); font-weight: 500; }
+.more-rows { justify-self: start; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media (max-width: 720px) {                     /* a phone: each row becomes a small block */
+  .song-history thead { display: none; }
+  .song-history tr { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 8px 0; border-top: 1px solid var(--color-line); }
+  .song-history td { border: 0; padding: 0; }
+  .song-history .what { grid-area: 1 / 1; }
+  .song-history .when { grid-area: 1 / 2; }
+  .song-history .details, .song-history .keys { grid-column: 1 / -1; width: auto; }
+  .song-history .keys > div { justify-content: flex-start; flex-wrap: wrap; padding-top: 4px; }
 }
 .download { padding: 4px 7px; }
+.hub-mic { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.hub-mic-length { display: inline-flex; align-items: center; gap: 6px; }
+.hub-mic-keys { display: inline-flex; gap: 8px; }
 .hub-mic-player { display: block; width: 100%; max-width: 640px; height: 36px; margin: 4px 0; }
 .take-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; font-size: 13px; }
 .key.small.quiet { background: transparent; box-shadow: none; color: var(--color-text-muted); }
@@ -278,7 +294,6 @@ code { font-size: 13px; color: var(--color-text-muted); }
 .field { display: grid; gap: 5px; color: var(--color-text-muted); font-size: 13px; }
 .field select, .field input[type=text] { font: inherit; font-size: 15px; color: var(--color-text); background: var(--color-well); border: 0; border-radius: 10px; padding: 10px 12px; box-shadow: var(--well-depth); }
 .field input[type=file] { color: var(--color-text-muted); }
-.song-list p { margin: 4px 0; font-size: 13px; }
 .dialog-keys { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 
 /* -- footer */
@@ -345,6 +360,15 @@ code { font-size: 13px; color: var(--color-text-muted); }
 .quiet-link { color: var(--color-text-dim); font-size: 13px; }
 
 /* -- phones: the view switch becomes a tab bar at the bottom, the keys fill the width */
+/* A tablet: room for "LIVE+REC 00:12:03" beside the views */
+@media (min-width: 721px) and (max-width: 1000px) {
+  .version { display: none; }
+  .segments { font-size: calc(var(--segments-size) * 0.75); letter-spacing: calc(var(--segments-spacing) / 2); }
+}
+@media (min-width: 721px) and (max-width: 860px) {
+  .view-key span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+
 @media (max-width: 720px) {
   .hub { padding: 10px 12px calc(96px + env(safe-area-inset-bottom)); gap: 12px; }
   .topbar { grid-template-columns: 1fr auto; gap: 10px; }
@@ -375,7 +399,7 @@ code { font-size: 13px; color: var(--color-text-muted); }
   .big-keys { grid-template-columns: 1fr 1fr; }
   .big-key.live { grid-column: 1 / -1; min-height: 88px; }
 }
-.note .icon, .bounce .icon { display: inline-block; vertical-align: -2px; }
+.note .icon { display: inline-block; vertical-align: -2px; }
 
 /* -- the cameras view: a grid that fits the screen, each tile a still and a bar; the focus
    panel (a dialog) has the loupe and LCD readouts. The grid's width is capped so every row

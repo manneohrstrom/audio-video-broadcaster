@@ -1,0 +1,154 @@
+// One edit's table in time order, newest first (user, 2026-12-31, replacing a group per kind
+// of file; one table per edit): when each bounce came in, each video and story was made or went to
+// YouTube, and the checkpoints of the edit. Each row has what can be done with it; "open"
+// shows the edit as it was then, in the editor, where it can be restored.
+import { useState } from "preact/hooks";
+import { html } from "shared/html.js";
+import { Icon } from "shared/icons.js";
+import { checkpointName, checkpointReason, whenText } from "shared/checkpoint-label.js";
+import { Chip, YouTubeChip } from "shared/chip.js";
+import { Download, DriveChip } from "./Chip.js";
+import { fmtBytes, fmtDur, fmtEta } from "../format.js";
+import { firstRows, historyRows } from "../song-history.js";
+
+const FIRST_ROWS = 6;
+const RENDER_STEPS = [["rendering", "Render"], ["checking", "Check"], ["writing", "Write to drive"]];
+
+const isStory = video => video.format === "story";
+/** "video 3" or "story 2": videos and stories are numbered on their own. */
+const videoLabel = video => `${isStory(video) ? "story" : "video"} ${video.number}`;
+const capital = text => text[0].toUpperCase() + text.slice(1);
+/** "Sunday jam - Blue in Green - video 3.mp4"; the take's date when it has no name. */
+const videoFileName = (takeLabel, song, video) => `${takeLabel} - ${song.name} - ${videoLabel(video)}.mp4`;
+
+export const editorLink = (take, song, checkpoint = null) =>
+  `/editor/?take=${encodeURIComponent(take)}&song=${encodeURIComponent(song)}${checkpoint ? `&checkpoint=${checkpoint.id}` : ""}`;
+
+/** A video render's progress (the editor's "Make video"): Render → Check → Write (→ YouTube). */
+function RenderChips({ render }) {
+  const error = render.error || "";
+  const failed = render.status !== "error" ? null
+    : /^render check failed/.test(error) ? "checking" : /copy|drive full|did not verify/.test(error) ? "writing" : "rendering";
+  const order = RENDER_STEPS.map(([key]) => key);
+  const at = render.status === "done" ? order.length : order.indexOf(failed || (render.status === "paused" ? "rendering" : render.status));
+  return html`${RENDER_STEPS.map(([key, name], i) => {
+    if (i < at) return html`<${Chip} state="done" name=${name} />`;
+    if (key === failed) return html`<${Chip} state="error" name=${name} title=${error} />`;
+    if (i === at && render.status !== "queued") {
+      const paused = render.status === "paused";
+      return html`<${Chip} state="running" name=${name} paused=${paused}
+        percent=${key === "rendering" && render.progress != null ? Math.round(render.progress * 100) : null}
+        extra=${key === "rendering" && render.eta_s && !paused ? ` · ${fmtEta(render.eta_s)} left` : ""} />`;
+    }
+    return html`<${Chip} name=${name} />`;
+  })}${render.youtube && render.status !== "error" && html`<${YouTubeChip} channel=${render.youtube_channel} />`}`;
+}
+
+/** How the hub got on with aligning the edit's audio. Said only when it may be off, and not once
+ *  the user has put it in place (Sync in the editor): user, 2026-12-31. */
+function SyncState({ bounce, alignedByHand }) {
+  const sync = bounce.sync || {};
+  if (sync.state === "syncing") return html`<${Chip} state="running" name="Sync" extra=${sync.note ? ` · ${sync.note}` : ""} />`;
+  if (alignedByHand || sync.anchor === "by hand" || (sync.state === "synced" && (sync.confidence || "high") === "high")) return null;
+  const why = sync.state === "synced" ? `the hub aligned it but isn't sure (${[`confidence ${sync.confidence}`, ...(sync.notes || [])].join("; ")})`
+    : `the hub couldn't align it${sync.reason ? ` (${sync.reason})` : ""}`;
+  return html`<span class="sync warn" title=${`Check it with Sync in the editor: ${why}`}>may need manual audio alignment</span>`;
+}
+
+/** The edit as it was: opens in the editor, to look at and perhaps restore. */
+function OpenCheckpoint({ take, song, checkpoint }) {
+  if (!checkpoint) return null;
+  return html`<a class="key small signal" href=${editorLink(take, song.id, checkpoint)}
+                 target="_blank" rel="noopener" title="Open the edit as it was then. Nothing changes until you press Restore there">open</a>`;
+}
+
+/** "0:14 to 0:34" */
+const partOf = checkpoint => (checkpoint ? `${fmtDur(checkpoint.start_s)} to ${fmtDur(checkpoint.end_s)}` : null);
+const words = (...parts) => parts.filter(Boolean).join(" · ");
+
+/** An uploaded audio track. The edit uses one at a time, normally the newest; the ones it
+ *  replaced are quieter, and still there for the checkpoints and videos made with them. */
+function BounceRow({ take, song, bounce, activity }) {
+  if (!bounce.complete) return { icon: "note", what: "Audio", details: html`<${Chip} state="running" name="Uploading" percent=${Math.floor(100 * bounce.received / bounce.bytes)} />` };
+  const used = song.audio && song.audio.version === bounce.version;
+  const findingBeats = activity && activity.kind === "beats" && activity.take === take && activity.song === song.id
+    && activity.version === "v" + bounce.version;
+  const file = bounce.original_name || bounce.filename;
+  return {
+    icon: bounce.hub_mic ? "mic" : "note", what: "Audio", quiet: !used,
+    details: html`<span class="file-name">${bounce.hub_mic ? "the hub mic's recording" : file}</span>
+      ${used ? html` <${SyncState} bounce=${bounce} alignedByHand=${song.audio.aligned_by_hand} />` : html` <small>not used now</small>`}
+      ${findingBeats && html`<${Chip} state="running" name="Find the beats" />`}
+      <${DriveChip} take=${take} onDrive=${bounce.on_drive} activity=${activity} />`,
+    keys: html`<${Download} href=${`/media-audio/${take}/${song.id}/v${bounce.version}`} name=${file} what=${`the audio (${file})`} />`,
+  };
+}
+
+function VideoRow({ take, takeLabel, song, video, checkpoint, driveOk, openDialog }) {
+  const upload = video.youtube;
+  const uploading = upload && upload.status !== "done";
+  const uploaded = upload && upload.status === "done";
+  return {
+    icon: isStory(video) ? "phone" : "clapper", what: capital(videoLabel(video)),
+    details: html`${checkpoint && checkpoint.name && html`<b>${checkpoint.name}</b> `}
+      <small>${words(partOf(checkpoint), video.length_s && `${fmtDur(video.length_s)} long`, video.bytes && fmtBytes(video.bytes))}</small>
+      ${uploaded && upload.thumbnail === "error" && html` <small class="warn">the thumbnail wasn't set: ${upload.thumbnail_error || ""}</small>`}
+      ${(uploading || video.upload_error) && html` <${YouTubeChip} upload=${upload} error=${video.upload_error} />`}`,
+    keys: html`
+      <button class="key small" disabled=${!driveOk} title=${driveOk ? "" : "The STUDIO drive isn't in the hub"}
+              onClick=${() => openDialog({ kind: "player", take, file: video.file })}>▶ watch</button>
+      <${Download} href=${`/media/${take}/${video.file}`} name=${videoFileName(takeLabel, song, video)}
+                   what=${videoLabel(video)} disabled=${!driveOk} tip="The STUDIO drive isn't in the hub" />
+      ${video.thumbnail && html`<a class="key small" href=${`/media/${take}/${video.thumbnail}`} target="_blank" rel="noopener"
+                                   title="The YouTube thumbnail made with this video (1280×720)">thumbnail</a>`}
+      ${uploaded && html`<a class="key small" href=${upload.studio_url || upload.url} target="_blank" rel="noopener"
+                             title=${`On ${upload.channel || "YouTube"}: open it in YouTube Studio to check it and publish`}>YouTube</a>`}
+      <${OpenCheckpoint} take=${take} song=${song} checkpoint=${checkpoint} />`,
+  };
+}
+
+function RenderRow({ take, song, job, checkpoint }) {
+  const story = job.kind === "story";
+  return {
+    icon: story ? "phone" : "clapper", what: story ? "New story" : "New video",
+    details: html`${checkpoint && checkpoint.name && html`<b>${checkpoint.name}</b> `}
+      <small>${partOf(checkpoint)}</small> ${job.status === "queued"
+        ? html`<${Chip} name="Queued" title=${job.status_note || ""} />`
+        : html`<span class="chips"><${RenderChips} render=${job} /></span>`}
+      ${job.status === "error" && html`<small class="bad">${job.error}</small>`}`,
+    keys: html`<${OpenCheckpoint} take=${take} song=${song} checkpoint=${checkpoint} />`,
+  };
+}
+
+function CheckpointRow({ take, song, checkpoint }) {
+  return {
+    icon: "flag", what: "Checkpoint", quiet: checkpoint.kind.startsWith("before_") && !checkpoint.name,
+    details: html`<b>${checkpointName(checkpoint)}</b> <small>${words(checkpointReason(checkpoint), partOf(checkpoint))}</small>`,
+    keys: html`<${OpenCheckpoint} take=${take} song=${song} checkpoint=${checkpoint} />`,
+  };
+}
+
+const ROWS = { bounce: BounceRow, video: VideoRow, render: RenderRow, checkpoint: CheckpointRow };
+
+export function SongHistory({ song, ...rest }) {
+  const [all, setAll] = useState(false);
+  const rows = historyRows(song);
+  const shown = all ? rows : firstRows(rows, FIRST_ROWS);
+  if (!rows.length) return null;
+  return html`
+    <table class="song-history">
+      <thead><tr><th>When</th><th>What</th><th>Details</th><th><span class="sr-only">Actions</span></th></tr></thead>
+      <tbody>${shown.map(row => {
+        const { icon, what, details, keys, quiet } = ROWS[row.kind]({ song, ...rest, ...row });
+        return html`
+          <tr key=${row.key} class=${quiet ? "quiet" : ""}>
+            <td class="when">${row.at ? whenText(row.at) : ""}</td>
+            <td class="what"><span><${Icon} name=${icon} size=${15} />${what}</span></td>
+            <td class="details">${details}</td>
+            <td class="keys"><div>${keys}</div></td>
+          </tr>`;
+      })}</tbody>
+    </table>
+    ${rows.length > shown.length && html`<button class="key small quiet more-rows" onClick=${() => setAll(true)}>show all ${rows.length}</button>`}
+    ${all && rows.length > FIRST_ROWS && html`<button class="key small quiet more-rows" onClick=${() => setAll(false)}>show fewer</button>`}`;
+}

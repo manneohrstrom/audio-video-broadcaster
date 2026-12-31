@@ -40,14 +40,15 @@ export const identifyPhone = phoneId => request("POST", `/api/phone/${encodeURIC
 export const reloadPhone = phoneId => request("POST", `/api/phone/${encodeURIComponent(phoneId)}/reload`, {});
 /** Delete a take: its folder on the drive and what the hub keeps for it (refused while anything runs for it). */
 export const deleteTake = take => request("POST", `/api/takes/${encodeURIComponent(take)}/delete`, {});
-export const requestSync = (take, song, version) => request("POST", "/api/sync", { take, song, version });
 
 // Bounce uploads (hub/hubd/audio.py)
 export const loadSongs = take => request("GET", `/api/audio/${take}`);
 export const newSong = (take, name) => request("POST", `/api/audio/${take}/songs`, { name });
+export const renameSong = (take, song, name) => request("POST", `/api/audio/${take}/${song}/name`, { name });
+/** Delete a song (an edit on the page): its audio, cut, checkpoints and videos (refused while anything runs for it). */
+export const deleteSong = (take, song) => request("POST", `/api/audio/${take}/${song}/delete`, {});
 export const newVersion = (take, song, filename, bytes) => request("POST", `/api/audio/${take}/${song}/versions`, { filename, bytes });
 export const finishUpload = (take, song, version) => request("POST", `/api/audio/${take}/${song}/v${version}/finish`, {});
-export const chooseVersion = (take, song, version) => request("POST", `/api/audio/${take}/${song}/choose`, { version });
 
 /** One piece of an upload. Returns the raw response: the uploader handles 409 (rig busy) itself. */
 export const putPiece = (take, song, version, offset, blob) =>

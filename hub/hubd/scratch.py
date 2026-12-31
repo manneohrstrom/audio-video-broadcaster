@@ -117,7 +117,8 @@ class Scratch:
                     "seconds": round(self.samples / self.cfg["rate"], 1) if rec else None, "error": self.error}
 
     def start(self, take_id):
-        """Start recording for a take. Never raises: REC must not depend on the mic."""
+        """Start recording for a take. Never raises: hubd refuses REC without a mic, and stops
+        a start whose mic isn't recording; LIVE goes on without it."""
         try:
             with self.lock:
                 if self.thread is not None or not self.cfg["enabled"]:

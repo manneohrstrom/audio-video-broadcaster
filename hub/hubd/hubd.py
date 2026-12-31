@@ -26,6 +26,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import audio  # noqa: E402
 import budget  # noqa: E402
 import ai_cut  # noqa: E402
+import checkpoints  # noqa: E402
 import camera_tags  # noqa: E402
 import gemini  # noqa: E402
 import lamp  # noqa: E402
@@ -42,7 +43,7 @@ import traffic  # noqa: E402
 import editor_projects  # noqa: E402
 import health_history  # noqa: E402
 
-VERSION = "0.93.1"
+VERSION = "0.98.0"
 LOOK_TABLE_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")         # a colour table's file name
 YOUTUBE_CHANNEL_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")   # a channel login's file name
 SHOT_LINGER_S = 1.5         # the camera icon stays on this long after a still
@@ -333,27 +334,6 @@ def take_summary(take_id, manifests, errors, limit_us=1000):
 
 
 
-def newest_unread_render(cfg, take, song, kind="edit"):
-    """(epoch s, request) of the newest render request for this song waiting in hub-ingest's
-    commands folder (ingest reads and removes them between its steps), or None."""
-    folder = os.path.join(cfg["ingest_dir"], "commands")
-    try:
-        names = sorted(os.listdir(folder), reverse=True)
-    except OSError:
-        return None
-    for name in names:
-        if not name.endswith("-render.json"):
-            continue
-        try:
-            with open(os.path.join(folder, name)) as f:
-                request = json.load(f)
-        except (OSError, ValueError):
-            continue                          # read and removed by ingest meanwhile
-        if (request.get("take"), request.get("song"), request.get("kind") or "edit") == (take, song, kind):
-            return int(name.split("-")[0]) / 1e9, request
-    return None
-
-
 ACTIVE_JOB = ("queued", "rendering", "paused", "checking", "writing", "syncing")
 UNREAD_NOTE = "the hub starts it after its current step"
 
@@ -362,7 +342,8 @@ def unread_ingest_jobs(cfg):
     """Render and sync requests still waiting in hub-ingest's commands folder (it reads them
     only between its steps, so during a long render a new request waits there unseen), as
     queued jobs keyed the way hub-ingest keys them in state.json:
-    {"renders": {"<take>/<song>:edit|story" or "<take>/<song>/v<N>": job}, "syncs": {"<take>/<song>/v<N>": job}}."""
+    {"renders": {"<take>/<song>:edit|story:<checkpoint>" or "<take>/<song>/v<N>": job},
+     "syncs": {"<take>/<song>/v<N>": job}}."""
     out = {"renders": {}, "syncs": {}}
     folder = os.path.join(cfg["ingest_dir"], "commands")
     try:
@@ -387,7 +368,12 @@ def unread_ingest_jobs(cfg):
             key, group = "%s/%s/v%d" % (take, song, version), "syncs"
         else:
             key, group = ("%s/%s:%s" % (take, song, kind) if kind else "%s/%s/v%d" % (take, song, version)), "renders"
+            if kind and request.get("checkpoint"):
+                key += ":" + str(request["checkpoint"])
+        if key in out[group]:
+            continue                          # asked twice: ingest takes the first
         out[group][key] = {"take": take, "song": song, "version": version, "status": "queued",
+                           "kind": kind or "quick", "checkpoint": request.get("checkpoint") if kind else None,
                            "queued_at": queued_at, "status_note": UNREAD_NOTE, "progress": None, "error": None,
                            "youtube": kind == "edit" and request.get("youtube") is True,
                            "youtube_channel": request.get("youtube_channel") if kind == "edit" else None}
@@ -404,8 +390,25 @@ def with_unread_jobs(jobs, unread):
     return merged
 
 
+def song_jobs(jobs, take, song, kind):
+    """The song's renders of one kind ("edit" or "story"), in the order they were asked for."""
+    key = "%s/%s:%s" % (take, song, kind)
+    return sorted((job for k, job in jobs.items() if k == key or k.startswith(key + ":")),
+                  key=lambda job: job.get("queued_at") or 0)
+
+
+def shown_job(jobs):
+    """The one to show of these: the one being made, else the next in the queue, else the
+    newest finished or failed one. None without any."""
+    running = [job for job in jobs if job.get("status") in ACTIVE_JOB and job["status"] != "queued"]
+    queued = [job for job in jobs if job.get("status") == "queued"]
+    ended = sorted((job for job in jobs if job.get("status") not in ACTIVE_JOB),
+                   key=lambda job: job.get("finished") or job.get("queued_at") or 0)
+    return next(iter(running + queued + ended[::-1]), None)
+
+
 class Hub:
-    def __init__(self, cfg, nodes=None, clock=time.time, sleep=time.sleep):
+    def __init__(self, cfg, nodes=None, clock=time.time, sleep=time.sleep, mic=None):
         self.cfg = cfg
         self.nodes = nodes or HttpNodes(cfg["node_port"])
         self.clock, self.sleep = clock, sleep
@@ -459,7 +462,7 @@ class Hub:
         self.spawn = lambda fn, *a: threading.Thread(target=fn, args=a, daemon=True).start()
         self.lamp = lamp.Lamp(cfg.get("lamp"), self.lamp_inputs, log)
         adir = cfg.get("audio_dir") or os.path.join(cfg["state_dir"], "audio")
-        self.audio = audio.Audio(adir, takes=self.take_ids, busy=self.rig_busy)
+        self.audio = audio.Audio(adir, takes=self.take_ids, busy=self.rig_busy, log=log)
         self.history = health_history.HealthHistory()           # the page's sparklines
         # The editor (docs/editor-plan.md, M-E3): one song version at a time.
         self.editor = editor_projects.EditorProjects(
@@ -470,7 +473,8 @@ class Hub:
             proxies_dir=os.path.join(cfg["state_dir"], "proxies"),
             request_thumbnails=lambda take_id: self.ingest_command("thumbs", take=take_id),
             read_drive_edit=self.read_drive_edit, sync_job=self.sync_job, names=self.names, tags=self.tags)
-        self.scratch = scratch.Scratch(cfg.get("scratch"), adir, log)
+        self.checkpoints = checkpoints.Checkpoints(os.path.join(cfg["state_dir"], "checkpoints"), self.editor, clock=clock)
+        self.scratch = mic or scratch.Scratch(cfg.get("scratch"), adir, log)
         # The AI cut (docs/ai-cut-plan.md): only when the user presses the editor's AI cut.
         self.notifier = notify.from_config(cfg)
         self.ai_cut = ai_cut.AiCut(cfg["state_dir"], gemini.Gemini(cfg["ai_key_path"]), self.editor,
@@ -1001,6 +1005,8 @@ class Hub:
                     raise Refused(["no cameras online"])
             problems = [p for n in names for p in arm_problems(n, self.status[n], self.cfg["checks"])]
             live = [n for n in names if self.status[n]["mode"] == "live"] if not problems else []
+        if not self.scratch.device():               # the setup needs it (user, 2026-12-31): every take has its sound
+            problems.append("no hub mic plugged in")
         if problems:
             raise Refused(problems)
         bud = self.compute_budget(names)
@@ -1044,6 +1050,9 @@ class Hub:
             left = self._wait_modes(names, "recording", self.cfg["sync_timeout_s"])
             if left:
                 raise NodeError("no sync within %ds: %s" % (self.cfg["sync_timeout_s"], ", ".join(left)))
+            mic = self.scratch.status()
+            if mic["state"] != "recording" or mic["error"]:
+                raise NodeError("the hub mic isn't recording: %s" % (mic["error"] or mic["state"]))
         except Exception as e:  # noqa: BLE001
             # Abort: stop anything that did start, keep whatever they recorded.
             self._stop_all(names, aborted=str(e))
@@ -1229,15 +1238,31 @@ class Hub:
         syncs = with_unread_jobs(st.get("syncs") or {}, unread["syncs"])
         videos = st.get("videos") or {}
         for tid, t in st["takes"].items():
+            of_take = {k.split("/", 1)[1]: j for k, j in jobs.items() if k.startswith(tid + "/")}
+            for song_kind in {k.rsplit(":", 1)[0] for k in of_take if k.count(":") == 2}:      # one to show of each kind
+                song_id, kind = song_kind.split(":")
+                of_take[song_kind] = shown_job(song_jobs(jobs, tid, song_id, kind))
             a = self.audio.summary(tid, set(copied.get(tid) or {}),
-                                   {k.split("/", 1)[1]: j for k, j in jobs.items() if k.startswith(tid + "/")},
+                                   of_take,
                                    {k.split("/", 1)[1]: j for k, j in syncs.items() if k.startswith(tid + "/")},
                                    videos.get(tid) or {})
             for song in a.get("songs") or []:
-                self.add_youtube(tid, song, jobs.get("%s/%s:edit" % (tid, song["id"])) or {})
+                made = song_jobs(jobs, tid, song["id"], "edit")
+                self.add_youtube(tid, song, shown_job(made) or {})
+                # The archive's table: every render waiting, running or failed, and the checkpoints.
+                song["jobs"] = [self.job_in_the_table(job) for job in made + song_jobs(jobs, tid, song["id"], "story")
+                                if job.get("status") != "done"]
+                song["checkpoints"] = self.checkpoints.list(tid, song["id"])
+                song["audio"] = self.editor.current_audio(tid, song)
             if a:
                 t["audio"] = a
         return st
+
+    def job_in_the_table(self, job):
+        out = {k: job.get(k) for k in ("kind", "status", "progress", "eta_s", "error", "status_note", "version",
+                                       "checkpoint", "queued_at", "finished", "youtube")}
+        out["youtube_channel"] = self.youtube_channel_name(job.get("youtube_channel")) if job.get("youtube") else None
+        return out
 
     def add_youtube(self, take, song, job):
         """The YouTube upload with the song's video render (a fourth step after Write to drive)
@@ -1337,26 +1362,56 @@ class Hub:
                     or any("written" in (c.get("done") or []) for c in cameras))
         if on_drive and not index.get("present") or take.get("complete") and take_id not in (index.get("takes") or {}):
             return ["its drive isn't plugged in"]
-        reasons = []
-        for jobs, what in ((st.get("renders") or {}, "a video is being made"), (st.get("syncs") or {}, "a bounce is syncing")):
-            if any(k.startswith(take_id + "/") and j.get("status") in ("queued", "rendering", "paused", "checking",
-                                                                        "writing", "syncing")
-                   for k, j in jobs.items()):
-                reasons.append(what)
+        reasons = self.unfinished_work(st, take_id)
         try:
             songs = self.audio.list(take_id).get("songs") or []
         except ValueError:                           # not in the take log (adopted from a drive): no uploads here
             songs = []
         if any(not v.get("complete") for song in songs for v in song["versions"]):
             reasons.append("a bounce is still uploading")
+        return reasons
+
+    def unfinished_work(self, st, take_id, song=None):
+        """What is being made or sent right now for a take, or for one song of it."""
+        owner = "%s/%s" % (take_id, song) if song else take_id
+        uploads = "%s_%s_" % (take_id, song) if song else take_id + "_"
+        reasons = []
+        for jobs, what in ((st.get("renders") or {}, "a video is being made"), (st.get("syncs") or {}, "a bounce is syncing")):
+            if any(k.startswith((owner + "/", owner + ":")) and j.get("status") in ("queued", "rendering", "paused", "checking",
+                                                                                    "writing", "syncing")
+                   for k, j in jobs.items()):
+                reasons.append(what)
         spool = self.cfg["youtube_spool_dir"]
         for name in sorted(os.listdir(spool)) if os.path.isdir(spool) else []:
-            if name.startswith(take_id + "_") and name.endswith(".json"):
+            if name.startswith(uploads) and name.endswith(".json"):
                 record = self.youtube_upload(name[:-len(".json")]) or {}
                 if record.get("status") not in (None, "done", "error"):
                     reasons.append("a video is still uploading to YouTube")
                     break
         return reasons
+
+    def request_delete_song(self, take_id, song):
+        """The hub page's "delete edit": one song with its audio, cut, checkpoints and videos.
+        It leaves the page at once; hub-ingest removes the files (ingest.clean_deleted_songs).
+        Videos already on YouTube stay there."""
+        if self.rig_busy():
+            raise Refused(["not while a take or live session is running"])
+        st = self.read_ingest_file()
+        index = st.get("drive_index") or {}
+        take = (st.get("takes") or {}).get(take_id) or {}
+        reasons = []
+        if take.get("complete") and not (index.get("present") and take_id in (index.get("takes") or {})):
+            reasons.append("its drive isn't plugged in")
+        unread = unread_ingest_jobs(self.cfg)
+        jobs = {"renders": with_unread_jobs(st.get("renders") or {}, unread["renders"]),
+                "syncs": with_unread_jobs(st.get("syncs") or {}, unread["syncs"])}
+        reasons += self.unfinished_work(jobs, take_id, song)
+        cutting = self.ai_cut.running
+        if cutting and (cutting["take"], cutting["song"]) == (take_id, song):
+            reasons.append("a smart cut is running")
+        if reasons:
+            raise Refused(reasons)
+        return self.audio.delete_song(take_id, song)
 
     def take_camera_tags(self, take, summary):
         """The take record's camera_tags: each of its cameras' role, as copied at REC. A camera
@@ -1479,64 +1534,88 @@ class Hub:
         except (OSError, ValueError):
             return None
         out = {k: record.get(k) for k in ("status", "progress", "url", "studio_url", "note", "error", "video_number",
-                                          "thumbnail", "thumbnail_error")}
+                                          "thumbnail", "thumbnail_error", "finished_at", "queued_at")}
         out["channel"] = self.youtube_channel_name(record.get("channel"))
         return out
 
-    def request_edit_render(self, take, song, version, youtube_channel=None, kind="edit"):
+    def request_edit_render(self, take, song, youtube_channel=None, kind="edit"):
         """The editor's edit as the finished video (hub-ingest's edit_render.py), when idle.
         youtube_channel: then upload it (private) to that channel, when the hub is signed in
         to it (the song's choice in the editor; None: no upload).
-        kind "story": its Instagram story instead (story_render.py; never uploaded)."""
+        kind "story": its Instagram story instead (story_render.py; never uploaded).
+        The render is made from a checkpoint of the edit as it is now (checkpoints.py), so
+        several can wait in the queue while the edit goes on changing (user, 2026-12-31)."""
         if kind not in ("edit", "story"):
             raise ValueError("kind must be edit or story")
-        path = self.editor.working_copy_path(take, song, version)
+        path = self.editor.working_copy_path(take, song)
         if not os.path.exists(path):
             older = self.editor._older_per_version_copy(take, song)
             if not older:
                 raise ValueError("nothing to render yet: make a cut in the editor first")
             shutil.copyfile(older, path)                 # edits saved per bounce version before 2026-11-17
-        if not self.audio.version_info(take, song, version).get("synced"):
-            raise ValueError("this song isn't synced to the take yet")
         if youtube_channel is not None and not YOUTUBE_CHANNEL_ID.match(str(youtube_channel)):
             raise ValueError("bad YouTube channel")
         signed_in = {c["id"] for c in self.youtube_channels()}
         if kind != "edit" or youtube_channel not in signed_in:
             youtube_channel = None
         try:
-            song_name = self.editor._song_and_version(take, song, version)[0].get("name") or song
-        except (ValueError, OSError, KeyError):
+            song_name = next(s["name"] for s in self.audio.list(take)["songs"] if s["id"] == song) or song
+        except (ValueError, OSError, KeyError, StopIteration):
             song_name = song
-        return self.ingest_command("render", take=take, song=song, version=version, kind=kind,
-                                   youtube=youtube_channel is not None, youtube_channel=youtube_channel,
-                                   song_name=song_name, take_name=self.names.take(take))
+        checkpoint = self.checkpoints.make(take, song, "story" if kind == "story" else "video")
+        jobs = song_jobs(self.render_jobs(), take, song, kind)
+        if any(job.get("checkpoint") == checkpoint["id"] and job.get("status") in ACTIVE_JOB for job in jobs):
+            return {"already": True, "checkpoint": checkpoint}
+        self.ingest_command("render", take=take, song=song, version=checkpoint["bounce_version"], kind=kind, checkpoint=checkpoint["id"],
+                            youtube=youtube_channel is not None, youtube_channel=youtube_channel,
+                            song_name=song_name, take_name=self.names.take(take))
+        return {"queued": "render", "checkpoint": checkpoint}
 
-    def edit_render_status(self, take, song, version, kind="edit"):
-        """The newest render job of this song's edit (kind "story": of its story), from
-        hub-ingest's state (or {})."""
+    def render_jobs(self):
+        """hub-ingest's renders, with the requests it hasn't read yet."""
         try:
             with open(os.path.join(self.cfg["ingest_dir"], "state.json")) as f:
                 jobs = json.load(f).get("renders") or {}
         except (OSError, ValueError):
             jobs = {}
-        job = jobs.get("%s/%s:%s" % (take, song, "story" if kind == "story" else "edit")) or {}
-        waiting = newest_unread_render(self.cfg, take, song, kind)
-        if waiting and waiting[0] > (job.get("queued_at") or 0):
-            # Asked for, but hub-ingest hasn't read the request yet (it does between steps).
-            return {"status": "queued", "status_note": "the hub starts it after its current step",
-                    "youtube": bool(waiting[1].get("youtube")), "upload": None,
-                    "youtube_channel": self.youtube_channel_name(waiting[1].get("youtube_channel"))
-                    if waiting[1].get("youtube") else None}
+        return with_unread_jobs(jobs, unread_ingest_jobs(self.cfg)["renders"])
+
+    def edit_render_status(self, take, song, kind="edit"):
+        """The render to show for this song's edit (kind "story": for its story): the one being
+        made, the next one, or the newest finished (or {}); and how many more are waiting."""
+        jobs = song_jobs(self.render_jobs(), take, song, "story" if kind == "story" else "edit")
+        job = shown_job(jobs) or {}
         status = {k: job.get(k) for k in ("status", "progress", "eta_s", "error", "file", "status_note", "length_s",
                                           "render_s", "version", "video_number", "youtube", "upload_error",
-                                          "thumbnail_error")}
+                                          "thumbnail_error", "checkpoint")}
+        status["waiting"] = sum(1 for other in jobs if other.get("status") == "queued" and other is not job)
         status["upload"] = self.youtube_upload(job.get("upload"))
         status["youtube_channel"] = self.youtube_channel_name(job.get("youtube_channel")) if job.get("youtube") else None
         return status
 
+    def checkpoint_list(self, take, song):
+        """The song's checkpoints, newest first, each with the videos made from it."""
+        videos = (((self.read_ingest_file() or {}).get("videos") or {}).get(take) or {}).get(song) or []
+        active = [job for kind in ("edit", "story") for job in song_jobs(self.render_jobs(), take, song, kind)
+                  if job.get("status") in ACTIVE_JOB]
+        out = self.checkpoints.list(take, song)
+        for found in out:
+            found["videos"] = [{"format": v.get("format") or "video", "number": v.get("number"), "file": v.get("file")}
+                               for v in videos if v.get("checkpoint") == found["id"]]
+            found["rendering"] = any(job.get("checkpoint") == found["id"] for job in active)
+        return {"checkpoints": out}
+
+    def checkpoint_project(self, take, song, checkpoint_id):
+        """The song opened at an older state, to look at and perhaps go back to."""
+        document = self.checkpoints.get(take, song, checkpoint_id)
+        project = self.editor.project(take, song, checkpoint=document)
+        project["checkpoint"] = checkpoints.summary(document)
+        return project
+
     def sync_job(self, take, song, version):
-        """hub-ingest's automatic sync job for this bounce version, or None."""
-        return ((self.read_ingest_file() or {}).get("syncs") or {}).get("%s/%s/v%d" % (take, song, version))
+        """hub-ingest's automatic sync job for this bounce version (also one it hasn't read yet), or None."""
+        jobs = with_unread_jobs((self.read_ingest_file() or {}).get("syncs") or {}, unread_ingest_jobs(self.cfg)["syncs"])
+        return jobs.get("%s/%s/v%d" % (take, song, version))
 
     def request_sync(self, take, song, version):
         """hub-ingest syncs the bounce to the take from the hub mic (audiosync.py)."""
@@ -1651,12 +1730,15 @@ class Handler(BaseHTTPRequestHandler):
     P_PHONE_ME = re.compile(r"^/api/phone/me/([^/]+)$")
     P_AUDIO = re.compile(r"^/api/audio/(\d{8}-\d{6})$")
     P_TAKE_DELETE = re.compile(r"^/api/takes/(\d{8}-\d{6})/delete$")
-    P_EDITOR = re.compile(r"^/api/editor/(\d{8}-\d{6})/([a-z0-9-]{1,41})/v(\d{1,4})$")
+    P_EDITOR = re.compile(r"^/api/editor/(\d{8}-\d{6})/([a-z0-9-]{1,41})$")
     # The AI cut: a song version's preview and run; a song's runs.
-    P_AI_SONG = re.compile(r"^/api/ai-cut/(\d{8}-\d{6})/([a-z0-9-]{1,41})/v(\d{1,4})/(preview|run|audio)$")
+    P_AI_SONG = re.compile(r"^/api/ai-cut/(\d{8}-\d{6})/([a-z0-9-]{1,41})/(preview|run|audio)$")
     P_AI_RUNS = re.compile(r"^/api/ai-cut/(\d{8}-\d{6})/([a-z0-9-]{1,41})/runs(?:/([0-9-]{15,24})(/audio)?)?$")
-    P_EDITOR_RENDER = re.compile(r"^/api/editor/(\d{8}-\d{6})/([a-z0-9-]{1,41})/v(\d{1,4})/render$")
-    P_EDITOR_SYNC = re.compile(r"^/api/editor/(\d{8}-\d{6})/([a-z0-9-]{1,41})/v(\d{1,4})/sync$")
+    P_LATEST_AUDIO = re.compile(r"^/api/editor/(\d{8}-\d{6})/([a-z0-9-]{1,41})/latest-audio$")
+    P_CHECKPOINTS = re.compile(r"^/api/editor/(\d{8}-\d{6})/([a-z0-9-]{1,41})/checkpoints$")
+    P_CHECKPOINT = re.compile(r"^/api/editor/(\d{8}-\d{6})/([a-z0-9-]{1,41})/checkpoints/(\d{8}-\d{6}(?:-\d{1,3})?)$")
+    P_CHECKPOINT_RESTORE = re.compile(r"^/api/editor/(\d{8}-\d{6})/([a-z0-9-]{1,41})/checkpoints/(\d{8}-\d{6}(?:-\d{1,3})?)/restore$")
+    P_EDITOR_RENDER = re.compile(r"^/api/editor/(\d{8}-\d{6})/([a-z0-9-]{1,41})/render$")
     P_EDITOR_WAVEFORM = re.compile(r"^/api/editor/(\d{8}-\d{6})/([a-z0-9-]{1,41})/v(\d{1,4})/waveform$")
     # Strip thumbnails (hub-ingest's thumbnails.py): index.json and sheet-NNN.jpg per camera.
     # Film overlays (hub/tools/add_overlay.py): /media-overlay/<id>/clip.mp4 or preview.mp4
@@ -1668,6 +1750,8 @@ class Handler(BaseHTTPRequestHandler):
     P_AUDIO_VERSIONS = re.compile(r"^/api/audio/(\d{8}-\d{6})/([a-z0-9-]+)/versions$")
     P_AUDIO_PIECE = re.compile(r"^/api/audio/(\d{8}-\d{6})/([a-z0-9-]+)/v(\d+)\?offset=(\d+)$")
     P_AUDIO_FINISH = re.compile(r"^/api/audio/(\d{8}-\d{6})/([a-z0-9-]+)/v(\d+)/finish$")
+    P_AUDIO_NAME = re.compile(r"^/api/audio/(\d{8}-\d{6})/([a-z0-9-]+)/name$")
+    P_AUDIO_DELETE = re.compile(r"^/api/audio/(\d{8}-\d{6})/([a-z0-9-]+)/delete$")
     P_AUDIO_CHOOSE = re.compile(r"^/api/audio/(\d{8}-\d{6})/([a-z0-9-]+)/choose$")
     QUIET = ("/api/status", "/api/time", "/api/phone/poll", "/api/phone/chunk", "/api/phone/log",
              "/api/snap/", "/api/phone/snap/", "/api/show/screen")
@@ -1852,7 +1936,10 @@ class Handler(BaseHTTPRequestHandler):
         m = self.P_EDITOR_RENDER.match(self.path.split("?")[0])
         if m:
             kind = "story" if "kind=story" in self.path else "edit"
-            return self._send(200, h.edit_render_status(m.group(1), m.group(2), int(m.group(3)), kind))
+            return self._send(200, h.edit_render_status(m.group(1), m.group(2), kind))
+        m = self.P_CHECKPOINTS.match(path)
+        if m:
+            return self._send(200, h.checkpoint_list(*m.groups()))
         m = self.P_EDITOR_WAVEFORM.match(self.path.split("?")[0])
         if m:
             try:
@@ -1864,8 +1951,10 @@ class Handler(BaseHTTPRequestHandler):
         m = self.P_EDITOR.match(self.path.split("?")[0])
         if m:
             try:
-                mode = "sync" if "mode=sync" in self.path else "edit"         # Sync mode: place the bounce by hand
-                return self._send(200, h.editor.project(m.group(1), m.group(2), int(m.group(3)), mode))
+                query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                if query.get("checkpoint"):                                   # an older state of the edit, to look at
+                    return self._send(200, h.checkpoint_project(m.group(1), m.group(2), query["checkpoint"][0]))
+                return self._send(200, h.editor.project(m.group(1), m.group(2)))
             except ValueError as e:
                 return self._send(400, {"error": str(e)})
         if path in ("/show", "/show/"):            # a view of the hub page now; its first address
@@ -1951,19 +2040,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, f.read(), content_type)
 
     def do_PUT(self):
-        m = self.P_EDITOR_SYNC.match(self.path)
-        if m:                                      # Sync mode's Save: {"bounce_start_ns"} (by hand)
-            try:
-                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
-                return self._send(200, self.hub.editor.save_sync(m.group(1), m.group(2), int(m.group(3)),
-                                                                 body.get("bounce_start_ns")))
-            except ValueError as e:
-                return self._send(400, {"error": str(e)})
         m = self.P_EDITOR.match(self.path)
         if m:
             try:
                 edit = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
-                return self._send(200, self.hub.editor.save_edit(m.group(1), m.group(2), int(m.group(3)), edit))
+                return self._send(200, self.hub.checkpoints.save_edit(m.group(1), m.group(2), edit.get("song_version"), edit))
             except ValueError as e:
                 return self._send(400, {"error": str(e)})
         m = self.P_AUDIO_PIECE.match(self.path)
@@ -2053,20 +2134,44 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, h.audio.new_version(m.group(1), m.group(2), b.get("filename"), b.get("bytes")))
             m = self.P_AUDIO_FINISH.match(self.path)
             if m:
+                was_there = h.audio.version_info(m.group(1), m.group(2), int(m.group(3))).get("complete")
                 v = h.audio.finish(m.group(1), m.group(2), int(m.group(3)))
                 if v.get("complete"):
+                    if not was_there:              # it's the edit's audio from now on
+                        h.checkpoints.new_audio(m.group(1), m.group(2), int(m.group(3)))
                     h.request_sync(m.group(1), m.group(2), int(m.group(3)))    # automatic sync (Track A)
                 return self._send(200, v)
+            m = self.P_LATEST_AUDIO.match(self.path)
+            if m:
+                return self._send(200, {"kept": h.checkpoints.use_latest_audio(*m.groups())})
+            m = self.P_CHECKPOINTS.match(self.path)
+            if m:                                  # {"name", "kind"}: keep the edit as it is now
+                kind = b.get("kind") if b.get("kind") in checkpoints.FROM_THE_PAGE else "manual"
+                make = h.checkpoints.make if kind == "manual" else h.checkpoints.keep_current
+                more = {"name": b.get("name")} if kind == "manual" else {}
+                return self._send(200, {"checkpoint": make(*m.groups(), kind=kind, **more)})
+            m = self.P_CHECKPOINT.match(self.path)
+            if m:                                  # {"name"}: "" shows its time again
+                return self._send(200, {"checkpoint": h.checkpoints.rename(*m.groups(), b.get("name"))})
+            m = self.P_CHECKPOINT_RESTORE.match(self.path)
+            if m:
+                return self._send(200, h.checkpoints.restore(*m.groups()))
             m = self.P_EDITOR_RENDER.match(self.path)
             if m:                                  # "Make video" / "Make story" in the editor
                 # {"youtube_channel": id or null}; an older page's {"youtube": true}: the default channel
                 channel = b.get("youtube_channel") if "youtube_channel" in b else (
                     h.cfg["youtube_default_channel"] if b.get("youtube") is True else None)
-                return self._send(200, h.request_edit_render(m.group(1), m.group(2), int(m.group(3)),
+                return self._send(200, h.request_edit_render(m.group(1), m.group(2),
                                                              youtube_channel=channel,
                                                              kind="story" if b.get("kind") == "story" else "edit"))
             if self.path == "/api/sync":           # {"take", "song", "version"}: sync again
                 return self._send(200, h.request_sync(b.get("take"), b.get("song"), int(b.get("version") or 0)))
+            m = self.P_AUDIO_NAME.match(self.path)
+            if m:                                  # {"name"}: the song's name, on every page and in new videos
+                return self._send(200, h.audio.rename_song(m.group(1), m.group(2), b.get("name")))
+            m = self.P_AUDIO_DELETE.match(self.path)
+            if m:
+                return self._send(200, h.request_delete_song(m.group(1), m.group(2)))
             m = self.P_AUDIO_CHOOSE.match(self.path)
             if m:
                 v = b.get("version")
@@ -2119,14 +2224,14 @@ def _ai_cut_route(handler, method, body):
         return 200, {"models": ai.models()}
     m = handler.P_AI_SONG.match(path)
     if m:
-        take, song, version, action = m.group(1), m.group(2), int(m.group(3)), m.group(4)
+        take, song, action = m.groups()
         if action == "preview" and method == "GET":
-            return 200, ai.preview(take, song, version)
+            return 200, ai.preview(take, song)
         if action == "run" and method == "POST":
-            return 200, ai.start(take, song, version, listen_again=bool((body or {}).get("listen_again")),
+            return 200, ai.start(take, song, listen_again=bool((body or {}).get("listen_again")),
                                  extra=(body or {}).get("extra"))
         if action == "audio" and method == "GET":
-            return _attachment(ai.audio_for(take, song, version), "%s-%s-for-gemini.mp3" % (take, song))
+            return _attachment(ai.audio_for(take, song), "%s-%s-for-gemini.mp3" % (take, song))
     m = handler.P_AI_RUNS.match(path)
     if m and method == "GET":
         if m.group(4):

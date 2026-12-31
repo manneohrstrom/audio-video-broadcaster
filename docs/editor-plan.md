@@ -118,11 +118,19 @@ It runs right after a bounce is synced, so the cut is ready the first time the u
 
 ## 4b. Sync by hand (user, 2026-11-17)
 
-*Built 2026-11-17 (hubd 0.23.0): `hub/hubd/hand_sync.py`, the editor's Sync mode (`?mode=sync`, `SyncBar.js`), "Sync by hand" / "Check sync" on the take card.*
+*Changed 2026-12-31 (user: "The sync should belong to the current snapshot, just like an edit decision or a visual style"; hubd 0.97.0), and this replaces what's below where they differ:*
 
-For a bounce the automatic sync (Phase 4 Track A) can't place ("needs sync") or is unsure of ("synced, check it"), or one that's simply wrong: move the bounce against the video by hand.
+- An edit has **one audio track**, with no versions to choose from. Which file it is (`song_version`) and where it sits (`bounce_start_ns`; null: where the hub puts it) are in the edit file and in every checkpoint, so restoring one brings its audio back exactly where it was. "Update audio track" replaces it after keeping a checkpoint; files that were replaced stay for the checkpoints and videos that use them.
+- **Sync opens only by its button**, in place (no page of its own, no `?mode=sync`). Save is one change to the edit (`audio position`): undone, redone and saved like a cut.
+- Audio the hub couldn't align opens like any other: where the audio before it was, else the failed sync's best guess, else the take's start (`hub/hubd/audio_position.py`, `static/editor/js/audio-position.js`). The archive says "may need manual audio alignment" until it's been saved in Sync.
+- **Update with latest audio** (user; hubd 0.98.0): for an older video with a new bounce. Restore is always exact, old audio included; then this button in the editor's header, there only when the edit isn't using the newest upload, swaps in that file and nothing else. It goes where the user last put that file by hand, else where the hub aligned it.
+- `sync.json` is only the automatic sync's answer now. Older ones made by hand still count.
 
-- **Where:** in the editor, a "Sync" mode on the song, reachable from the take card's "needs sync" and "synced, check it" lines as well as for a synced bounce.
+*Built 2026-11-17 (hubd 0.23.0): the editor's Sync mode.*
+
+For a bounce the automatic sync (Phase 4 Track A) can't place ("needs sync") or is unsure of ("may need manual audio alignment"), or one that's simply wrong: move the bounce against the video by hand.
+
+- **Where:** in the editor, a "Sync" mode on the song, reachable from the take card's "needs sync" and "may need manual audio alignment" lines as well as for a synced bounce.
 - **How:** drag the bounce waveform left or right against the camera strips, and nudge it in steps of 1 frame (33 ms) and 10 ms (keys and buttons). Playback and scrub use the current offset, so you can check on a visible hit (a drum stroke, a clap, a strum) on any camera.
 - **Starting point:** the automatic result if there is one; otherwise the bounce placed at the start of the take, or the best match the sync found, even when it wasn't confident enough.
 - **Saving** writes `sync.json` with `anchor: "by hand"` (the automatic result kept next to it, as `sync-by-hand.json` was for S1), so "Make video" appears and the cut works as usual. Drift: kept from the automatic match if it had one, otherwise 0 (one offset; a few ms over a song).
@@ -169,6 +177,17 @@ A second step (a tab, after the cut is done): **what's the vibe of this video?**
 - **Cost:** about real time per output on the Pi 5, more with colour filters (spike E3 measures it). A 4-minute song is about 5 minutes; a 1-hour session is about an hour per output. Fine overnight, like ingest.
 - **Progress** on the hub page, as with ingest: progress bar, ETA, pauses for REC and LIVE.
 - **Check after rendering:** duration matches the song; frame count is exactly 30 × duration; one spot-check per segment that the rendered frame matches the expected source frame. Same spirit as ingest's verify.
+
+## 6a. Checkpoints and the render queue (user 2026-12-31; built, hubd 0.94.0)
+
+- **Like named versions in Google Docs:** one straight timeline of the song's edit, no branches. Any state can be named, looked at, and restored; restoring makes it the newest version and first keeps what was there as a checkpoint.
+- **When:** by hand (a name, or its time), at every "Make video" and "Make story" (a story works just like a video), and before a restore, a smart cut or another window's save replaces the edit, unless a checkpoint holds that state already.
+- **What:** the whole edit (`static/editor/js/edit-state.js`), as a copy that never changes: `/var/lib/hubd/checkpoints/<take>/<song>/<id>.json`, also in the take's folder on the drive. The bounce's version is part of it; the sync is not (the editor says when it moved since).
+- **Renders are made from their checkpoint**, so several can wait in the queue while the edit goes on changing. Videos from before get theirs from the edit beside them on the drive.
+- **Undo covers every change to the edit**, not only the cut.
+- **Watching finished videos and YouTube links are on the hub page only**, in one table per edit in time order (`static/hub/js/song-history.js`): bounces, videos (with their YouTube upload), stories, checkpoints.
+- **Edits** (user 2026-12-31, hubd 0.95.0): on the pages a take's songs are called edits (called outputs for a few hours; still `song` in code, files and URLs). Each is a block of its own on the hub page: they have nothing to do with each other. "+ new edit" makes one; "update audio track" inside it uploads its next bounce.
+- **Editing before the mix:** a new edit starts with the hub mic's recording as bounce v1 (`hub/hubd/hub_mic.py`: a copy at the hub clock's speed, since the mic's clock is up to 2000 ppm off; checked against a real mix: 10 ms apart, the same at 0:30 and 7:20). The hub mic is a hard requirement: REC refuses without one that records (LIVE doesn't need it). An edit of an older take without its recording needs an audio track before it can be edited. Cuts are on the hub clock, so the edit fits the mix when it comes.
 
 ## 6b. Video versions (user 2026-11-16; built)
 

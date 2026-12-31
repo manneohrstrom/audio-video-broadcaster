@@ -12,6 +12,7 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import hubd  # noqa: E402
+from working_mic import WorkingMic  # noqa: E402
 import relay  # noqa: E402
 import show  # noqa: E402
 from test_hubd import FakeRig  # noqa: E402
@@ -290,7 +291,7 @@ class RelayTest(unittest.TestCase):
         self.assertEqual(self.relay.received("cam1"), 7)
 
     def test_over_http(self):
-        hub = hubd.Hub(self.cfg, nodes=FakeRig(self.cfg["nodes"]), sleep=lambda s: None)
+        hub = hubd.Hub(self.cfg, nodes=FakeRig(self.cfg["nodes"]), sleep=lambda s: None, mic=WorkingMic())
         hub.relay.resolve = self.resolve
         hub.live_stills.grab = lambda url: b"\xff\xd8 " + url.encode()
         base = self.serve(hubd.ThreadingHTTPServer(("127.0.0.1", 0), type("H", (hubd.Handler,), {"hub": hub})))

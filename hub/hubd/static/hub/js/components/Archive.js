@@ -1,7 +1,8 @@
 // The archive: every take hub-ingest knows, newest first. A take's card has two parts
 // (user, 2026-11-16): the recording on top (cameras and their ingest steps, the hub mic),
-// and under a divider the music: one group per song with its bounces, sync, "Edit video"
-// and the videos made in the editor (and its Instagram stories, marked "9:16 story").
+// and under a divider its edits (songs in the code): a block each, with its audio, "edit
+// video" and a table of everything that happened to it, newest first (SongHistory.js; user,
+// 2026-12-31).
 //
 // The list follows the STUDIO drive (docs/stick-db-plan.md): takes on another drive are
 // only counted; while the drive is out, its takes stay listed, greyed.
@@ -9,28 +10,17 @@ import { useState } from "preact/hooks";
 import { html } from "shared/html.js";
 import { Icon } from "shared/icons.js";
 import { SendingBar } from "./Sending.js";
-import { requestSync } from "../api.js";
+import { Chip } from "shared/chip.js";
+import { Download, DriveChip } from "./Chip.js";
+import { SongHistory, editorLink } from "./SongHistory.js";
+import { newSong, renameSong } from "../api.js";
 import { clockAhead, fmtBytes, fmtDur, fmtEta, takeStart } from "../format.js";
-import { STEPS, PREP_STEPS, camerasOf, allCamerasOf, isPhone, notIngested, labelOf, prepOf, prepUnfinished } from "../takes.js";
+import { STEPS, PREP_STEPS, camerasOf, allCamerasOf, isPhone, notIngested, labelOf, prepOf, prepUnfinished, readyForEdits } from "../takes.js";
 import { EditableName, takeName } from "../names.js";
 
 /** The take's heading: its name (click the pencil to change it), the id in brackets once named. */
 function TakeTitle({ id, names, say }) {
   return html`<h3><${EditableName} kind="takes" id=${id} given=${takeName(names, id)} fallback=${id} say=${say} /></h3>`;
-}
-
-const RENDER_STEPS = [["rendering", "Render"], ["checking", "Check"], ["writing", "Write to drive"]];
-const RENDER_RUNNING = ["queued", "rendering", "paused", "checking", "writing"];
-
-/** A step chip: done, failed, running (spinner, %, bar), or still to come. */
-function Chip({ state, name, percent, paused, extra, title }) {
-  if (state === "done") return html`<span class="chip done">✓ ${name}</span>`;
-  if (state === "error") return html`<span class="chip error" title=${title || ""}>✗ ${name}</span>`;
-  if (state === "running") {
-    return html`<span class="chip running">${paused ? "⏸" : html`<span class="spinner"></span>`} ${name}
-      ${percent != null && html` ${percent}% <span class="meter"><i style=${{ width: percent + "%" }}></i></span>`}${extra || ""}${paused ? " · paused" : ""}</span>`;
-  }
-  return html`<span class="chip">○ ${name}</span>`;
 }
 
 /** A phone's files are already on the hub: its "pull" takes them in from where they were
@@ -77,53 +67,6 @@ function PrepChips({ prep, adopted, paused }) {
   });
 }
 
-/** Is the render (and its YouTube upload, if any) still worth showing as steps? */
-function renderInFlight(render) {
-  if (!render) return false;
-  if (RENDER_RUNNING.includes(render.status) || render.status === "error") return true;
-  if (render.status !== "done" || !render.youtube) return false;
-  return !!render.upload_error || !render.upload || render.upload.status !== "done";
-}
-
-/** The fourth step, after Write to drive: hub-upload sending the video to the song's channel (private). */
-function YouTubeChip({ render }) {
-  const upload = render.upload;
-  const channel = (upload && upload.channel) || render.youtube_channel;
-  const name = channel ? `YouTube · ${channel}` : "YouTube";
-  if (render.status !== "done") return html`<${Chip} name=${name} />`;
-  if (render.upload_error) return html`<${Chip} state="error" name=${name} title=${render.upload_error} />`;
-  if (!upload) return html`<${Chip} name=${name} />`;
-  switch (upload.status) {
-    case "done": return html`<${Chip} state="done" name=${name} />`;
-    case "error": return html`<${Chip} state="error" name=${name} title=${upload.error || ""} />`;
-    case "uploading": return html`<${Chip} state="running" name=${name} percent=${Math.round((upload.progress || 0) * 100)} />`;
-    case "paused": return html`<${Chip} state="running" name=${name} paused=${true} />`;
-    case "retrying": case "waiting":
-      return html`<${Chip} state="running" name=${name} extra=${` · ${upload.note || "trying again soon"}`} />`;
-    default: return html`<span class="chip">○ ${name} · waiting to upload</span>`;
-  }
-}
-
-/** A video render's progress (the editor's "Make video"): Render → Check → Write (→ YouTube). */
-function RenderChips({ render }) {
-  const error = render.error || "";
-  const failed = render.status !== "error" ? null
-    : /^render check failed/.test(error) ? "checking" : /copy|drive full|did not verify/.test(error) ? "writing" : "rendering";
-  const order = RENDER_STEPS.map(([key]) => key);
-  const at = render.status === "done" ? order.length : order.indexOf(failed || (render.status === "paused" ? "rendering" : render.status));
-  return html`${RENDER_STEPS.map(([key, name], i) => {
-    if (i < at) return html`<${Chip} state="done" name=${name} />`;
-    if (key === failed) return html`<${Chip} state="error" name=${name} title=${error} />`;
-    if (i === at && render.status !== "queued") {
-      const paused = render.status === "paused";
-      return html`<${Chip} state="running" name=${name} paused=${paused}
-        percent=${key === "rendering" && render.progress != null ? Math.round(render.progress * 100) : null}
-        extra=${key === "rendering" && render.eta_s && !paused ? ` · ${fmtEta(render.eta_s)} left` : ""} />`;
-    }
-    return html`<${Chip} name=${name} />`;
-  })}${render.youtube && render.status !== "error" && html`<${YouTubeChip} render=${render} />`}${render.status === "queued" && html`<span class="chip">queued${render.status_note ? ": " + render.status_note : ""}</span>`}`;
-}
-
 /** Dropped-frame stretches to avoid in an edit, from ingest. */
 function RoughNote({ camera }) {
   const rough = camera && camera.rough;
@@ -133,113 +76,63 @@ function RoughNote({ camera }) {
   return html` <span class="warn" title=${tip}>· ${rough.length} rough section${rough.length > 1 ? "s" : ""}, ${seconds < 60 ? seconds.toFixed(1) + " s" : fmtDur(seconds)}</span>`;
 }
 
-/** A download key: the file itself (same origin, so the browser keeps the given name). */
-function Download({ href, name, what, disabled, tip }) {
-  if (disabled) return html`<span class="key small off download" title=${tip}><${Icon} name="download" size=${14} /></span>`;
-  return html`<a class="key small download" href=${href} download=${name} title=${"Download " + what}
-                 aria-label=${"Download " + what}><${Icon} name="download" size=${14} /></a>`;
-}
-
-const isStory = video => video.format === "story";
-/** "video 3" or "story 2": videos and stories are numbered on their own. */
-const videoLabel = video => `${isStory(video) ? "story" : "video"} ${video.number}`;
-/** "Sunday jam - Blue in Green - video 3.mp4"; the take's date when it has no name. */
-const videoFileName = (takeLabel, song, video) => `${takeLabel} - ${song.name} - ${videoLabel(video)}.mp4`;
-
-const editorLink = (take, song, version, mode) =>
-  `/editor/?take=${encodeURIComponent(take)}&song=${encodeURIComponent(song)}&v=${version}${mode ? "&mode=" + mode : ""}`;
-
-/** Where a bounce version stands with its sync, and what can be done about it. */
-function SyncState({ take, song, version, say, refresh }) {
-  const sync = version.sync || {};
-  const syncAgain = async () => {
-    try { await requestSync(take, song, version.version); say("Syncing: it runs when no take or live session is on."); }
-    catch (error) { say(error.message, true); }
-    refresh();
-  };
-  const byHand = (label, tip) => html`<a class="key small" href=${editorLink(take, song, version.version, "sync")} target="_blank" rel="noopener" title=${tip}>${label}</a>`;
-  if (sync.state === "syncing") return html`<span class="sync"><span class="spinner"></span> syncing to the video${sync.note ? ` (${sync.note})` : ""}</span>`;
-  if (sync.state === "needs sync") {
-    return html`<span class="sync bad" title=${sync.reason || ""}>needs sync: ${sync.reason || ""}</span>
-      <button class="key small" onClick=${syncAgain}>sync again</button>
-      ${byHand("sync by hand", "Line the bounce up with the video yourself, in the editor")}`;
-  }
-  if (sync.state === "synced") {
-    const isByHand = sync.anchor === "by hand";
-    const check = !isByHand && sync.confidence && sync.confidence !== "high";
-    const tip = `${sync.anchor || "by hand"}${sync.confidence ? ", confidence " + sync.confidence : ""}${(sync.notes || []).length ? " · " + sync.notes.join("; ") : ""}`;
-    return html`<span class=${"sync " + (check ? "warn" : "good")} title=${tip}>${isByHand ? "✓ synced by hand" : check ? "synced, check it" : "✓ synced"}</span>
-      ${check && byHand("check sync", "Watch the bounce against the video and move it if it's off")}`;
-  }
-  if (!version.complete) return null;
-  return html`<span class="sync">not synced</span> <button class="key small" onClick=${syncAgain}>sync</button>
-    ${byHand("sync by hand", "Line the bounce up with the video yourself, in the editor")}`;
-}
-
-/** Where a staged file stands with the drive: on it, being copied now, or waiting. */
-const copyingTo = (activity, take) => activity && activity.kind === "audio" && activity.take === take;
-
-function SongGroup({ take, song, say, refresh, openDialog, activity, names, driveOk }) {
-  const findingBeats = v => activity && activity.kind === "beats" && activity.take === take
-    && activity.song === song.id && activity.version === "v" + v.version;
-  const done = song.versions.filter(v => v.complete);
-  const uploading = song.versions.filter(v => !v.complete);
-  const synced = done.filter(v => v.synced).sort((a, b) => b.version - a.version);
-  const render = song.render;
-  const rendering = renderInFlight(render);
-  const storyRender = song.story_render;
-  const storyRendering = renderInFlight(storyRender);
-  const takeLabel = takeName(names, take) || take.slice(0, 4) + "-" + take.slice(4, 6) + "-" + take.slice(6, 8);
+/** One edit (a song in the code): its name (click the pencil to change it), its audio, the
+ *  way into the editor, and everything that happened to it. Edits have nothing to do with
+ *  each other, so each is a block of its own (user, 2026-12-31). */
+function Song({ take, takeLabel, song, say, refresh, openDialog, activity, driveOk, canEdit, canAddAudio }) {
+  const hasAudio = song.versions.some(version => version.complete);
   return html`
-    <div class="song">
+    <section class="song" aria-label=${song.name}>
       <div class="song-head">
-        <span class="song-name"><${Icon} name="note" size=${16} />${song.name}</span>
-        ${synced.length
-          ? html`<a class="key signal" href=${editorLink(take, song.id, synced[0].version)} target="_blank" rel="noopener"
-                    title="Open the editor: choose the cameras, set the look, make the video"><${Icon} name="pencil" size=${16} />edit video</a>`
-          : html`<span class="key off" title="The bounce has to be synced to the take first"><${Icon} name="pencil" size=${16} />edit video</span>`}
+        <span class="song-name"><${Icon} name="note" size=${16} />
+          <${EditableName} kind="songs" id=${song.id} given=${song.name} fallback=${song.name} showId=${false} say=${say} onSaved=${refresh}
+                           save=${name => (name ? renameSong(take, song.id, name).then(saved => saved.name) : song.name)} /></span>
+        <span class="song-keys">
+          <button class="key small quiet" disabled=${!driveOk && canEdit} title="Delete this edit: its audio, cuts and videos" aria-label=${`Delete ${song.name}`}
+                  onClick=${() => openDialog({ kind: "delete-song", take, song })}><${Icon} name="trash" size=${14} /></button>
+          ${canAddAudio && html`<button class="key small" title="Upload a new mix: it replaces this edit's audio, and your cuts stay"
+                  onClick=${() => openDialog({ kind: "audio", take, song: song.id, name: song.name })}>update audio track</button>`}
+          ${hasAudio && canEdit
+            ? html`<a class="key small signal" href=${editorLink(take, song.id)} target="_blank" rel="noopener"
+                      title="Open the editor: choose the cameras, set the look, make the video">open</a>`
+            : html`<span class="key small off" title=${hasAudio ? "Once the cameras' recordings are on the drive" : "It needs an audio track first"}>open</span>`}
+        </span>
       </div>
-      <div class="bounces">
-        ${done.map(v => html`<span class="bounce">bounce v${v.version}
-          <${Download} href=${`/media-audio/${take}/${song.id}/v${v.version}`} name=${v.original_name || v.filename} what=${`bounce v${v.version} (${v.original_name || v.filename})`} />
-          <${SyncState} take=${take} song=${song.id} version=${v} say=${say} refresh=${refresh} />
-          ${findingBeats(v) && html`<span class="sync"><span class="spinner"></span> finding the beats</span>`}
-          ${!v.on_drive && html`<small>· ${copyingTo(activity, take) ? "copying to the drive" : "waiting for ingest"}</small>`}</span>`)}
-        ${uploading.length > 0 && html`<span class="bounce warn">v${uploading.map(v => v.version).join(", v")} uploading…</span>`}
-      </div>
-      ${rendering && html`<div class="camera-row"><span class="camera-name">video</span><div class="chips"><${RenderChips} render=${render} /></div></div>`}
-      ${storyRendering && html`<div class="camera-row"><span class="camera-name">story</span><div class="chips"><${RenderChips} render=${storyRender} /></div></div>`}
-      ${(song.videos || []).slice().reverse().map(video => html`
-        <div class=${"video-version" + (isStory(video) ? " story" : "")}>
-          <button class="key small" onClick=${() => openDialog({ kind: "player", take, file: video.file })}>▶ watch</button>
-          ${videoLabel(video)}${isStory(video) && html` <span class="story-badge" title="An Instagram story: 1080×1920, ready to download on the phone and post"><${Icon} name="phone" size=${12} />9:16</span>`}
-          <small>· bounce v${video.bounce_version}${video.length_s ? " · " + fmtDur(video.length_s) : ""}${video.bytes ? " · " + fmtBytes(video.bytes) : ""}</small>
-          <${Download} href=${`/media/${take}/${video.file}`} name=${videoFileName(takeLabel, song, video)}
-                       what=${videoLabel(video)} disabled=${!driveOk} tip="The STUDIO drive isn't in the hub" />
-          ${video.thumbnail && html`
-            <a class="key small" href=${`/media/${take}/${video.thumbnail}`} target="_blank" rel="noopener"
-               title="The YouTube thumbnail made with this video (1280×720)">thumbnail</a>`}
-          ${video.youtube && video.youtube.status === "done" && html`
-            <a class="key small" href=${video.youtube.studio_url || video.youtube.url} target="_blank" rel="noopener"
-               title=${`Private on ${video.youtube.channel || "the channel"}: open it in YouTube Studio to check it and publish`
-                       + (video.youtube.thumbnail === "error" ? `. The thumbnail wasn't set: ${video.youtube.thumbnail_error || ""}` : "")}
-               >On YouTube${video.youtube.thumbnail === "error" ? " (no thumbnail)" : ""}</a>`}
-        </div>`)}
-    </div>`;
+      ${!song.versions.length && html`<p class="note">No audio track yet: add one to start editing.</p>`}
+      <${SongHistory} take=${take} takeLabel=${takeLabel} song=${song} say=${say} refresh=${refresh} openDialog=${openDialog}
+                      activity=${activity} driveOk=${driveOk} />
+    </section>`;
 }
 
-function Songs({ id, take, say, refresh, openDialog, activity, names, driveOk }) {
+function Songs({ id, take, say, refresh, openDialog, activity, names, driveOk, canEdit }) {
   const songs = (take.audio || {}).songs || [];
+  const [adding, setAdding] = useState(false);
+  const ready = readyForEdits(take);
   if (!take.recorded && !songs.length) return null;
+  const takeLabel = takeName(names, id) || id.slice(0, 4) + "-" + id.slice(4, 6) + "-" + id.slice(6, 8);
+  const add = async () => {
+    setAdding(true);
+    try {
+      await newSong(id);
+      await refresh();
+    } catch (error) {
+      say(`Couldn't add an edit: ${error.message}`);
+    }
+    setAdding(false);
+  };
   return html`
     <div class="songs">
-      <div class="songs-head"><span>songs</span>
-        ${take.recorded && html`<button class="key small" onClick=${() => openDialog({ kind: "audio", take: id })}>♪ add a bounce</button>`}
+      <div class="songs-head"><span>edits</span>
+        ${take.recorded && html`<button class="key small" disabled=${adding || !ready} onClick=${add}
+                                        title=${ready ? "A new video from this take, with its own cuts and its own audio"
+                                          : "Once all the cameras' recordings are on the drive"}>+ new edit</button>`}
       </div>
       ${songs.length
-        ? songs.map(song => html`<${SongGroup} key=${song.id} take=${id} song=${song} say=${say} refresh=${refresh} openDialog=${openDialog}
-                                           activity=${activity} names=${names} driveOk=${driveOk && !take.drive_absent} />`)
-        : html`<p class="note">No bounce yet. Drop in the mix of a song to edit and render its video.</p>`}
+        ? songs.map(song => html`<${Song} key=${song.id} take=${id} takeLabel=${takeLabel} song=${song} say=${say} refresh=${refresh}
+            openDialog=${openDialog} activity=${activity} driveOk=${driveOk && !take.drive_absent} canEdit=${canEdit && !take.drive_absent}
+            canAddAudio=${!!take.recorded} />`)
+        : html`<p class="note">${ready ? "No edits yet. Add one for each video you want to make from this take."
+          : "You can add edits once all the cameras' recordings are on the drive."}</p>`}
     </div>`;
 }
 
@@ -253,12 +146,12 @@ function HubMic({ id, take, activity, names }) {
   if (!scratch) return null;
   const takeLabel = takeName(names, id) || id.slice(0, 4) + "-" + id.slice(4, 6) + "-" + id.slice(6, 8);
   const src = `/media-scratch/${id}`;
-  return html`<p class="note"><${Icon} name="mic" size=${14} /> hub mic recorded ${fmtDur(scratch.seconds)}
-    ${scratch.seconds > 0 && html` <button class="key small" aria-pressed=${listening} onClick=${() => setListening(!listening)}
+  return html`<p class="note hub-mic"><span class="hub-mic-length"><${Icon} name="mic" size=${14} /> hub mic recorded ${fmtDur(scratch.seconds)}</span>
+    ${scratch.seconds > 0 && html`<span class="hub-mic-keys"><button class="key small" aria-pressed=${listening} onClick=${() => setListening(!listening)}
                                            title=${listening ? "Close the player" : "Listen to the hub mic's recording"}>${listening ? "■ close" : "▶ listen"}</button>
-      <${Download} href=${src} name=${`${takeLabel} - hub mic.wav`} what="the hub mic's recording" />`}
-    ${scratch.on_drive ? html` <span class="good">on drive</span>` : copyingTo(activity, id) ? " · copying to the drive" : " · waiting for ingest"}
-    ${scratch.problems.length > 0 && html` <span class="bad">⚠ ${scratch.problems[0]}</span>`}</p>
+      <${Download} href=${src} name=${`${takeLabel} - hub mic.wav`} what="the hub mic's recording" /></span>`}
+    <${DriveChip} take=${id} onDrive=${scratch.on_drive} activity=${activity} />
+    ${scratch.problems.length > 0 && html`<span class="bad">⚠ ${scratch.problems[0]}</span>`}</p>
     ${listening && html`<audio class="hub-mic-player" src=${src} controls autoplay preload="metadata"></audio>`}`;
 }
 
@@ -286,7 +179,7 @@ function WaitingTake({ id, take, queued, names, ...rest }) {
         html`<span>${labelOf(take, c, names)} <${SendingBar} percent=${v.sent || 0} stuck=${v.stuck} lost=${v.lost} held=${v.held} /></span>`)}</div>`}
       <${Problems} recorded=${recorded} />
       <${HubMic} id=${id} take=${take} activity=${rest.activity} names=${names} />
-      <${Songs} id=${id} take=${take} names=${names} ...${rest} />
+      <${Songs} id=${id} take=${take} names=${names} canEdit=${false} ...${rest} />
     </article>`;
 }
 
@@ -320,9 +213,9 @@ function TakeCard({ id, take, paused, driveOk, names, ...rest }) {
   const size = [onDrive ? fmtBytes(onDrive) + " on drive" : "", toPull ? fmtBytes(toPull) + " from cameras" : ""].filter(Boolean).join(" + ");
   const tone = take.drive_absent || take.deleting ? "absent" : allDone ? "done" : failed ? "error" : active ? "active" : "";
   const led = { done: "green", error: "red", active: "blue", absent: "off" }[tone] || "amber";
-  const state = take.deleting ? html`<span class="take-state"><span class="spinner"></span> deleting</span>`
+  const state = take.deleting ? html`<span class="take-state"><${Chip} state="running" name="Deleting" /></span>`
     : take.drive_absent ? html`<span class="take-state">drive not plugged in</span>`
-    : allDone ? html`<span class="take-state good">✓ done</span>` : failed ? html`<span class="take-state bad">needs attention</span>`
+    : allDone ? null : failed ? html`<span class="take-state bad">needs attention</span>`
     : active ? html`<span class="take-state">${etas.length ? fmtEta(Math.max(...etas)) + " left" : "working"}</span>`
     : ingested ? html`<span class="take-state">getting it ready for the editor</span>` : html`<span class="take-state">queued</span>`;
   const playable = cameras.filter(([, v]) => (v.done || []).includes("written")).map(([c]) => c);
@@ -345,7 +238,7 @@ function TakeCard({ id, take, paused, driveOk, names, ...rest }) {
                 onClick=${() => rest.openDialog({ kind: "player", take: id, camera: c, cameras: playable,
                                                   labels: Object.fromEntries(playable.map(p => [p, label(p)])) })}>▶ ${label(c)}</button>`)}</div>`}
       <${HubMic} id=${id} take=${take} activity=${rest.activity} names=${names} />
-      <${Songs} id=${id} take=${take} names=${names} driveOk=${driveOk} ...${rest} />
+      <${Songs} id=${id} take=${take} names=${names} driveOk=${driveOk} canEdit=${playable.length > 0 || !!take.complete} ...${rest} />
       ${(take.complete || !cameras.some(([, v]) => v.step)) && html`<${TakeFoot} id=${id} take=${take} openDialog=${rest.openDialog} />`}
     </article>`;
 }
@@ -361,7 +254,7 @@ export function Archive({ ingest, status: rig, act, say, refreshIngest, openDial
   const ejected = ingest.drive === "ejected" && /^no .* drive/.test(status);
   const driveOk = !/^no .* drive|needs repair/.test(status) && ingest.drive !== "ejected";
   const driveView = ingest.drive_view || {};
-  const shared = { say, refresh: refreshIngest, openDialog, names: rig && rig.names, activity: ingest.activity };
+  const shared = { say, refresh: refreshIngest, openDialog, names: rig && rig.names, activity: { ...ingest.activity, audioError: ingest.audio_error } };
   return html`
     <section class="archive" aria-label="Archive">
       <div class="archive-bar">

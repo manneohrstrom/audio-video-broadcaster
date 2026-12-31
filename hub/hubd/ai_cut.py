@@ -118,11 +118,11 @@ class AiCut:
 
     # ---------------------------------------------------------------- one song's inputs
 
-    def inputs(self, take_id, song_id, version, extra=""):
+    def inputs(self, take_id, song_id, extra=""):
         """Everything a run of this song needs, from the editor's project of it. extra: the
         note for this cut (ai_cut_prompts.prompts)."""
-        project = self.editor.project(take_id, song_id, version)
-        bounce_path, beats = self.editor.bounce_files(take_id, song_id, version)
+        project = self.editor.project(take_id, song_id)            # with the audio the edit uses
+        bounce_path, beats = self.editor.bounce_files(take_id, song_id, project["version"])
         settings = self.settings()
         duration_s = project["bounce"]["duration_s"]
         values = {
@@ -141,9 +141,9 @@ class AiCut:
         return {"project": project, "bounce_path": bounce_path, "beats": beats, "settings": settings,
                 "prompts": ai_cut_prompts.prompts(settings, values, extra), "duration_s": duration_s}
 
-    def preview(self, take_id, song_id, version, extra=""):
+    def preview(self, take_id, song_id, extra=""):
         """The prompts as they would be sent now, and what the run would cost, about."""
-        found = self.inputs(take_id, song_id, version, ai_cut_prompts.validated_extra(extra))
+        found = self.inputs(take_id, song_id, ai_cut_prompts.validated_extra(extra))
         earlier = self.reusable_listening(take_id, song_id, found)
         return {"prompts": found["prompts"], "estimate": self.estimate(found), "model": found["settings"]["model"],
                 "configs": self.configs(found), "reuses_listening": earlier is not None,
@@ -156,8 +156,9 @@ class AiCut:
         return {"listen": ai_cut_prompts.generation_config(found["settings"], ai_cut_prompts.LISTEN_SCHEMA),
                 "edit": ai_cut_prompts.generation_config(found["settings"], ai_cut_prompts.edit_schema(camera_ids))}
 
-    def audio_for(self, take_id, song_id, version):
-        """The bounce exactly as it goes to Gemini (mono MP3), made now if needed: its path."""
+    def audio_for(self, take_id, song_id):
+        """The edit's audio exactly as it goes to Gemini (mono MP3), made now if needed: its path."""
+        version = self.editor.project(take_id, song_id)["version"]
         bounce_path, _ = self.editor.bounce_files(take_id, song_id, version)
         return self.small_bounce(bounce_path)
 
@@ -217,12 +218,12 @@ class AiCut:
             raise ValueError("no such run")
         return run
 
-    def start(self, take_id, song_id, version, listen_again=False, extra=""):
+    def start(self, take_id, song_id, listen_again=False, extra=""):
         """Start a run of this song in the background; returns its summary at once.
         listen_again: listen even when an earlier run's listening could be reused (the same
         model and settings can hear a song differently from run to run)."""
         extra = ai_cut_prompts.validated_extra(extra)
-        found = self.inputs(take_id, song_id, version, extra)  # fails early: not synced, no drive, ...
+        found = self.inputs(take_id, song_id, extra)  # fails early: no audio, no drive, ...
         if not self.client.has_key():
             raise gemini.GeminiError("no_key")
         with self.lock:
@@ -231,7 +232,7 @@ class AiCut:
             run_id = time.strftime("%Y%m%d-%H%M%S", time.localtime(self.clock()))
             while os.path.exists(os.path.join(self.runs_dir(take_id, song_id), run_id + ".json")):
                 run_id += "-2"
-            run = {"id": run_id, "take": take_id, "song": song_id, "version": version, "status": "running",
+            run = {"id": run_id, "take": take_id, "song": song_id, "version": found["project"]["version"], "status": "running",
                    "step": "audio", "step_text": STEPS["audio"], "started_at": self.clock(),
                    "settings": found["settings"], "prompts": found["prompts"], "estimate": self.estimate(found),
                    "cost_usd": 0.0, "listen_again": bool(listen_again), "extra": extra}

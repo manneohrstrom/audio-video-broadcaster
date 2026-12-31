@@ -10,6 +10,7 @@ folder deletes the take and a drive plugged into a fresh hub brings all its take
         edits/<song>/<song>-video<N>.mp4 + .json   finished videos and the edit each was made from
         edits/<song>/<song>-story<N>.mp4 + .json   Instagram stories (9:16), the same way
         edits/<song>/working-edit.json             the editor's working cut
+        edits/<song>/checkpoints/<id>.json         its older states (hub/hubd/checkpoint_files.py)
 
 This module only reads and describes; ingest.py does the mounting and the writing.
 """
@@ -17,6 +18,10 @@ import hashlib
 import json
 import os
 import re
+import sys
+
+sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "hubd"))
+import checkpoint_files  # noqa: E402 - hubd's, copied here too by the deploy
 
 TAKE_FOLDER_RE = re.compile(r"^\d{4}-\d{2}-\d{2}_(\d{8}-\d{6})$")
 VIDEO_RE = re.compile(r"^(?P<song>.+)-(?P<format>video|story)(?P<number>\d+)\.mp4$")
@@ -86,6 +91,8 @@ def videos_in(take_folder):
                 "bounce_version": edit.get("song_version"),
                 "bytes": os.path.getsize(path),
                 "format": match.group("format"),
+                "made_at": edit.get("rendered_at") or os.path.getmtime(path),
+                **({"checkpoint": edit["checkpoint"]} if edit.get("checkpoint") else {}),
             })
         if song in out:
             out[song].sort(key=lambda video: (video["format"] == "story", video["number"]))
@@ -107,6 +114,22 @@ def working_edits_in(take_folder):
     return out
 
 
+def checkpoints_in(take_folder):
+    """{song: {checkpoint id: digest}} for every edits/<song>/checkpoints/<id>.json."""
+    edits = os.path.join(take_folder, "edits")
+    out = {}
+    try:
+        songs = sorted(os.listdir(edits))
+    except OSError:
+        return out
+    for song in songs:
+        folder = os.path.join(edits, song, checkpoint_files.FOLDER)
+        found = {name: digest(read_json(os.path.join(folder, name + ".json"))) for name in checkpoint_files.names_in(folder)}
+        if found:
+            out[song] = found
+    return out
+
+
 def describe_take(take_folder):
     """What the hub needs to list one take from its folder, or None if it isn't a finished
     take (no take.json yet: ingest writes it last)."""
@@ -120,6 +143,7 @@ def describe_take(take_folder):
         "cameras": doc.get("cameras") or {},
         "videos": videos_in(take_folder),
         "working_edits": {song: digest(edit) for song, edit in working.items()},
+        "checkpoints": checkpoints_in(take_folder),
     }
 
 

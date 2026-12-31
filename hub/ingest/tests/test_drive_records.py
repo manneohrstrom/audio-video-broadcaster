@@ -91,7 +91,9 @@ class IndexTest(DriveRecordsBase):
         index = self.ing.state["drive_index"]
         self.assertEqual(index["drive_id"], "6AF9-DC1A")
         self.assertTrue(index["present"])
-        self.assertEqual(index["takes"][TAKE]["videos"],
+        videos = index["takes"][TAKE]["videos"]
+        self.assertTrue(all(video.pop("made_at") > 0 for video in videos["song-a"]))      # the file's time
+        self.assertEqual(videos,
                          {"song-a": [{"number": 2, "file": "edits/song-a/song-a-video2.mp4",
                                       "bounce_version": 3, "bytes": 10, "format": "video"},
                                      {"number": 1, "file": "edits/song-a/song-a-story1.mp4",

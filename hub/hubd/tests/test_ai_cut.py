@@ -280,8 +280,8 @@ class FakeEditor:
         with open(self.bounce, "wb") as f:
             f.write(b"RIFF....")
 
-    def project(self, take, song, version):
-        return {"song": {"name": "First Light"}, "take_name": None, "range_ns": [START, START + 120 * S],
+    def project(self, take, song):
+        return {"version": 1, "song": {"name": "First Light"}, "take_name": None, "range_ns": [START, START + 120 * S],
                 "edit": {"trim_ns": [10 * S, 110 * S], "dissolve_s": 0.3},
                 "bounce": {"start_ns": START, "duration_s": 120.0, "sync": {"drift_ppm": 0.0}},
                 "cameras": [camera("cam1", shot="wide", shows=["whole band"]), camera("cam2", shot="close", shows=["drums"])]}
@@ -315,7 +315,7 @@ class RunTest(unittest.TestCase):
         return small
 
     def test_a_run_listens_edits_places_and_prices(self):
-        started = self.ai.start("20261127-192905", "track-1", 1)
+        started = self.ai.start("20261127-192905", "track-1")
         run = self.ai.run_document("20261127-192905", "track-1", started["id"])
         self.assertEqual(run["status"], "done", run.get("error"))
         self.assertEqual([(c["at_ns"], c["camera"]) for c in run["cuts"]], [(0, "cam1"), (40 * S, "cam2")])
@@ -329,7 +329,7 @@ class RunTest(unittest.TestCase):
         # Everything to look into it by hand: the config with the schema as sent, the audio file.
         self.assertEqual(run["editing"]["config"]["responseJsonSchema"]["required"], ["cuts", "summary"])
         self.assertTrue(self.ai.run_audio("20261127-192905", "track-1", run["id"]).endswith("/ai_cut/audio/small.mp3"))
-        preview = self.ai.preview("20261127-192905", "track-1", 1)
+        preview = self.ai.preview("20261127-192905", "track-1")
         self.assertEqual(preview["configs"]["listen"]["responseMimeType"], "application/json")
         self.assertIn("There is video from 0:00.0 to 2:00.0", preview["prompts"]["edit"])
         self.assertIn("keeps only 0:10.0 to 1:50.0", preview["prompts"]["edit"])
@@ -338,9 +338,9 @@ class RunTest(unittest.TestCase):
         self.assertLess(preview["estimate"]["edit_cost_usd"], preview["estimate"]["cost_usd"])
 
     def test_the_listening_is_reused_when_nothing_it_depends_on_changed(self):
-        self.ai.start("20261127-192905", "track-1", 1)
+        self.ai.start("20261127-192905", "track-1")
         self.ai.clock = lambda: 1_795_870_100.0
-        second = self.ai.start("20261127-192905", "track-1", 1)
+        second = self.ai.start("20261127-192905", "track-1")
         run = self.ai.run_document("20261127-192905", "track-1", second["id"])
         self.assertEqual(run["status"], "done", run.get("error"))
         self.assertTrue(run["listening"]["reused_from"])
@@ -348,20 +348,20 @@ class RunTest(unittest.TestCase):
         self.assertEqual(self.client.uploads, 1)                        # the upload is reused too
         self.client.answers = [LISTENING, EDIT]
         self.ai.clock = lambda: 1_795_870_200.0
-        third = self.ai.start("20261127-192905", "track-1", 1, listen_again=True)
+        third = self.ai.start("20261127-192905", "track-1", listen_again=True)
         self.assertNotIn("reused_from", self.ai.run_document("20261127-192905", "track-1", third["id"])["listening"])
 
     def test_a_run_cut_off_by_a_restart_says_so(self):
         self.ai.spawn = lambda fn: None                                # hubd stops before the run does
-        started = self.ai.start("20261127-192905", "track-1", 1)
+        started = self.ai.start("20261127-192905", "track-1")
         again = ai_cut.AiCut(self.tmp, self.client, self.ai.editor, self.ai.prices_path)
         run = again.run_document("20261127-192905", "track-1", started["id"])
         self.assertEqual((run["status"], run["error"]["message"]), ("error", "cut off: the hub restarted during the run"))
 
     def test_a_runs_own_direction_goes_into_the_edit_prompt_only(self):
-        self.ai.start("20261127-192905", "track-1", 1)
+        self.ai.start("20261127-192905", "track-1")
         self.ai.clock = lambda: 1_795_870_100.0
-        second = self.ai.start("20261127-192905", "track-1", 1, extra="An even spread over the cameras, for {{song_name}}.")
+        second = self.ai.start("20261127-192905", "track-1", extra="An even spread over the cameras, for {{song_name}}.")
         run = self.ai.run_document("20261127-192905", "track-1", second["id"])
         self.assertIn("THE NOTE FOR THIS CUT:\nAn even spread over the cameras, for First Light.", run["prompts"]["edit"])
         self.assertLess(run["prompts"]["edit"].index("THE NOTE FOR THIS CUT:"), run["prompts"]["edit"].index("---"))
@@ -372,18 +372,18 @@ class RunTest(unittest.TestCase):
     def test_the_phone_hears_when_a_run_is_done_or_failed(self):
         sent = []
         self.ai.notifier = type("FakeNotifier", (), {"send": lambda _, title, message, **kw: sent.append((title, message))})()
-        self.ai.start("20261127-192905", "track-1", 1)
+        self.ai.start("20261127-192905", "track-1")
         self.assertEqual(sent[0][0], "Smart cut done: First Light")
         self.assertIn("2 cuts", sent[0][1])
         self.client.answers = [gemini.GeminiError("credit", "429: Your prepayment credits are depleted")]
         self.ai.clock = lambda: 1_795_870_100.0
-        self.ai.start("20261127-192905", "track-1", 1, listen_again=True)
+        self.ai.start("20261127-192905", "track-1", listen_again=True)
         self.assertEqual(sent[1][0], "Smart cut failed: First Light")
         self.assertIn("top it up", sent[1][1])
 
     def test_a_failure_is_kept_with_its_explanation(self):
         self.client.answers = [gemini.GeminiError("credit", "429: Your prepayment credits are depleted")]
-        started = self.ai.start("20261127-192905", "track-1", 1)
+        started = self.ai.start("20261127-192905", "track-1")
         run = self.ai.run_document("20261127-192905", "track-1", started["id"])
         self.assertEqual((run["status"], run["error"]["kind"]), ("error", "credit"))
         self.assertIn("top it up", run["error"]["message"])

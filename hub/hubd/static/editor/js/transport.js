@@ -1,6 +1,6 @@
 // Play, pause and seek: keeps the store's playhead and the bounce player in step.
 // While playing, the bounce is the clock and the playhead follows it every frame (tick).
-// In Sync mode the bounce can move under the video; the player follows (see followBounce).
+// The audio can move under the video (Sync, undo); the player follows (see followBounce).
 import { BouncePlayer } from "./media/bounce-player.js";
 
 const FRAME_SECONDS = 1 / 30;
@@ -20,7 +20,7 @@ export class Transport {
       await this.player.play(store.playheadSeconds);
     } catch (error) {
       store.isPlaying = false;
-      store.showToast(`The bounce can't play: ${error.message}`);
+      store.showToast(`The audio can't play: ${error.message}`);
     }
   }
 
@@ -67,7 +67,7 @@ export class Transport {
     }
   }
 
-  /** Sync mode: the bounce was moved. Play it from its new place, at the same song time;
+  /** The audio was moved. Play it from its new place, at the same moment of the video;
    *  while it's being dragged, wait for the release (restarting every frame would stutter). */
   followBounce() {
     const store = this.store;
@@ -77,7 +77,8 @@ export class Transport {
       this.player.offsetSeconds = offset;
       return;
     }
-    const at = this.player.pause(store.playheadSeconds);
+    this.player.pause(store.playheadSeconds);
+    const at = store.playheadSeconds;
     this.player.offsetSeconds = offset;
     this.player.play(at);
   }

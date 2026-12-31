@@ -46,7 +46,7 @@ export function Timeline({ store, transport, thumbnailsByCamera, waveform, compa
           const style = { top: `${lane.top}px`, height: `${lane.height}px` };
           if (lane.type === "program") return html`<div class="lane-label" style=${style}><div><strong>Video</strong><small>what's showing</small></div></div>`;
           if (lane.type === "music") return html`<div class="lane-label" style=${style} title="What the smart cut heard: hover a section or a mark"><div><strong>Music</strong><small>as Gemini heard it</small></div></div>`;
-          if (lane.type === "waveform") return html`<div class="lane-label" style=${style}><div><strong>Bounce</strong><small>${store.syncMode ? "drag to move it" : store.project.bounce.file_name}</small></div></div>`;
+          if (lane.type === "waveform") return html`<div class="lane-label" style=${style}><div><strong>Audio</strong><small>${store.syncMode ? "drag to move it" : store.project.bounce.file_name}</small></div></div>`;
           if (lane.type !== "camera") return null;
           const camera = lane.camera;
           return html`

@@ -142,11 +142,10 @@ export function attachTimelinePointer(canvas, store, getLanes, transport) {
       const result = gesture.result;
       store.cuts = gesture.originalCuts;
       if (gesture.moved && result && result.cuts !== gesture.originalCuts) {
-        store.beginChange();
         const changed = EditModel.normalize(result.cuts);
         // The edge stays selected where it ended up (it may have merged away).
         if (gesture.kind === "moveCut") store.selectedCutIndex = changed.findIndex((cut, i) => i > 0 && Math.abs(cut.atSeconds - result.edgeSeconds) < 1e-6);
-        store.setCuts(changed, {
+        store.changeCuts(gesture.kind === "slide" ? "moved shot" : "moved cut", changed, {
           warnAbout: { camera: store.camerasById.get(result.cameraId), start: result.start, end: result.end } });
       } else if (gesture.kind === "slide") {
         transport.seek(gesture.startSeconds);

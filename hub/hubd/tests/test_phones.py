@@ -7,6 +7,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import hubd  # noqa: E402
+from working_mic import WorkingMic  # noqa: E402
 import phones  # noqa: E402
 from test_hubd import FakeRig  # noqa: E402
 
@@ -238,7 +239,7 @@ class HubPhonesTest(unittest.TestCase):
         self.cfg = hubd.load_config(None)
         self.cfg.update(state_dir=tempfile.mkdtemp(), client_head_start_s=0, sync_timeout_s=1)
         self.rig = FakeRig(self.cfg["nodes"])
-        self.hub = hubd.Hub(self.cfg, nodes=self.rig, sleep=lambda s: None)
+        self.hub = hubd.Hub(self.cfg, nodes=self.rig, sleep=lambda s: None, mic=WorkingMic())
 
     def test_poll_carries_the_name_given_on_the_hub_page(self):
         body = {"device": "phone-aaaa", "page": "pageAAAAAAAA", "state": "off", "mode": "tripod"}

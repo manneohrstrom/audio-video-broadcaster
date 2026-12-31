@@ -23,7 +23,7 @@ export function TitlePanel({ store, transport }) {
     ? [[store.brandingColour, "The border's colour"]] : [];
 
   return html`
-    <section class="look-panel title-panel" aria-label="Title">
+    <section class="look-panel title-panel" aria-label="Title" data-edit>
       <${StartAndEnd} store=${store} />
       <div class="look-section">
         <label class="title-switch">

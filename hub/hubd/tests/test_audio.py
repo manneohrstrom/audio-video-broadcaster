@@ -38,11 +38,55 @@ class AudioTest(unittest.TestCase):
     def test_songs_named_and_unique(self):
         s1 = self.a.new_song(TAKE)
         s2 = self.a.new_song(TAKE, "Blue Song!")
-        self.assertEqual((s1["name"], s1["id"]), ("Track 1", "track-1"))
+        self.assertEqual((s1["name"], s1["id"]), ("Edit 1", "edit-1"))
         self.assertEqual(s2["id"], "blue-song")
         with self.assertRaises(audio.AudioError):
             self.a.new_song(TAKE, "blue song!")
         self.assertEqual(self.a.new_song(TAKE, "Blue-song")["id"], "blue-song-2")
+
+    def test_a_song_can_be_renamed_and_keeps_its_files(self):
+        self.a.new_song(TAKE, "Track 1")
+        self.a.new_song(TAKE, "Two")
+        self.upload("track-1", wav_bytes())
+        self.assertEqual(self.a.rename_song(TAKE, "track-1", "  Blue  in Green ")["name"], "Blue in Green")
+        song = self.a.summary(TAKE)["songs"][0]
+        self.assertEqual((song["id"], song["name"], song["versions"][0]["complete"]), ("track-1", "Blue in Green", True))
+        self.assertIsNotNone(song["versions"][0]["at"])
+        self.a.rename_song(TAKE, "track-1", "blue in green")        # its own name, written otherwise
+        for bad in ("", "  ", None, "two"):
+            with self.assertRaises(audio.AudioError):
+                self.a.rename_song(TAKE, "track-1", bad)
+
+    def test_a_new_output_starts_with_the_hub_mic_at_the_hub_clocks_speed(self):
+        folder = os.path.join(self.root, TAKE, "scratch")
+        os.makedirs(folder)
+        rate, seconds, slow = 48000, 20, 1.002                     # the mic's clock: 2000 ppm slow
+        with open(os.path.join(folder, "scratch.wav"), "wb") as f:
+            f.write(wav_bytes(seconds, rate))
+        with open(os.path.join(folder, "scratch.json"), "w") as f:
+            json.dump({"rate": rate, "samples": rate * seconds}, f)
+        t0 = 1_796_671_374_246_797_726
+        with open(os.path.join(folder, "scratch.times.tsv"), "w") as f:
+            for block in range(seconds * 10):
+                f.write("%d\t%d\n" % (block * 4800, t0 + round(block * 0.1 * slow * 1e9)))
+        song = self.a.new_song(TAKE)
+        version = song["versions"][0]
+        self.assertEqual((version["version"], version["source"], version["complete"]), (1, "hub mic", True))
+        self.assertAlmostEqual(version["duration_s"], seconds * slow, delta=0.002)
+        with open(os.path.join(self.root, TAKE, song["id"], "v1", "sync.json")) as f:
+            sync = json.load(f)
+        # The first block was read when its last sample was in: the recording began 0.1 s before.
+        self.assertAlmostEqual((sync["bounce_start_ns"] - t0) / 1e9, -0.1 * slow - 0.074, places=3)
+        shown = self.a.summary(TAKE)["songs"][0]["versions"][0]
+        self.assertTrue(shown["synced"] and shown["hub_mic"])
+        self.upload(song["id"], wav_bytes())                       # the mix is the next version
+        self.assertEqual([v["version"] for v in self.a.list(TAKE)["songs"][0]["versions"]], [1, 2])
+
+    def test_without_a_hub_mic_recording_an_output_starts_empty(self):
+        self.assertEqual(self.a.new_song(TAKE)["versions"], [])
+        self.a.rename_song(TAKE, "edit-1", "Edit 3")
+        self.a.new_song(TAKE)
+        self.assertEqual(self.a.new_song(TAKE)["name"], "Edit 4")          # a name that's free
 
     def test_unknown_take_and_bad_names(self):
         with self.assertRaises(audio.AudioError):
@@ -107,7 +151,7 @@ class AudioTest(unittest.TestCase):
         self.a.new_version(TAKE, s["id"], "c.wav", 50)      # unfinished: can't be chosen
         with self.assertRaises(audio.AudioError):
             self.a.choose(TAKE, s["id"], 3)
-        summ = self.a.summary(TAKE, on_drive={"track-1/v1/a.wav"})
+        summ = self.a.summary(TAKE, on_drive={"edit-1/v1/a.wav"})
         self.assertEqual([v["on_drive"] for v in summ["songs"][0]["versions"]], [True, False, False])
         self.assertEqual([v["complete"] for v in summ["songs"][0]["versions"]], [True, True, False])
 

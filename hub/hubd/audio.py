@@ -1,5 +1,8 @@
 """Bounce uploads: songs and versions per take (Phase 4 Track A, docs/phase4-plan.md).
 
+On the pages a song is called an edit (user, 2026-12-31); here, in files and in URLs it is
+still a song.
+
 A take can have several songs; each song several versions (mixes). Every version
 is kept; the newest is the default unless the user picks another.
 
@@ -33,6 +36,8 @@ import re
 import subprocess
 import threading
 import time
+
+import hub_mic
 
 TAKE = re.compile(r"^\d{8}-\d{6}$")
 SONG = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
@@ -90,10 +95,11 @@ def probe(path, ffprobe="ffprobe"):
 
 
 class Audio:
-    def __init__(self, root, takes, busy, clock=time.time, ffprobe="ffprobe", free_bytes=None):
+    def __init__(self, root, takes, busy, clock=time.time, ffprobe="ffprobe", free_bytes=None, ffmpeg="ffmpeg", log=None):
         """takes(): take ids that exist; busy(): True while a take or live session runs."""
         self.root, self.takes, self.busy, self.clock, self.ffprobe = root, takes, busy, clock, ffprobe
         self.free_bytes = free_bytes or (lambda: os.statvfs(root).f_bavail * os.statvfs(root).f_frsize)
+        self.ffmpeg, self.log = ffmpeg, log or (lambda message: None)
         self.lock = threading.Lock()
         os.makedirs(root, exist_ok=True)
 
@@ -149,10 +155,17 @@ class Audio:
     def new_song(self, take, name=None):
         with self.lock:
             doc = self._load(take)
-            name = (name or "").strip()[:60] or "Track %d" % (len(doc["songs"]) + 1)
-            if any(s["name"].lower() == name.lower() for s in doc["songs"]):
-                raise AudioError("there is already a song called %r" % name)
-            base, n, ids = slug(name), 1, {s["id"] for s in doc["songs"]}
+            taken = {s["name"].lower() for s in doc["songs"]}
+            name = (name or "").strip()[:60]
+            if not name:                           # the next free "Edit N"
+                n = len(doc["songs"]) + 1
+                while "edit %d" % n in taken:
+                    n += 1
+                name = "Edit %d" % n
+            if name.lower() in taken:
+                raise AudioError("there is already an edit called %r" % name)
+            # "scratch" is the hub mic's folder; a deleted song's id is never used again (delete_song)
+            base, n, ids = slug(name), 1, {s["id"] for s in doc["songs"]} | set(doc.get("deleted") or []) | {"scratch"}
             sid = base
             while sid in ids:
                 n += 1
@@ -160,7 +173,68 @@ class Audio:
             s = {"id": sid, "name": name, "created": self.clock(), "versions": [], "chosen": None}
             doc["songs"].append(s)
             self._save(take, doc)
-            return s
+        try:
+            self._start_with_hub_mic(take, sid)
+        except (AudioError, OSError, subprocess.SubprocessError) as e:      # then it starts without sound
+            self.log("no hub mic audio for %s/%s: %s" % (take, sid, e))
+        return self._song(self._load(take), sid)
+
+    def _start_with_hub_mic(self, take, song):
+        """The hub mic's recording of the take as the new song's version 1, already in sync (hub_mic.py)."""
+        scratch = os.path.join(self.take_dir(take), "scratch")
+        try:
+            size = os.path.getsize(os.path.join(scratch, "scratch.wav"))
+        except OSError:
+            return
+        if size > self.free_bytes() - (15 << 30):
+            raise AudioError("not enough space on the hub")
+        started, folder = self.clock(), self._vdir(take, song, 1)
+        path = os.path.join(folder, hub_mic.FILE_NAME)
+        os.makedirs(folder, exist_ok=True)
+        sync = hub_mic.make(scratch, path + ".part", self.ffmpeg)
+        if sync is None:
+            return
+        info, h = probe(path + ".part", self.ffprobe), hashlib.sha256()
+        with open(path + ".part", "rb") as f:
+            for b in iter(lambda: f.read(1 << 22), b""):
+                h.update(b)
+        os.replace(path + ".part", path)
+        v = dict(info, version=1, filename=hub_mic.FILE_NAME, original_name=hub_mic.FILE_NAME, source=hub_mic.SOURCE,
+                 bytes=os.path.getsize(path), started=started, finished=self.clock(), sha256=h.hexdigest(), complete=True)
+        write_json(os.path.join(folder, "sync.json"), sync)
+        write_json(os.path.join(folder, "version.json"), dict(v, take_id=take, song=song))
+        with self.lock:
+            doc = self._load(take)
+            self._song(doc, song)["versions"].append(v)
+            self._save(take, doc)
+
+    def rename_song(self, take, song, name):
+        """Only what people read: the id, and so its folder and files, stays (user, 2026-12-31)."""
+        if not isinstance(name, str) or not name.strip():
+            raise AudioError("an edit needs a name")
+        name = " ".join(name.split())[:60]
+        with self.lock:
+            doc = self._load(take)
+            found = self._song(doc, song)
+            if any(s is not found and s["name"].lower() == name.lower() for s in doc["songs"]):
+                raise AudioError("there is already an edit called %r" % name)
+            found["name"] = name
+            self._save(take, doc)
+            return found
+
+    def delete_song(self, take, song):
+        """Take a song (an edit on the pages) off the list, for good (user, 2026-12-31). hub-ingest reads "deleted"
+        and removes its files from the hub and the drive (ingest.clean_deleted_songs); the id
+        stays there, so that no later song finds this one's files, videos or uploads."""
+        with self.lock:
+            doc = self._load(take)
+            found = self._song(doc, song)
+            if song == "scratch":
+                raise AudioError("this edit shares its folder with the hub mic's recording")
+            doc["songs"].remove(found)
+            doc.setdefault("deleted", []).append(song)
+            self._save(take, doc)
+        return {"take": take, "deleted": song}
 
     def new_version(self, take, song, filename, size):
         if not isinstance(size, int) or not 0 < size <= MAX_BYTES:
@@ -287,6 +361,7 @@ class Audio:
             out["songs"] = [{"id": s["id"], "name": s["name"], "current": s["current"], "versions": [
                 {"version": v["version"], "filename": v["filename"], "original_name": v.get("original_name") or v["filename"], "complete": bool(v.get("complete")),
                  "bytes": v["bytes"], "received": v.get("received", v["bytes"]), "duration_s": v.get("duration_s"),
+                 "at": v.get("finished") or v.get("started"), "hub_mic": v.get("source") == hub_mic.SOURCE,
                  "on_drive": "%s/v%d/%s" % (s["id"], v["version"], v["filename"]) in on_drive,
                  "synced": os.path.exists(os.path.join(self.root, take, s["id"], "v%d" % v["version"], "sync.json")),
                  "sync": self.sync_state(take, s["id"], v["version"], syncs.get("%s/v%d" % (s["id"], v["version"]))),

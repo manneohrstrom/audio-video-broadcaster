@@ -1,13 +1,14 @@
 // The smart cut (docs/ai-cut-plan.md, hub/hubd/ai_cut.py; "AI cut" in the code, "Smart cut"
 // on screen: user, 2026-11-28), above the timeline in the Cut step: "Smart cut" runs Gemini on this song (after showing what it will cost), the settings key opens
 // the model, prompts and cameras, and "runs" lists the song's runs to use any one's cut again.
-// A run's cut replaces the song's cut through the edit history: Undo brings back the one before.
+// A run's cut replaces the song's cut: Undo brings back the one before, and it's kept as a checkpoint.
 import { useEffect, useState } from "preact/hooks";
 import { html } from "./html.js";
 import { Icon } from "shared/icons.js";
+import { Chip } from "shared/chip.js";
 import { AiCutSettings } from "./AiCutSettings.js";
 import { AiRunDetails } from "./AiRunDetails.js";
-import { loadAiRun, loadAiRuns, previewAiCut, startAiCut } from "../api.js";
+import { loadAiRun, loadAiRuns, makeCheckpoint, previewAiCut, startAiCut } from "../api.js";
 import { money } from "../money.js";
 
 const POLL_MS = 2000;
@@ -26,7 +27,7 @@ function when(epochSeconds) {
 }
 
 export function AiCutBar({ store }) {
-  const { take_id: takeId, song, version } = store.project;
+  const { take_id: takeId, song } = store.project;
   const [runs, setRuns] = useState([]);
   const [running, setRunning] = useState(null);          // the run in progress (summary)
   const [problem, setProblem] = useState(null);
@@ -43,10 +44,24 @@ export function AiCutBar({ store }) {
 
   useEffect(() => {
     refreshRuns();
-    if (store.aiRunId) {                                  // the run the saved cut came from: Music lane, reasons
-      loadAiRun(takeId, song.id, store.aiRunId).then(run => { store.aiRun = run; store.notify(); }).catch(() => {});
-    }
   }, []);
+  useEffect(() => {                                       // the run this cut came from: Music lane, reasons
+    if (store.aiRunId && !store.aiRun) loadAiRun(takeId, song.id, store.aiRunId).then(run => store.keepAiRun(run)).catch(() => {});
+  }, [store.aiRunId]);
+
+  /** Put a run's cut in, with the cut before it kept as a checkpoint. */
+  async function replaceCut(run) {
+    if (store.viewing && !store.stopViewing()) throw new Error("Close the older version first; the smart cut is under \"runs\"");
+    if (store.cuts.length > 1) {
+      try {
+        await store.saveOrThrow();
+        await makeCheckpoint(takeId, song.id, "", "before_smart_cut");
+      } catch (error) {
+        setProblem(`No checkpoint of the cut before: ${error.message}`);     // undo still has it
+      }
+    }
+    store.applyAiRun(run);
+  }
 
   useEffect(() => {                                       // follow a run until it's done
     if (!running) return undefined;
@@ -61,7 +76,7 @@ export function AiCutBar({ store }) {
         setRunning(null);
         refreshRuns();
         if (run.status === "done") {
-          store.applyAiRun(run);
+          await replaceCut(run);
           store.showToast(`Smart cut: ${run.cuts.length} cuts · ${money(run.cost_usd)} · Undo brings back your cut`);
         } else {
           setProblem(run.error ? run.error.message : "the smart cut failed");
@@ -74,9 +89,10 @@ export function AiCutBar({ store }) {
   }, [running && running.id]);
 
   async function ask() {
+    if (store.refuseChange()) return;
     setProblem(null);
     try {
-      setAsking(await previewAiCut(takeId, song.id, version));
+      setAsking(await previewAiCut(takeId, song.id));
     } catch (error) {
       setProblem(error.message);
     }
@@ -87,7 +103,7 @@ export function AiCutBar({ store }) {
     rememberDirection(extra);
     if (store.saveState !== "saved") await store.saveNow();
     try {
-      setRunning(await startAiCut(takeId, song.id, version, listenAgain, extra));
+      setRunning(await startAiCut(takeId, song.id, listenAgain, extra));
     } catch (error) {
       setProblem(error.message);
     }
@@ -96,7 +112,7 @@ export function AiCutBar({ store }) {
   async function useRun(summary) {
     setPanel(null);
     try {
-      store.applyAiRun(await loadAiRun(takeId, song.id, summary.id));
+      await replaceCut(await loadAiRun(takeId, song.id, summary.id));
     } catch (error) {
       setProblem(error.message);
     }
@@ -105,14 +121,14 @@ export function AiCutBar({ store }) {
   const finished = runs.filter(entry => entry.status !== "running");
   return html`
     <div class="ai-cut">
-      <button class="button signal-soft" disabled=${!!running} onClick=${ask} title="Gemini listens to the bounce and cuts the song">
-        ${running ? "Smart cut…" : "Smart cut"}</button>
+      <button class="button signal-soft" disabled=${!!running} onClick=${ask} title="Gemini listens to the audio and cuts the song">
+        Smart cut</button>
       <button class="round-key" onClick=${() => setPanel("settings")} aria-label="Smart cut settings" title="Model, prompts and cameras">
         <${Icon} name="sliders" size=${16} /></button>
       ${finished.length > 0 && html`<button class="button quiet" onClick=${() => setPanel(panel === "runs" ? null : "runs")}
                                            title="This song's smart cuts: use any one's cut again">${finished.length} run${finished.length === 1 ? "" : "s"}</button>`}
-      <span class=${"ai-cut-state" + (problem ? " problem" : "")} title=${problem || ""}>
-        ${running ? `${running.step_text || "starting"}…` : problem || ""}</span>
+      ${running ? html`<${Chip} state="running" name=${running.step_text || "starting"} />`
+        : problem && html`<span class="ai-cut-state problem" title=${problem}>${problem}</span>`}
       ${asking && html`<${RunConfirm} preview=${asking} onRun=${run} onCancel=${() => setAsking(null)}
                                       onSettings=${() => { setAsking(null); setPanel("settings"); }} />`}
       ${panel === "runs" && html`<${RunList} runs=${finished} current=${store.aiRunId} onUse=${useRun}
@@ -132,7 +148,7 @@ function RunConfirm({ preview, onRun, onCancel, onSettings }) {
     <div class="ai-popover" role="dialog" aria-label="Run the smart cut">
       <p><strong>Cut this song with ${preview.model || "Gemini"}?</strong></p>
       <p>About ${money(editOnly ? estimate.edit_cost_usd : estimate.cost_usd)}${editOnly ? " with the listening reused" : ""}.
-         It takes about ${editOnly ? "two" : "four"} minutes. The new cut replaces this one; Undo brings it back.</p>
+         It takes about ${editOnly ? "two" : "four"} minutes. The new cut replaces this one, which is kept as a checkpoint.</p>
       <label class="ai-extra"><span>Your note to the editor <small>(the style of this cut; without one it follows the music)</small></span>
         <textarea rows="4" maxlength="4000" value=${extra} placeholder="e.g. energetic and cinematic, fast at the peaks · relaxed, long shots, hardly any moves · more of the drummer in the second half"
                   onInput=${event => setExtra(event.target.value)}

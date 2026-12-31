@@ -42,6 +42,7 @@
   --color-warning: #f2c230;
   --color-problem: #ff5a3c;
   --color-lcd: #c9e27a;            /* LCD segments */
+  --chip-running-bg: #24364a; --chip-running-text: #e9f2ff; --chip-error-bg: #4a1712; --chip-error-text: #ffd9d2;
   --color-lcd-off: #26301a;        /* unlit segments behind them */
 
   /* One colour per camera slot, in camera order (Pi cameras first, then phones): the

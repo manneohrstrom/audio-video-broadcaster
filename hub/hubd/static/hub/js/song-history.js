@@ -1,0 +1,46 @@
+// What happened to one edit (a song in the code), as one list in time order (user,
+// 2026-12-31: "clearly see this is where version 3 of the bounce was uploaded, …"):
+// bounces, videos, stories, uploads to YouTube and checkpoints, newest first. Pure, no DOM.
+
+const ACTIVE = ["queued", "rendering", "paused", "checking", "writing"];
+
+/**
+ * The rows of its table, from /api/ingest's song: { kind, key, at (Unix seconds), and what
+ * it's about }. kinds: "bounce" { bounce }, "video" { video, checkpoint } (stories
+ * too: video.format), "render" { job, checkpoint } (waiting, being made or failed),
+ * "checkpoint" { checkpoint }. A video's YouTube upload is part of its row (user, 2026-12-31).
+ */
+export function historyRows(song) {
+  const rows = [];
+  const add = (kind, id, at, more) => rows.push({ kind, key: `${kind}/${id}`, at: at || 0, ...more });
+  const checkpoints = new Map((song.checkpoints || []).map(checkpoint => [checkpoint.id, checkpoint]));
+  const shown = new Set();             // checkpoints a video or render row already opens
+
+  for (const bounce of song.versions || []) add("bounce", bounce.version, bounce.at, { bounce });
+
+  for (const video of song.videos || []) {
+    const checkpoint = checkpoints.get(video.checkpoint) || null;
+    const name = `${video.format || "video"}${video.number}`;
+    if (checkpoint) shown.add(checkpoint.id);
+    add("video", name, video.made_at || (checkpoint && checkpoint.at), { video, checkpoint });
+  }
+
+  for (const job of song.jobs || []) {
+    const checkpoint = checkpoints.get(job.checkpoint) || null;
+    if (checkpoint) shown.add(checkpoint.id);
+    add("render", `${job.kind}${job.checkpoint || ""}`, ACTIVE.includes(job.status) ? job.queued_at : job.finished || job.queued_at, { job, checkpoint });
+  }
+
+  for (const checkpoint of checkpoints.values()) {
+    const onlyForItsVideo = checkpoint.kind === "video" || checkpoint.kind === "story";       // whose row has its name
+    if (!(onlyForItsVideo && shown.has(checkpoint.id))) add("checkpoint", checkpoint.id, checkpoint.at, { checkpoint });
+  }
+  // At the same moment: what came of it above what it came from.
+  const order = ["video", "render", "checkpoint", "bounce"];
+  return rows.sort((a, b) => b.at - a.at || order.indexOf(a.kind) - order.indexOf(b.kind));
+}
+
+/** The first `count` rows, and always everything still being made. */
+export function firstRows(rows, count) {
+  return rows.filter((row, i) => i < count || (row.kind === "render" && ACTIVE.includes(row.job.status)));
+}

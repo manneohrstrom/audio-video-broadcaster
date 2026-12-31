@@ -49,10 +49,11 @@ import drive_records  # noqa: E402
 import motion  # noqa: E402
 import phone_join  # noqa: E402
 import forecast  # noqa: E402
+import checkpoint_files  # noqa: E402
 import notify  # noqa: E402
 import notices  # noqa: E402
 
-VERSION = "0.53.0"
+VERSION = "0.56.1"
 FPS = 30
 TIMESCALE = 90000            # mov track and movie timescale for rewrapped (real-timing) files
 TIME_TOLERANCE_MS = 1.0      # rewrap verify: each frame's time against the manifest (editor plan E1)
@@ -159,6 +160,8 @@ DEFAULT_CONFIG = {
     "notify_drive_free_gb": 30,
 }
 TAKE_RE = re.compile(r"^\d{8}-\d{6}$")
+AUDIO_RETRY_S = 60                             # after a copy to the drive that failed
+SONG_RE = re.compile(r"^[a-z0-9-]+$")        # a song's id, its folder's name
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -253,8 +256,9 @@ class Runner:
         self.busy, self.poll = busy, poll
         self.on_pause = on_pause or (lambda paused: None)   # status for the UI
 
-    def run(self, cmd, pause="kill", nice=19, timeout=None, on_poll=None):
+    def run(self, cmd, pause="kill", nice=19, timeout=None, on_poll=None, busy=None):
         """pause='kill' (rsync: resumable) or 'stop' (ffmpeg: SIGSTOP/SIGCONT).
+        busy(): when to, if not only while the rig is.
         on_poll() is called about every poll interval while it runs (progress)."""
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                              preexec_fn=lambda: os.nice(nice))
@@ -277,7 +281,7 @@ class Runner:
                 p.kill()
                 p.wait()
                 raise RuntimeError("%s timed out" % cmd[0])
-            b = self.busy()
+            b = (busy or self.busy)()
             if b and pause == "kill":
                 p.kill()
                 p.wait()
@@ -420,6 +424,7 @@ class Ingest:
         self.lease = os.path.join(self.sd, "playback.lease")   # touched by hubd per media request
         self.state = self._load()
         self.last_removed_check = 0.0
+        self.checkpoints_seen = {}            # path -> (mtime, digest) known to be on the drive as it is
         # Nothing is running yet: drop step markers left by a previous run (restart, crash).
         for cams in self.state.get("takes", {}).values():
             for cs in cams.values():
@@ -432,6 +437,8 @@ class Ingest:
                 job.update(status="queued", progress=None)
         self.last_busy = self.state.get("last_busy", 0)
         self.manual = False
+        self.audio_looked_at = float("-inf")  # audio_waits: when it last looked (monotonic)
+        self.audio_retry_at = 0.0             # after a copy that failed (monotonic)
         self.last_free = self.state.get("drive_free_gb")
         if "notify" not in self.state:
             # The first run with notifications: what's already wrong was there before; only
@@ -689,14 +696,28 @@ class Ingest:
                                      caches_s=caches_s, uploads_bytes=uploads_bytes)
         return round(left) if left > 0 else None
 
+    def edit_of(self, job):
+        """What to render: the checkpoint made when the video was asked for (the edit may have
+        changed since: user, 2026-12-31), or, for a request without one, the edit as it is."""
+        hubd_state = self.cfg["hubd_state_dir"]
+        if job.get("checkpoint"):
+            folder = checkpoint_files.folder_of(os.path.join(hubd_state, checkpoint_files.FOLDER), job["take"], job["song"])
+            found = checkpoint_files.read(os.path.join(folder, job["checkpoint"] + ".json"))
+            if found is None:
+                raise OSError("the checkpoint it was to be made from is gone (%s)" % job["checkpoint"])
+            edit = dict(found["edit"], checkpoint=job["checkpoint"], song_version=found["bounce_version"])
+            if found.get("bounce_start_ns") is not None:             # where the audio was then
+                edit["bounce_start_ns"] = found["bounce_start_ns"]
+            return edit
+        with open(os.path.join(hubd_state, "edits", job["take"], job["song"] + ".json")) as f:
+            return json.load(f)
+
     def render_video_s(self, job):
         """A queued render's length in seconds of video, before it's planned: the edit's video
         (from its start to its end) or its story, else the bounce; 10 min if none can be read."""
         try:
             if job.get("kind") in ("edit", "story"):
-                path = os.path.join(self.cfg["hubd_state_dir"], "edits", job["take"], job["song"] + ".json")
-                with open(path) as f:
-                    edit = json.load(f)
+                edit = self.edit_of(job)
                 if job["kind"] == "story":
                     start, end = story_render.story_range_ns(edit)
                 else:
@@ -808,11 +829,12 @@ class Ingest:
             stop.wait(every)
 
     # -- commands from hubd
-    def take_commands(self):
+    def take_commands(self, syncs=False):
+        """hubd's requests, oldest first: the audio syncs (do_audio), or all the others."""
         out = []
         for name in sorted(os.listdir(self.cmd_dir)):
-            if name.endswith(".tmp"):
-                continue                      # hubd is still writing it
+            if name.endswith(".tmp") or name.endswith("sync.json") != syncs:
+                continue                      # .tmp: hubd is still writing it
             p = os.path.join(self.cmd_dir, name)
             try:
                 with open(p) as f:
@@ -822,15 +844,83 @@ class Ingest:
             os.remove(p)
         return out
 
+    # -- one thing at a time, by priority (user, 2026-12-31): audio, then videos, then ingest
+    #
+    # Nothing runs side by side (the hub has 1 GB: a render and a sync don't fit together).
+    # Audio takes seconds, so it goes first wherever the work is: long jobs suspend themselves
+    # for it (pausing_for_audio) and go on. A video or another request waits for the camera or
+    # preview copy being worked on, and comes before the next one (give_way).
     def commands_waiting(self):
-        """A request from hubd is waiting (a render, a delete, an eject …). Ingesting takes and
-        the long rounds of thumbnails, preview copies and movement stop between cameras for it,
-        so the next round reads it first (a sync then runs before anything else): renders and deletes don't wait behind a night's preview copies
-        (user, 2026-11-28: a YouTube render waited unseen behind the older takes' copies)."""
+        """A request from hubd is waiting (a render, a delete, an eject …), other than a sync."""
         try:
-            return any(not name.endswith(".tmp") for name in os.listdir(self.cmd_dir))
+            return any(not name.endswith((".tmp", "sync.json")) for name in os.listdir(self.cmd_dir))
         except OSError:
             return False
+
+    def give_way(self):
+        """Between two steps of long work: do the audio that came in, and tell whether to stop
+        here for a request or a video, which the next round then starts with."""
+        self.do_audio()
+        return self.commands_waiting() or self.renders_ready()
+
+    def something_waits(self):
+        """Is there anything to do before ingest? (Cameras are copied in threads of their own,
+        which can't do it themselves: they stop, and go on from there next round.)"""
+        return self.audio_waits() or self.commands_waiting() or self.renders_ready()
+
+    def audio_waits(self):
+        """audio_work() for loops that ask all the time: looks at most every 2 s."""
+        if time.monotonic() - self.audio_looked_at < 2:
+            return False
+        self.audio_looked_at = time.monotonic()
+        return self.audio_work()
+
+    def audio_work(self):
+        """Is there any audio work that can be done now?"""
+        return bool(any(name.endswith("sync.json") for name in os.listdir(self.cmd_dir)) or self.syncs_ready()
+                    or self.beats_pending() or self.songs_to_clean() and self.drive_usable() or self.audio_to_copy())
+
+    def drive_usable(self):
+        return self.drive.present() and self.state.get("drive") != "ejected" and self.drive.check()
+
+    def do_audio(self):
+        """All the audio work there is: syncs, beats, deleted songs, and copies to the drive.
+        Needs a quiet rig, not 30 minutes of it. Also called in the middle of other work, whose
+        place on the page it gives back."""
+        for doc in self.take_commands(syncs=True):
+            self.queue_sync(doc)
+        if self.rig_busy():
+            return
+        before = self.state.get("activity"), self.state.get("step")
+        try:
+            self.run_syncs()
+            self.run_beat_analyses(self.beats_pending())
+            self.clean_deleted_songs()
+            self.copy_new_audio()
+        finally:
+            if (self.state.get("activity"), self.state.get("step")) != before:
+                with self.lock:
+                    self.state["activity"], self.state["step"] = before
+                self.save()
+
+    def pausing_for_audio(self, is_busy):
+        """A long job's "must I wait?" that also lets audio go first. It answers yes once, so
+        that the job suspends its processes, and does the audio when asked again."""
+        suspended = False
+
+        def must_wait():
+            nonlocal suspended
+            if is_busy():
+                suspended = True
+                return True
+            if suspended or self.audio_waits():
+                if not suspended:
+                    suspended = True
+                    return True
+                self.do_audio()
+            suspended = False
+            return False
+        return must_wait
 
     def eject_requested(self):
         """An Eject is waiting (checked during a render, which then gives way)."""
@@ -940,7 +1030,7 @@ class Ingest:
         self.runner.run(["rsync", "-a", "--partial", "--timeout=60", "-e", ssh,
                          "--include=video.h264", "--include=video.pts", "--include=manifest.json",
                          "--exclude=*", "%s.local:%s/" % (cam, take_id), d + "/"],
-                        pause="kill", on_poll=poll)
+                        pause="kill", on_poll=poll, busy=lambda: self.rig_busy() or self.something_waits())
         self.mark(take_id, cam, "pulled")
 
     def pull_phone(self, take_id, cam, src):
@@ -1124,6 +1214,37 @@ class Ingest:
                         out.setdefault(take_id, []).append((rel, st.st_size, st.st_mtime_ns))
         return out
 
+    def audio_to_copy(self):
+        """audio_pending() for takes whose folder is on the drive that's in now. Others wait for
+        their ingest, or their drive."""
+        if time.monotonic() < self.audio_retry_at or not self.drive_usable():
+            return {}
+        waiting = self.audio_pending()
+        drive_id = self.drive.filesystem_id() if waiting else None
+        takes = self.state["takes"]
+        return {take_id: files for take_id, files in waiting.items()
+                if (takes[take_id].get("complete") or self.on_drive(take_id)) and takes[take_id].get("drive_id") in (None, drive_id)}
+
+    def copy_new_audio(self):
+        """New audio to the drive, right away. "audio_error" tells the page why it can't be."""
+        error = None
+        try:
+            todo = self.audio_to_copy()
+            if todo:
+                self.copy_audio(todo)
+            elif time.monotonic() < self.audio_retry_at:
+                return
+            elif not self.drive_usable() and self.audio_pending():
+                error = "the %s drive isn't in the hub" % self.cfg["drive_label"]
+        except Paused:
+            return                            # a take or LIVE started: goes on afterwards
+        except (RuntimeError, OSError) as e:
+            error = str(e)[-300:]
+            self.audio_retry_at = time.monotonic() + AUDIO_RETRY_S
+            sys.stderr.write("audio not copied: %s\n" % e)
+        if self.state.get("audio_error") != error:
+            self.save(audio_error=error)
+
     def copy_audio(self, todo):
         need = sum(size for items in todo.values() for _, size, _ in items) / 1e9 + 0.1
         with self.writing():
@@ -1186,6 +1307,7 @@ class Ingest:
                 del jobs[key]
         (self.state.get("audio") or {}).pop(take_id, None)
         (self.state.get("videos") or {}).pop(take_id, None)
+        (self.state.get("songs_cleaned") or {}).pop(take_id, None)
         ((self.state.get("drive_index") or {}).get("takes") or {}).pop(take_id, None)
         for kind in ("thumbs", "proxies", "beats", "motion"):        # failures keyed "<take>/<camera or song>"
             failed = self.state.get(kind + "_failed") or {}
@@ -1194,6 +1316,7 @@ class Ingest:
         hubd_state = self.cfg["hubd_state_dir"]
         folders = [os.path.join(self.cfg["thumbs_dir"], take_id), os.path.join(self.cfg["proxies_dir"], take_id),
                    os.path.join(hubd_state, "waveforms", take_id), os.path.join(hubd_state, "edits", take_id),
+                   os.path.join(hubd_state, checkpoint_files.FOLDER, take_id),
                    os.path.join(self.cfg["audio_dir"], take_id), os.path.join(self.work, take_id)]
         if self.cfg.get("phones_dir"):
             folders.append(os.path.join(self.cfg["phones_dir"], take_id))   # left only if ingest stopped half way
@@ -1202,13 +1325,14 @@ class Ingest:
         self.forget_finished_uploads(take_id)
         sys.stderr.write("take %s removed: %s\n" % (take_id, why))
 
-    def forget_finished_uploads(self, take_id):
-        """hub-upload's records of the take's finished (or failed) YouTube uploads. The videos
+    def forget_finished_uploads(self, take_id, song=None):
+        """hub-upload's records of the take's (or one song's) finished (or failed) YouTube uploads. The videos
         stay on the channel; unfinished uploads are left alone (hubd refuses to delete a take
         while one is still going)."""
         spool = self.cfg.get("youtube_spool_dir")
+        prefix = "%s_%s_" % (take_id, song) if song else take_id + "_"
         for name in sorted(os.listdir(spool)) if spool and os.path.isdir(spool) else []:
-            if not (name.startswith(take_id + "_") and name.endswith(".json")):
+            if not (name.startswith(prefix) and name.endswith(".json")):
                 continue
             record = youtube_upload.read_record(spool, name[:-len(".json")])
             if record and record.get("status") in youtube_upload.WAITING:
@@ -1249,6 +1373,68 @@ class Ingest:
                 sys.stderr.write("delete %s: %s\n" % (take_id, e))
         self.save()
         return deleted
+
+    def songs_to_clean(self):
+        """[(take_id, song)]: songs (edits on the page) deleted on the hub page (songs.json's "deleted", written by
+        hubd's audio.delete_song) whose files are still there."""
+        cleaned = self.state.get("songs_cleaned") or {}
+        out = []
+        for take_id in sorted(self.state.get("takes") or {}):
+            songs = drive_records.read_json(os.path.join(self.cfg["audio_dir"], take_id, "songs.json"), {})
+            out += [(take_id, song) for song in songs.get("deleted") or []
+                    if SONG_RE.match(song) and song != "scratch" and song not in cleaned.get(take_id, [])]
+        return out
+
+    def clean_deleted_songs(self):
+        """Remove the deleted songs' files from the drive and the hub. Waits for a quiet rig
+        and the take's own drive; one cut off half way is finished on a later round."""
+        waiting = self.songs_to_clean()
+        if not waiting or self.rig_busy() or not self.drive.present() or self.state.get("drive") == "ejected":
+            return
+        drive_id = self.drive.filesystem_id()
+        for take_id, song in waiting:
+            if self.state["takes"][take_id].get("drive_id") not in (None, drive_id):
+                continue
+            try:
+                with self.writing():
+                    for kind in ("edits", "audio"):
+                        folder = os.path.join(self.take_folder(take_id), kind, song)
+                        if os.path.isdir(folder):
+                            shutil.rmtree(folder)
+            except (RuntimeError, OSError) as e:
+                sys.stderr.write("song %s/%s not deleted yet: %s\n" % (take_id, song, e))
+                continue
+            self.forget_song(take_id, song)
+            self.state.setdefault("songs_cleaned", {}).setdefault(take_id, []).append(song)
+            self.save()
+            sys.stderr.write("song %s/%s deleted on the hub page\n" % (take_id, song))
+
+    def forget_song(self, take_id, song):
+        """Everything the hub keeps for one song: jobs, records and its own copies."""
+        owner = "%s/%s" % (take_id, song)
+        for jobs in (self.state.get("renders") or {}, self.state.get("syncs") or {}, self.state.get("beats_failed") or {}):
+            for key in [k for k in jobs if k.startswith((owner + "/", owner + ":"))]:
+                del jobs[key]
+        (self.state.get("videos") or {}).get(take_id, {}).pop(song, None)
+        copied = (self.state.get("audio") or {}).get(take_id, {})
+        for rel in [r for r in copied if r.startswith(song + "/")]:
+            del copied[rel]
+        described = ((self.state.get("drive_index") or {}).get("takes") or {}).get(take_id) or {}
+        for kind in ("videos", "working_edits", "checkpoints"):
+            (described.get(kind) or {}).pop(song, None)
+        hubd_state = self.cfg["hubd_state_dir"]
+        for folder in (os.path.join(self.cfg["audio_dir"], take_id, song),
+                       os.path.join(hubd_state, checkpoint_files.FOLDER, take_id, song),
+                       os.path.join(hubd_state, "ai_cut", "runs", take_id, song)):
+            shutil.rmtree(folder, ignore_errors=True)
+        waveforms = os.path.join(hubd_state, "waveforms", take_id)
+        files = [os.path.join(hubd_state, "edits", take_id, song + ".json")]
+        files += [os.path.join(waveforms, name) for name in (os.listdir(waveforms) if os.path.isdir(waveforms) else [])
+                  if re.fullmatch(re.escape(song) + r"-v\d+\.json", name)]
+        for path in files:
+            with contextlib.suppress(OSError):
+                os.remove(path)
+        self.forget_finished_uploads(take_id, song)
 
     def on_drive(self, take_id):
         """Is part of the take on the STUDIO drive (so its delete needs the drive)?"""
@@ -1314,6 +1500,7 @@ class Ingest:
                 self.forget_removed_takes()
                 self.index_drive(drive_id)
                 self.adopt_drive_takes()
+                self.import_video_edits()
         except RuntimeError:
             pass
 
@@ -1341,6 +1528,7 @@ class Ingest:
             if described["videos"]:
                 self.state.setdefault("videos", {})[take_id] = described["videos"]
             self.restore_audio(take_id)
+            self.restore_checkpoints(take_id, described)
             adopted.append(take_id)
         if adopted:
             sys.stderr.write("adopted from the drive: %s\n" % ", ".join(adopted))
@@ -1364,6 +1552,17 @@ class Ingest:
                 rel = os.path.relpath(path, staged)
                 copied[rel] = {"size": info.st_size, "mtime_ns": info.st_mtime_ns,
                                "path": os.path.join(source, rel)}
+
+    def restore_checkpoints(self, take_id, described):
+        """Copy the take's checkpoints from the drive to the hub, where the pages read them."""
+        root = os.path.join(self.cfg["hubd_state_dir"], checkpoint_files.FOLDER)
+        for song, found in (described.get("checkpoints") or {}).items():
+            source = os.path.join(self.take_folder(take_id), "edits", song, checkpoint_files.FOLDER)
+            for name in found:
+                document = checkpoint_files.read(os.path.join(source, name + ".json"))
+                folder = checkpoint_files.folder_of(root, take_id, song)
+                if document and not os.path.exists(os.path.join(folder, name + ".json")):
+                    checkpoint_files.write(folder, document)
 
     def reindex_take(self, take_id):
         """Bring one take's index entry up to date (just written), if the index is this drive's."""
@@ -1415,6 +1614,69 @@ class Ingest:
                     edits.append((take_id, song, path))
         return records, edits
 
+    def checkpoints_pending(self):
+        """[(take_id, song, id, document)]: checkpoints made or named since, to copy to the drive.
+        Like the cuts they wait for a pause, so an evening's come over a few at a time."""
+        root = os.path.join(self.cfg["hubd_state_dir"], checkpoint_files.FOLDER)
+        out = []
+        for take_id, described in sorted(((self.state.get("drive_index") or {}).get("takes") or {}).items()):
+            try:
+                songs = sorted(os.listdir(os.path.join(root, take_id)))
+            except OSError:
+                continue
+            for song in songs:
+                folder = checkpoint_files.folder_of(root, take_id, song)
+                on_drive = (described.get("checkpoints") or {}).get(song) or {}
+                for name in checkpoint_files.names_in(folder):
+                    path = os.path.join(folder, name + ".json")
+                    try:
+                        changed = os.path.getmtime(path)
+                    except OSError:
+                        continue
+                    seen = self.checkpoints_seen.get(path)
+                    if name in on_drive and seen == (changed, on_drive[name]):
+                        continue                         # looked at before, and the same as the drive's
+                    document = checkpoint_files.read(path)
+                    if document is None:
+                        continue
+                    if on_drive.get(name) == drive_records.digest(document):
+                        self.checkpoints_seen[path] = (changed, on_drive[name])
+                    elif self.clock() - changed >= self.cfg["working_edit_delay_s"]:
+                        out.append((take_id, song, name, document))
+        return out
+
+    def import_video_edits(self):
+        """Videos made before there were checkpoints (or on another hub) have the edit they
+        were made from beside them on the drive: it becomes a checkpoint, so that the archive
+        and the editor can open it. Needs the drive mounted; each video is looked at once."""
+        root = os.path.join(self.cfg["hubd_state_dir"], checkpoint_files.FOLDER)
+        made = 0
+        for take_id, songs in (self.state.get("videos") or {}).items():
+            folder = self.take_folder(take_id)
+            if not TAKE_RE.match(take_id) or not os.path.isdir(folder):
+                continue
+            for song, videos in songs.items():
+                for video in videos:
+                    if "checkpoint" in video:
+                        continue
+                    path = os.path.join(folder, video["file"])
+                    edit = drive_records.read_json(path[:-len(".mp4")] + ".json")
+                    video["checkpoint"] = None
+                    if not isinstance(edit, dict) or not edit.get("cuts"):
+                        continue
+                    at = video.get("made_at") or edit.get("rendered_at") or edit.get("saved_at") or os.path.getmtime(path)
+                    here = checkpoint_files.folder_of(root, take_id, song)
+                    video["checkpoint"] = checkpoint_files.free_id(here, at)
+                    kind = "story" if video.get("format") == "story" else "video"
+                    checkpoint_files.write(here, checkpoint_files.document(
+                        video["checkpoint"], at, kind, edit, edit.get("song_version") or video.get("bounce_version") or 1,
+                        edit.get("bounce_start_ns")))
+                    made += 1
+        if made:
+            sys.stderr.write("made %d checkpoints from the edits beside finished videos\n" % made)
+            self.save()
+        return made
+
     def update_drive_records(self):
         """Write pending records and working cuts. Small files: needs only a quiet rig and
         the drive, not ingest's idle wait, like syncs."""
@@ -1422,7 +1684,8 @@ class Ingest:
                 or not self.drive.check():
             return 0
         records, edits = self.drive_records_pending()
-        if not records and not edits:
+        older = self.checkpoints_pending()
+        if not records and not edits and not older:
             return 0
         indexed = self.state["drive_index"]["takes"]
         log = self.take_log()
@@ -1442,8 +1705,13 @@ class Ingest:
                 os.makedirs(folder, exist_ok=True)
                 self.write_json_on_drive(os.path.join(folder, drive_records.WORKING_EDIT), edit)
                 indexed[take_id].setdefault("working_edits", {})[song] = drive_records.digest(edit)
+            for take_id, song, name, document in older:
+                folder = os.path.join(self.take_folder(take_id), "edits", song, checkpoint_files.FOLDER)
+                os.makedirs(folder, exist_ok=True)
+                self.write_json_on_drive(os.path.join(folder, name + ".json"), document)
+                indexed[take_id].setdefault("checkpoints", {}).setdefault(song, {})[name] = drive_records.digest(document)
         self.save()
-        return len(records) + len(edits)
+        return len(records) + len(edits) + len(older)
 
     @staticmethod
     def write_json_on_drive(path, value):
@@ -1490,7 +1758,7 @@ class Ingest:
             for index, (take_id, camera_id) in enumerate(pending):
                 if self.rig_busy():
                     raise Paused()
-                if self.commands_waiting():
+                if self.give_way():
                     return                        # the rest next round, after the request
                 self.doing("thumbnails", take=take_id, camera=camera_id, index=index + 1, count=len(pending))
                 mov = os.path.join(self.take_folder(take_id), camera_id + ".mov")
@@ -1526,7 +1794,7 @@ class Ingest:
             return busy
         with self.reading_drive():
             for index, (take_id, camera_id) in enumerate(pending):
-                if self.commands_waiting():
+                if self.give_way():
                     return                        # the rest next round, after the request
                 source = os.path.join(self.take_folder(take_id), camera_id + ".mov")
                 destination = os.path.join(self.cfg["proxies_dir"], take_id, camera_id + ".mp4")
@@ -1534,7 +1802,7 @@ class Ingest:
                 self.doing("proxy", take=take_id, camera=camera_id, index=index + 1, count=len(pending), phase="encoding")
                 camera = (self.state.get("takes") or {}).get(take_id, {}).get(camera_id) or {}
                 try:
-                    proxies.make_proxy(source, destination, should_pause=rig_is_busy, should_stop=self.eject_requested,
+                    proxies.make_proxy(source, destination, should_pause=self.pausing_for_audio(rig_is_busy), should_stop=self.eject_requested,
                                        frames=camera.get("frames_out") or camera.get("frames_cam"), progress=self.doing_progress,
                                        checking=lambda: self.doing_progress(None, phase="checking"))
                 except InterruptedError:
@@ -1620,7 +1888,7 @@ class Ingest:
         for index, (take_id, camera_id) in enumerate(pending):
             if self.rig_busy():
                 raise Paused()
-            if self.commands_waiting():
+            if self.give_way():
                 return                            # the rest next round, after the request
             proxy = os.path.join(self.cfg["proxies_dir"], take_id, camera_id + ".mp4")
             self.state["step"] = "motion %s %s" % (take_id, camera_id)
@@ -1725,13 +1993,16 @@ class Ingest:
         if not (TAKE_RE.match(take or "") and isinstance(v, int) and re.match(r"^[a-z0-9-]+$", song or "")):
             return
         kind = doc.get("kind") if doc.get("kind") in ("edit", "story") else "quick"
-        # The editor's videos and stories: one job of each per song (its edit belongs to the
-        # song); `version` is the bounce version that goes into the video.
+        # The editor's videos and stories: a job per checkpoint they're made from, so a song can
+        # have several in the queue; `version` is the bounce version that goes into the video.
+        checkpoint = doc.get("checkpoint") if kind != "quick" and checkpoint_files.ID.match(str(doc.get("checkpoint") or "")) else None
         key = "%s/%s:%s" % (take, song, kind) if kind != "quick" else "%s/%s/v%d" % (take, song, v)
+        if checkpoint:
+            key += ":" + checkpoint
         jobs = self.state.setdefault("renders", {})
         if (jobs.get(key) or {}).get("status") in ("queued", "rendering", "checking", "writing"):
             return
-        jobs[key] = {"take": take, "song": song, "version": v, "kind": kind, "status": "queued",
+        jobs[key] = {"take": take, "song": song, "version": v, "kind": kind, "status": "queued", "checkpoint": checkpoint,
                      "queued_at": self.clock(), "progress": None, "error": None,
                      # The editor's YouTube channel for the song: the finished video goes on to
                      # hub-upload, for that channel (None: the default one, as before channels).
@@ -1744,18 +2015,33 @@ class Ingest:
         self.manual = True                    # asked for by the user: don't wait for 30 min idle
         self.save()
 
-    def renders_ready(self, youtube_only=False):
-        """A queued render whose take is on the drive (others wait for its ingest); with
-        youtube_only, only a finished video going to YouTube."""
-        return any(j["status"] == "queued" and (self.state["takes"].get(j["take"]) or {}).get("complete")
-                   and (j.get("youtube") or not youtube_only)
-                   for j in (self.state.get("renders") or {}).values())
+    ENDED_RENDERS_KEPT = 5
 
-    def run_renders(self, youtube_only=False):
-        """Queued renders whose take is on the drive, in order. youtube_only: only the videos
-        going to YouTube, which go before ingest (user, 2026-12-08: a night's ingest held one up)."""
-        for key, job in sorted((self.state.get("renders") or {}).items()):
-            if job["status"] != "queued" or (youtube_only and not job.get("youtube")):
+    def forget_ended_renders(self, take, song, kind):
+        """A song's finished renders are in its list of videos: only the newest stays as a job
+        too (the editor shows it), with the last few that failed."""
+        jobs = self.state.get("renders") or {}
+        prefix = "%s/%s:%s" % (take, song, kind)
+        of_song = [((job.get("finished") or 0, job.get("queued_at") or 0), key, job["status"]) for key, job in jobs.items()
+                   if key == prefix or key.startswith(prefix + ":")]
+        done = sorted(entry for entry in of_song if entry[2] == "done")
+        failed = sorted(entry for entry in of_song if entry[2] == "error")
+        for _, key, _ in done[:-1] + failed[:-self.ENDED_RENDERS_KEPT]:
+            del jobs[key]
+
+    def renders_ready(self):
+        """A queued render whose take is on the drive (others wait for its ingest)."""
+        return any(j["status"] == "queued" and (self.state["takes"].get(j["take"]) or {}).get("complete")
+                   for j in list((self.state.get("renders") or {}).values()))
+
+    def run_renders(self):
+        """Queued renders whose take is on the drive, in the order they were asked for. A
+        request from the hub page (a delete, an eject) goes between two of them."""
+        for key, job in sorted((self.state.get("renders") or {}).items(), key=lambda kj: (kj[1].get("queued_at") or 0, kj[0])):
+            self.do_audio()
+            if self.commands_waiting():
+                return
+            if job["status"] != "queued":
                 continue
             t = self.state["takes"].get(job["take"]) or {}
             if not t.get("complete"):
@@ -1767,6 +2053,7 @@ class Ingest:
                 else:
                     self.render_job(job)
                 self.tell(notices.render_finished(job, self.names(), self.channel_name(job)))
+                self.forget_ended_renders(job["take"], job["song"], job.get("kind") or "quick")
             except Paused:
                 job["status"] = "queued"
                 raise
@@ -1775,15 +2062,26 @@ class Ingest:
                 self.save()
                 return
             except Exception as e:  # noqa: BLE001 - one bad render must not stop ingest
-                job.update(status="error", error=str(e)[-500:], progress=None)
+                job.update(status="error", error=str(e)[-500:], progress=None, finished=self.clock())
+                self.forget_ended_renders(job["take"], job["song"], job.get("kind") or "quick")
                 self.save()
                 self.tell(notices.render_failed(job, self.names()))
 
-    def _audio_src(self, job):
+    def run_ready_renders(self):
+        if self.renders_ready():
+            self.save(status="ingesting", step="render")
+            self.run_renders()
+            self.save(step=None)
+
+    def _audio_src(self, job, position_known=False):
+        """(folder, version.json, sync.json) of the job's audio. position_known: the edit says
+        where it sits, so it needn't have been synced (sync.json: {} then)."""
         d = os.path.join(self.cfg["audio_dir"], job["take"], job["song"], "v%d" % job["version"])
         try:
             with open(os.path.join(d, "version.json")) as f:
                 ver = json.load(f)
+            if position_known:
+                return d, ver, {}
             with open(os.path.join(d, "sync.json")) as f:
                 sync = json.load(f)
         except (OSError, ValueError) as e:
@@ -1831,7 +2129,8 @@ class Ingest:
                     job["status"] = "paused" if b else "rendering"
                     self.save(status="paused: rig busy" if b else "ingesting")
                 return b
-            render.render(segs, folder, bounce, astart, frames, tmp, busy, should_abort=self.eject_requested,
+            render.render(segs, folder, bounce, astart, frames, tmp, self.pausing_for_audio(busy),
+                          should_abort=self.eject_requested,
                           progress=progress)
             job.update(status="checking", progress=1.0, eta_s=None)
             self.save()
@@ -1870,13 +2169,11 @@ class Ingest:
         the edit itself (.json) on the drive; never replaces a file. Kind "story": the
         Instagram story, <song>-story<N>.mp4 (story_render.py), never uploaded."""
         is_story = job.get("kind") == "story"
-        audio_dir, version, sync = self._audio_src(job)
+        edit = self.edit_of(job)
+        audio_dir, version, sync = self._audio_src(job, position_known=edit.get("bounce_start_ns") is not None)
         bounce = os.path.join(audio_dir, sync.get("file") or version["filename"])
-        edit_path = os.path.join(self.cfg["hubd_state_dir"], "edits", job["take"], job["song"] + ".json")
-        with open(edit_path) as f:
-            edit = json.load(f)
         edit["song_version"] = job["version"]                     # the bounce in this video
-        edit["bounce_start_ns"] = int(sync["bounce_start_ns"])
+        edit["bounce_start_ns"] = int(sync.get("bounce_start_ns") or edit["bounce_start_ns"])
         with open(self.cfg["looks_path"]) as f:
             looks = json.load(f)
         out_dir = os.path.join(self.work, "renders", job["take"])
@@ -1919,7 +2216,7 @@ class Ingest:
                 downbeats_s = []
             renderer_class = story_render.StoryRenderer if is_story else edit_render.EditRenderer
             renderer = renderer_class(edit, take_doc, folder, bounce, edit.get("look"), looks, out_dir,
-                                                busy=busy, should_abort=self.eject_requested, progress=progress,
+                                                busy=self.pausing_for_audio(busy), should_abort=self.eject_requested, progress=progress,
                                                 brand_dir=brand_dir,
                                                 brand_colour=edit.get("branding_colour") or "#ffffff",
                                                 downbeats_s=downbeats_s, fonts_dir=self.cfg["fonts_dir"])
@@ -1952,6 +2249,7 @@ class Ingest:
                 job["thumbnail_error"] = "couldn't make the thumbnail: %s" % e
         job["status"] = "writing"
         self.save()
+        edit["rendered_at"] = self.clock()
         edit_copy = os.path.join(out_dir, base + ".json")
         with open(edit_copy, "w") as f:
             json.dump(edit, f, indent=1)
@@ -1997,7 +2295,8 @@ class Ingest:
         videos = self.state.setdefault("videos", {}).setdefault(job["take"], {}).setdefault(job["song"], [])
         videos.append({"number": number, "file": job["file"], "bounce_version": job["version"],
                        "made_at": self.clock(), "length_s": job.get("length_s"), "bytes": size,
-                       "format": "story" if is_story else "video",
+                       "format": "story" if is_story else "video", "checkpoint": job.get("checkpoint"),
+                       "upload_error": job.get("upload_error"),
                        "thumbnail": os.path.relpath(thumbnail_file, self.take_folder(job["take"])) if thumbnail_file else None})
         self.state["drive_free_gb"] = self.drive_free()
         self.save(current_render=None)
@@ -2164,7 +2463,7 @@ class Ingest:
         for c in todo:
             if c in errs:
                 continue
-            if self.commands_waiting() or self.renders_ready(youtube_only=True):
+            if self.give_way():
                 break                       # the rest of the take next round, after the request or video
             m = cams[c]
             cs = self.cam_state(take_id, c)
@@ -2278,14 +2577,7 @@ class Ingest:
         self.state["drive_free_gb"] = self.drive_free()
         self.check_drive_space()
         self.run_deletes()                  # quick: a quiet rig and the drive are enough
-        if self.syncs_ready():              # needs neither the drive nor 30 min idle, only a quiet rig
-            self.run_syncs()
-        beats_work = self.beats_pending()   # the same: the bounces are staged on the hub
-        if beats_work and not self.rig_busy():
-            try:
-                self.run_beat_analyses(beats_work)
-            finally:
-                self.done_doing()
+        self.do_audio()                     # needs a quiet rig, not 30 min of it
         self.look_at_drive()
         try:
             self.update_drive_records()     # small files: a quiet rig and the drive are enough
@@ -2300,38 +2592,24 @@ class Ingest:
         try:
             todo = self.pending()
             self.register(todo)
-            audio = self.audio_pending()
             renders = self.renders_ready()
             thumbs = self.thumbnails_pending()
             proxy_work = self.proxies_pending()
             motion_work = self.motion_pending()
-            if not todo and not audio and not renders and not thumbs and not proxy_work and not motion_work:
+            if not todo and not renders and not thumbs and not proxy_work and not motion_work:
                 self.manual = False
                 self.settle_drive()
                 self.save(status="idle: nothing to ingest")
                 self.summarise_if_settled({})
                 return "nothing to ingest"
-            if self.renders_ready(youtube_only=True):    # a YouTube video before more ingest
-                self.save(status="ingesting", step="render")
-                self.run_renders(youtube_only=True)
-                self.save(step=None)
+            self.run_ready_renders()            # videos before more ingest
             for take_id, cams in todo.items():
-                if self.commands_waiting() or self.renders_ready(youtube_only=True):
-                    # A request from hubd, or a YouTube video whose take is now on the drive,
-                    # first: the next round reads the request (a bounce's sync takes seconds,
-                    # user 2026-12-07) and renders the video before ingesting more (2026-12-08).
+                if self.give_way():
                     return "a request first"
                 self.save(status="ingesting")
                 self.ingest_take(take_id, cams)
-            audio = self.audio_pending()        # a take registered just now may have audio
-            if audio:
-                self.save(status="ingesting", step="audio")
-                self.copy_audio(audio)
-                self.save(step=None)
-            if renders or self.renders_ready():   # a take ingested just now may have one waiting
-                self.save(status="ingesting", step="render")
-                self.run_renders()
-                self.save(step=None)
+            self.do_audio()                     # takes on the drive just now may have audio
+            self.run_ready_renders()            # and videos waiting for them
             thumbs = self.thumbnails_pending()     # takes ingested just now too
             if thumbs:
                 self.save(status="ingesting", step="thumbnails")
@@ -2350,6 +2628,8 @@ class Ingest:
             self.summarise_if_settled(todo)
             return "ingested"
         except Paused:
+            if not self.rig_busy() and (self.commands_waiting() or self.renders_ready() or self.audio_work()):
+                return "a request first"        # copying cameras made way (something_waits)
             self.save(status="paused: rig busy")
             return "paused"
         finally:

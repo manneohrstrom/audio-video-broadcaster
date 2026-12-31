@@ -5,6 +5,7 @@ import tempfile
 import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import hubd  # noqa: E402
+from working_mic import WorkingMic  # noqa: E402
 import live_record  # noqa: E402
 from test_hubd import FakeRig  # noqa: E402
 
@@ -56,7 +57,7 @@ class LiveRecordTest(unittest.TestCase):
         self.hub.record_too.set(True)
 
     def make(self):
-        hub = hubd.Hub(self.cfg, nodes=self.rig, clock=lambda: self.now, sleep=lambda s: None)
+        hub = hubd.Hub(self.cfg, nodes=self.rig, clock=lambda: self.now, sleep=lambda s: None, mic=WorkingMic())
         hub.spawn = lambda fn, *a: fn(*a)
         return hub
 

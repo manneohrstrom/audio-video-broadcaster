@@ -23,7 +23,7 @@ import { Cameras } from "./Cameras.js";
 import { ShowView } from "../show/ShowView.js";
 import { QrDialog } from "./QrDialog.js";
 import { AudioDialog } from "./AudioDialog.js";
-import { DeleteTakeDialog } from "./DeleteTakeDialog.js";
+import { DeleteSongDialog, DeleteTakeDialog } from "./DeleteDialogs.js";
 import { Player } from "./Player.js";
 import { notIngested } from "../takes.js";
 import { pickQuote } from "../quotes.js";
@@ -71,10 +71,11 @@ function usePolling(load, ms, onError) {
   return [value, refresh];
 }
 
-/** What the segment display says: IDLE, LIVE, REC 00:12:03, STARTING, … */
+/** What the segment display says: IDLE, LIVE, REC 00:12:03, LIVE+REC 00:12:03 (LIVE that is
+ * being recorded; plain LIVE isn't), STARTING, … */
 function rigLabel(status) {
   if (!status) return "HELLO";
-  if (status.state === "recording" && status.take) return (status.take.on_air ? "LIVE " : "REC ") + hms(Date.now() / 1000 - status.take.recording_at);
+  if (status.state === "recording" && status.take) return (status.take.on_air ? "LIVE+REC " : "REC ") + hms(Date.now() / 1000 - status.take.recording_at);
   if (status.state === "idle" && status.live) return "LIVE";
   return String(status.state || "?").toUpperCase();
 }
@@ -172,10 +173,13 @@ export function App() {
           <small class="plate-quote">${quote.text}${quote.by && html` <span class="plate-by">— ${quote.by}</span>`}</small></span>
       </footer>
       ${dialog && dialog.kind === "qr" && html`<${QrDialog} onClose=${() => setDialog(null)} />`}
-      ${dialog && dialog.kind === "audio" && html`<${AudioDialog} take=${dialog.take} names=${status && status.names} onClose=${() => { setDialog(null); refreshIngest(); }} onChange=${refreshIngest} />`}
+      ${dialog && dialog.kind === "audio" && html`<${AudioDialog} take=${dialog.take} song=${dialog.song} name=${dialog.name} onClose=${() => { setDialog(null); refreshIngest(); }} onChange=${refreshIngest} />`}
       ${dialog && dialog.kind === "delete-take" && ingest && (ingest.takes || {})[dialog.take] && html`
         <${DeleteTakeDialog} id=${dialog.take} take=${ingest.takes[dialog.take]} names=${status && status.names} onClose=${() => setDialog(null)}
                              onDeleted=${() => { setDialog(null); say("Deleting the take."); refreshIngest(); }} />`}
+      ${dialog && dialog.kind === "delete-song" && html`
+        <${DeleteSongDialog} take=${dialog.take} song=${dialog.song} onClose=${() => setDialog(null)}
+                               onDeleted=${() => { setDialog(null); say("The edit is deleted."); refreshIngest(); }} />`}
       ${dialog && dialog.kind === "player" && html`<${Player} ...${dialog} names=${status && status.names} onSwitch=${next => setDialog({ ...dialog, ...next })} onClose=${() => setDialog(null)} />`}
     </div>`;
 }
@@ -208,7 +212,7 @@ function backgroundWork(ingest) {
   }));
 }
 
-const SEGMENT_CELLS = 12;                 // full-width characters the display holds
+const SEGMENT_CELLS = 15;                 // full-width characters the display holds: "LIVE+REC 00:12:03"
 const NARROW = new Set([":", "."]);       // narrow glyphs in DSEG: they take no cell
 
 /** The 14-segment display: unlit segments faintly behind the lit ones.

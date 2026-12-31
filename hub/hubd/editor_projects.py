@@ -24,10 +24,10 @@ rule-based cut and the quick mix's cut as a start were removed).
 Each camera comes with what it shows in this take (camera_tags.py): the take's own tags,
 else those copied at REC, else the camera's current ones.
 
-Sync mode (section 4b, hand_sync.py): the editor can also open any uploaded bounce version,
-synced or not, to place the bounce by hand. Its project spans the whole take (the Pi
-cameras' recording), shows one camera at a time and starts the bounce where the sync put it
-(or its best guess, or the take's start); saving writes sync.json "by hand".
+The audio is part of the edit too (user, 2026-12-31): which of the song's uploaded files it
+uses (song_version) and where that sits on the hub clock (bounce_start_ns, or None for where
+the hub puts it: audio_position.py). An upload replaces the edit's audio (checkpoints.new_audio);
+the files it replaced stay, for the checkpoints that use them.
 """
 import array
 import json
@@ -36,9 +36,10 @@ import re
 import subprocess
 import time
 
+import audio_position
 import camera_tags
 import footage
-import hand_sync
+import hub_mic
 from names import base_camera as names_base
 
 NS_PER_SECOND = 1_000_000_000
@@ -387,15 +388,6 @@ class EditorProjects:
             return None
         return os.path.join(folder, max(names, key=lambda n: os.path.getmtime(os.path.join(folder, n))))
 
-    def synced_versions(self, take_id, song):
-        """Bounce versions of the song that are uploaded and synced, newest first."""
-        out = []
-        for version in sorted(song["versions"], key=lambda v: -v["version"]):
-            path = os.path.join(self.audio.take_dir(take_id), song["id"], "v%d" % version["version"], "sync.json")
-            if version.get("complete") and os.path.exists(path):
-                out.append({"version": version["version"], "file_name": version["filename"]})
-        return out
-
     # -- the project
     def _version_dir(self, take_id, song_id, version):
         return os.path.join(self.audio.take_dir(take_id), song_id, "v%d" % version)
@@ -405,65 +397,79 @@ class EditorProjects:
         songs = self.audio.list(take_id)["songs"]
         song = next((s for s in songs if s["id"] == song_id), None)
         if song is None:
-            raise ProjectError("no song %r in take %s" % (song_id, take_id))
+            raise ProjectError("no edit %r in take %s" % (song_id, take_id))
         version_info = next((v for v in song["versions"] if v["version"] == version), None)
         if version_info is None or not version_info.get("complete"):
             raise ProjectError("version %d isn't uploaded" % version)
         return song, version_info
 
-    def _song_and_version(self, take_id, song_id, version):
+    def audio_version(self, take_id, song_id, edit, song=None, before=None):
+        """Which uploaded file is this edit's audio. An edit from before that was part of it
+        (it has no bounce_start_ns), and a song without one, use the newest (before: older than this one)."""
+        song = song or next((s for s in self.audio.list(take_id)["songs"] if s["id"] == song_id), None)
+        uploaded = [v["version"] for v in (song or {}).get("versions") or []
+                    if v.get("complete") and (before is None or v["version"] < before)]
+        if not uploaded:
+            raise ProjectError("this edit has no audio track yet")
+        if isinstance(edit, dict) and "bounce_start_ns" in edit and edit.get("song_version") in uploaded:
+            return edit["song_version"]
+        return max(uploaded)
+
+    def audio_position(self, take_id, song_id, version, edit, cameras=None):
+        """Where this audio file sits: the edit's own position, else the hub's
+        (audio_position.without_the_edit, whose answer this is, plus "automatic_start_ns")."""
         song, version_info = self._uploaded_version(take_id, song_id, version)
-        sync_path = os.path.join(self._version_dir(take_id, song_id, version), "sync.json")
-        try:
-            with open(sync_path) as f:
-                sync = json.load(f)
-        except (OSError, ValueError):
-            raise ProjectError("this song isn't synced to the take yet") from None
-        return song, version_info, sync
+        edit = edit or {}
+
+        def the_cameras():
+            nonlocal cameras
+            if cameras is None:                 # take.json is on the drive: read only when it's needed
+                cameras = describe_cameras(self.read_take_document(take_id))
+            return cameras
+
+        def fits(start_ns):
+            try:
+                return bool(song_range_ns(int(start_ns), version_info["duration_s"], the_cameras()))
+            except ProjectError:
+                return False
+        earlier = sorted((v["version"] for v in song["versions"] if v.get("complete") and v["version"] < version), reverse=True)
+        found = audio_position.without_the_edit(
+            self._version_dir(take_id, song_id, version), [self._version_dir(take_id, song_id, v) for v in earlier],
+            edit.get("bounce_start_was_ns"), self.audio.take_dir(take_id), lambda: take_span_ns(the_cameras())[0], fits)
+        found["automatic_start_ns"] = found["start_ns"]
+        if edit.get("bounce_start_ns") is not None:
+            found["start_ns"] = int(edit["bounce_start_ns"])
+        return found
 
     def bounce_files(self, take_id, song_id, version):
-        """(the bounce's path, its beats.json read, or None) for a synced song version (ai_cut.py)."""
+        """(the bounce's path, its beats.json read, or None) for an uploaded song version (ai_cut.py)."""
         self._check_ids(take_id, song_id, version)
-        _, version_info, _ = self._song_and_version(take_id, song_id, version)
+        _, version_info = self._uploaded_version(take_id, song_id, version)
         folder = self._version_dir(take_id, song_id, version)
         return os.path.join(folder, version_info["filename"]), read_json(os.path.join(folder, "beats.json"))
 
-    def project(self, take_id, song_id, version, mode="edit"):
-        """Everything the editor page needs for one song version. mode "sync": Sync mode
-        (place the bounce by hand), for any uploaded version, synced or not."""
-        self._check_ids(take_id, song_id, version)
-        if mode == "sync":
-            return self._sync_project(take_id, song_id, version)
-        song, version_info, sync = self._song_and_version(take_id, song_id, version)
-        take_document = self.read_take_document(take_id)
-        cameras = describe_cameras(take_document)
-        self._attach_tags(take_id, cameras, take_document)
-        bounce_start_ns = int(sync["bounce_start_ns"])
-        range_ns = song_range_ns(bounce_start_ns, version_info["duration_s"], cameras)
-        edit, source = self._load_edit(take_id, song_id, version, cameras, range_ns)
-        return self._project_document(take_id, song, version, version_info, cameras, range_ns, bounce_start_ns,
-                                      {key: sync.get(key) for key in ("anchor", "confidence", "drift_ppm")},
-                                      edit, source)
-
-    def _sync_project(self, take_id, song_id, version):
-        """Sync mode's project: the whole take, one camera showing, the bounce at its starting point."""
+    def project(self, take_id, song_id, checkpoint=None):
+        """Everything the editor page needs for one song, with the audio its edit uses.
+        checkpoint: an older state of the edit (checkpoint_files.py) to show instead of today's."""
+        self._check_ids(take_id, song_id, 1)
+        if checkpoint is not None:
+            saved = dict(checkpoint["edit"], song_version=checkpoint["bounce_version"],
+                         bounce_start_ns=checkpoint.get("bounce_start_ns"))
+        else:
+            saved = self._newest_working_copy(take_id, song_id)
+        version = self.audio_version(take_id, song_id, saved)
         song, version_info = self._uploaded_version(take_id, song_id, version)
         take_document = self.read_take_document(take_id)
         cameras = describe_cameras(take_document)
         self._attach_tags(take_id, cameras, take_document)
-        range_ns = take_span_ns(cameras)
-        start = hand_sync.starting_point(self._version_dir(take_id, song_id, version),
-                                         self.audio.take_dir(take_id), range_ns[0])
-        server = next((camera for camera in cameras if camera["is_sync_server"]), cameras[0])
-        edit = self._new_edit(take_id, song_id, version, range_ns,
-                              [{"at_ns": 0, "camera": server["id"], "by": "user"}], "sync")
-        document = self._project_document(take_id, song, version, version_info, cameras, range_ns,
-                                          start["bounce_start_ns"], {"anchor": start["anchor"],
-                                                                     "confidence": start["confidence"]},
-                                          edit, "sync")
-        document["mode"] = "sync"
-        document["sync_start"] = start
-        return document
+        position = self.audio_position(take_id, song_id, version, saved, cameras)
+        range_ns = song_range_ns(position["start_ns"], version_info["duration_s"], cameras)
+        edit, source = self._fitted(saved, cameras, range_ns), "saved" if checkpoint is None else "checkpoint"
+        if edit is None and checkpoint is not None:
+            raise ProjectError("this checkpoint doesn't fit the take any more")
+        if edit is None:                         # the first camera for the whole song
+            edit, source = self._new_edit(take_id, song_id, version, range_ns, first_camera_cut(cameras), "first-camera"), "new"
+        return self._project_document(take_id, song, version, version_info, cameras, range_ns, position, edit, source)
 
     def _attach_tags(self, take_id, cameras, take_document):
         """camera["tags"] and camera["tags_from"] ("take", "recorded", "current" or None) for
@@ -474,9 +480,9 @@ class EditorProjects:
             tags, source = by_camera.get(names_base(camera["id"]), (camera_tags.empty_tags(), None))
             camera["tags"], camera["tags_from"] = tags, source
 
-    def _project_document(self, take_id, song, version, version_info, cameras, range_ns, bounce_start_ns,
-                          sync_summary, edit, source):
+    def _project_document(self, take_id, song, version, version_info, cameras, range_ns, position, edit, source):
         song_id = song["id"]
+        job = self.sync_job(take_id, song_id, version) or {}
         missing_thumbnails = False
         for camera in cameras:
             camera["label"] = (self.names and self.names.camera(camera["id"])) or camera["label"]
@@ -498,47 +504,52 @@ class EditorProjects:
             "take_name": self.names.take(take_id) if self.names else None,
             "song": {"id": song_id, "name": song["name"]},
             "version": version,
+            # A newer upload than the one this edit uses, after going back to an older video.
+            "newer_audio": next((v["original_name"] if v.get("original_name") else v["filename"] for v in song["versions"]
+                                 if v.get("complete") and v["version"] > version
+                                 and v["version"] == self.audio_version(take_id, song_id, None, song)), None),
             "range_ns": range_ns,
             "cameras": cameras,
             "bounce": {
                 "url": "/media-audio/%s/%s/v%d" % (take_id, song_id, version),
                 "waveform_url": "/api/editor/%s/%s/v%d/waveform" % (take_id, song_id, version),
-                "start_ns": bounce_start_ns,
+                "start_ns": position["start_ns"],
+                "automatic_start_ns": position["automatic_start_ns"],       # where it is without the edit's own position
+                "aligning": job.get("status") in ("queued", "syncing"),      # the automatic sync is on its way
                 "duration_s": version_info["duration_s"],
                 "file_name": version_info["filename"],
-                "sync": sync_summary,
+                "hub_mic": version_info.get("source") == hub_mic.SOURCE,
+                "sync": {key: position[key] for key in ("source", "anchor", "confidence", "drift_ppm", "reason")},
                 "downbeats_s": downbeats_s,
             },
-            "mode": "edit",
             "edit": edit,
             "edit_source": source,
-            "bounce_versions": self.synced_versions(take_id, song),
             "tag_vocabulary": self.tags.vocabulary() if self.tags else None,
         }
 
-    def _load_edit(self, take_id, song_id, version, cameras, range_ns):
-        """(edit, where it came from): the working copy ("saved"), else the first camera for
-        the whole song ("new")."""
+    @staticmethod
+    def _fitted(saved, cameras, range_ns):
+        """A saved edit moved onto the song's range as it is today, or None if it can't be read.
+        With audio from another part of the take its cuts don't apply, but the rest does."""
         camera_ids = {camera["id"] for camera in cameras}
         length_ns = range_ns[1] - range_ns[0]
-        saved = self._newest_working_copy(take_id, song_id, version)
         try:
-            cuts = rebase_cuts(saved["cuts"], saved["range_ns"], range_ns)
+            cuts = saved["cuts"] and (rebase_cuts(saved["cuts"], saved["range_ns"], range_ns) or first_camera_cut(cameras))
             if cuts:
                 trim_ns = rebase_trim(saved.get("trim_ns"), saved["range_ns"], range_ns)
                 story = rebase_story(saved.get("story"), saved["range_ns"], range_ns)
                 thumbnail = rebase_thumbnail(saved.get("thumbnail"), saved["range_ns"], range_ns)
                 saved.update(cuts=validate_cuts(cuts, camera_ids, length_ns), range_ns=range_ns, trim_ns=trim_ns,
                              story=story, thumbnail=thumbnail)
-                return saved, "saved"
+                return saved
         except (OSError, ValueError, KeyError, TypeError):
             pass
-        return self._new_edit(take_id, song_id, version, range_ns, first_camera_cut(cameras), "first-camera"), "new"
+        return None
 
-    def _newest_working_copy(self, take_id, song_id, version):
+    def _newest_working_copy(self, take_id, song_id):
         """The newer (by saved_at) of the hub's working copy and the drive's, or None.
         A drive copy that wins is saved on the hub too: the render reads the hub's copy."""
-        path = self.working_copy_path(take_id, song_id, version)
+        path = self.working_copy_path(take_id, song_id)
         if not os.path.exists(path):
             path = self._older_per_version_copy(take_id, song_id) or path
         try:
@@ -550,11 +561,11 @@ class EditorProjects:
         if not isinstance(on_drive, dict) or (
                 isinstance(on_hub, dict) and (on_hub.get("saved_at") or 0) >= (on_drive.get("saved_at") or 0)):
             return on_hub
-        self._write_working_copy(take_id, song_id, version, on_drive)
+        self._write_working_copy(take_id, song_id, on_drive)
         return on_drive
 
-    def _write_working_copy(self, take_id, song_id, version, edit):
-        path = self.working_copy_path(take_id, song_id, version)
+    def _write_working_copy(self, take_id, song_id, edit):
+        path = self.working_copy_path(take_id, song_id)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         temporary = path + ".tmp"
         with open(temporary, "w") as f:
@@ -565,7 +576,7 @@ class EditorProjects:
 
     def _new_edit(self, take_id, song_id, version, range_ns, cuts, made_by):
         return {"version": EDIT_FORMAT_VERSION, "take": take_id, "song": song_id, "song_version": version,
-                "range_ns": range_ns, "cuts": cuts, "look": None, "dissolve_s": 0.3,
+                "bounce_start_ns": None, "aligned_by_hand": False, "range_ns": range_ns, "cuts": cuts, "look": None, "dissolve_s": 0.3,
                 "outputs": ["youtube"], "made_by": made_by, "notes": []}
 
     # -- the bounce's waveform
@@ -582,7 +593,7 @@ class EditorProjects:
                 return json.load(f)
         except (OSError, ValueError):
             pass
-        _, version_info = self._uploaded_version(take_id, song_id, version)     # synced or not (Sync mode)
+        _, version_info = self._uploaded_version(take_id, song_id, version)
         source = os.path.join(self._version_dir(take_id, song_id, version), version_info["filename"])
         raw = subprocess.run([self.ffmpeg, "-nostdin", "-v", "error", "-i", source, "-ac", "1",
                               "-ar", str(self.DECODE_RATE), "-f", "s16le", "-"], capture_output=True, check=True).stdout
@@ -601,26 +612,34 @@ class EditorProjects:
         os.replace(cache + ".tmp", cache)
         return result
 
-    # -- sync by hand
-    def save_sync(self, take_id, song_id, version, bounce_start_ns):
-        """Sync mode's Save: the bounce starts at bounce_start_ns on the hub clock (by hand)."""
-        self._check_ids(take_id, song_id, version)
-        _, version_info = self._uploaded_version(take_id, song_id, version)
-        if not isinstance(bounce_start_ns, int) or isinstance(bounce_start_ns, bool):
-            raise ProjectError("bounce_start_ns must be an integer (nanoseconds on the hub clock)")
-        job = self.sync_job(take_id, song_id, version) or {}
-        if job.get("status") in ("queued", "syncing"):
-            raise ProjectError("the automatic sync is running for this bounce: wait for it, then sync by hand")
-        cameras = describe_cameras(self.read_take_document(take_id))
-        song_range_ns(bounce_start_ns, version_info["duration_s"], cameras)    # refuses: no overlap with the video
-        return hand_sync.save(self._version_dir(take_id, song_id, version), bounce_start_ns, self.clock)
+    def current_audio(self, take_id, song):
+        """{"version", "aligned_by_hand"} of the audio the song's edit uses, for the archive, or
+        None without any. Only the hub's copy of the edit is read: this is asked every few seconds."""
+        edit = read_json(self.working_copy_path(take_id, song["id"])) or {}
+        try:
+            return {"version": self.audio_version(take_id, song["id"], edit, song),
+                    "aligned_by_hand": bool(edit.get("aligned_by_hand"))}
+        except ProjectError:
+            return None
 
     # -- saving
     def save_edit(self, take_id, song_id, version, edit):
-        """Save the working copy (atomically). Returns what was saved."""
-        project = self.project(take_id, song_id, version)
-        range_ns = project["range_ns"]
-        camera_ids = {camera["id"] for camera in project["cameras"]}
+        """Save the working copy (atomically). Returns what was saved. version: the audio the page
+        has open. If the edit's audio was replaced meanwhile, the page's changes go with the new one."""
+        self._check_ids(take_id, song_id, version)
+        start_ns, by_hand = edit.get("bounce_start_ns"), edit.get("aligned_by_hand", False)
+        if start_ns is not None and (not isinstance(start_ns, int) or isinstance(start_ns, bool)):
+            raise ProjectError("bounce_start_ns must be an integer (nanoseconds on the hub clock) or null")
+        if not isinstance(by_hand, bool):
+            raise ProjectError("aligned_by_hand must be true or false")
+        cameras = describe_cameras(self.read_take_document(take_id))
+        current = self._newest_working_copy(take_id, song_id) or {}
+        audio_now = self.audio_version(take_id, song_id, current)
+        was_ns = current.get("bounce_start_was_ns")
+        _, version_info = self._uploaded_version(take_id, song_id, version)
+        position = self.audio_position(take_id, song_id, version, {"bounce_start_ns": start_ns, "bounce_start_was_ns": was_ns}, cameras)
+        range_ns = song_range_ns(position["start_ns"], version_info["duration_s"], cameras)     # refuses: no overlap with the video
+        camera_ids = {camera["id"] for camera in cameras}
         cuts = validate_cuts(edit.get("cuts"), camera_ids, range_ns[1] - range_ns[0])
         dissolve_s = edit.get("dissolve_s", 0.3)
         if not isinstance(dissolve_s, (int, float)) or not 0 <= dissolve_s <= 2:
@@ -646,6 +665,9 @@ class EditorProjects:
                                                 and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", youtube_channel)):
             raise ProjectError("youtube_channel must be a channel id or null")
         saved = self._new_edit(take_id, song_id, version, range_ns, cuts, "user")
+        saved.update(bounce_start_ns=start_ns, aligned_by_hand=by_hand)
+        if was_ns is not None:
+            saved["bounce_start_was_ns"] = was_ns
         saved.update(look=edit.get("look"), dissolve_s=dissolve_s, branding=branding,
                      branding_colour=branding_colour.lower(), trim_ns=trim_ns, saved_at=self.clock())
         if title is not None:
@@ -658,5 +680,8 @@ class EditorProjects:
             saved["ai_run"] = ai_run
         if has_channel:
             saved["youtube_channel"] = youtube_channel
-        self._write_working_copy(take_id, song_id, version, saved)
+        if audio_now != version:
+            saved.update(song_version=audio_now, bounce_start_ns=current.get("bounce_start_ns"),
+                         aligned_by_hand=bool(current.get("aligned_by_hand")))
+        self._write_working_copy(take_id, song_id, saved)
         return saved

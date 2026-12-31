@@ -7,12 +7,14 @@
 // Time in the store is "song seconds": seconds from the start of the song's range, the part
 // of the take where the bounce and the cameras overlap (hub/hubd/editor_projects.py).
 //
-// Sync mode (docs/editor-plan.md section 4b, project.mode "sync"): the range is the whole
-// take, one camera shows at a time, and the bounce can be moved against the video by hand.
-// The cut isn't edited or saved there; Save writes where the bounce starts (sync.json).
+// Sync (docs/editor-plan.md section 4b), opened by its button only: meanwhile the range is the
+// whole take, one camera shows at a time, and the audio can be moved against the video. Save
+// makes the new place one more change to the edit, undone like any other (user, 2026-12-31).
 import * as EditModel from "./edit-model.js";
-import { cutsFromFile, cutsToFile, NS_PER_SECOND } from "./time-format.js";
-import { saveEdit, saveSync } from "./api.js";
+import { takeSpanNs, withAudioAt } from "./audio-position.js";
+import { sameState, stateFromProject, stateOf, stateToFile } from "./edit-state.js";
+import { cutsFromFile, NS_PER_SECOND } from "./time-format.js";
+import { saveEdit } from "./api.js";
 import { DEFAULT_STORY_SECONDS, cutsInStory } from "./story.js";
 
 const SAVE_DELAY_MS = 800;
@@ -24,63 +26,28 @@ export const MIN_VIDEO_SECONDS = 1;
 export class EditorStore {
   constructor(project) {
     this.project = project;
-    this.rangeStartNs = project.range_ns[0];
-    this.songSeconds = (project.range_ns[1] - project.range_ns[0]) / NS_PER_SECOND;
     this.cameras = project.cameras.map((camera, index) => ({ ...camera, index, number: index + 1 }));
     this.camerasById = new Map(this.cameras.map(camera => [camera.id, camera]));
 
-    // Where the bounce's t=0 sits on the hub clock. Fixed in the edit; moved by hand in Sync mode.
-    this.syncMode = project.mode === "sync";
-    this.bounceStartNs = project.bounce.start_ns;
-    this.syncStartNs = project.bounce.start_ns;       // where Sync mode opened (to go back to)
-    this.syncSaveState = "idle";                       // "idle" | "saving" | "error"
+    this.syncMode = false;
+    this.beforeSync = null;                  // while Sync is open: { state, step, view }, to go back to
+    this.syncStartNs = null;                 // where the audio was when it opened
+    this.automaticStartNs = project.bounce.automatic_start_ns;     // where the hub puts the audio by itself
+    this.aligning = project.bounce.aligning === true;              // it's finding that out now
 
-    this.cuts = cutsFromFile(project.edit.cuts);
-    this.dissolveSeconds = project.edit.dissolve_s ?? 0.3;
-    // The border and logo on top of everything (brand/brand-border.png and brand-logo.png; the logo fades in): in the preview and the video.
-    this.branding = project.edit.branding === true;
-    this.brandingColour = project.edit.branding_colour || "#ffffff";
-    // The YouTube thumbnail (user, 2026-12-01; hub/ingest/video_thumbnail.py): the frame at
-    // atSeconds (song seconds, like inSeconds) with the title on it, the frame darkened by
-    // darken; null for none (YouTube picks one).
-    const thumbnail = project.edit.thumbnail;
-    this.thumbnail = thumbnail ? { atSeconds: thumbnail.at_ns / NS_PER_SECOND, darken: thumbnail.darken ?? 0.3 } : null;
-    // The song's YouTube channel (user, 2026-12-01: one per song, kept with it): a channel id,
-    // null for no upload, or undefined for a song from before channels (MakeVideo.js decides).
-    this.youtubeChannel = "youtube_channel" in project.edit ? project.edit.youtube_channel : undefined;
-    // Step 3, the title sequence (docs/editor-plan.md section 5b; title/title-layout.js): the
-    // title, its colour, the strip's title and the names under it, how long they stay (duration_s). It runs
-    // from the video's start; start_s is kept in the file but no longer used. Off until switched on.
-    this.title = { on: false, text: project.song.name, strip_title: "", lines: [], colour: "#f3ead8", start_s: 0, duration_s: 6,
-                   ...(project.edit.title || {}) };
+    // The edit itself (audio, cuts, start and end, look, title, story, …): edit-state.js has it all.
+    Object.assign(this, stateFromProject(project));
+    this.history = new EditModel.History();
+    // An older state being looked at (checkpoints): { checkpoint, previous }, previous being
+    // today's state when it was open here before, or null. Nothing can be changed meanwhile.
+    this.viewing = project.checkpoint ? { checkpoint: project.checkpoint, previous: null } : null;
 
-    // The video's start and end (user, 2026-11-21): the edit keeps the whole song (the clap
-    // before it, the talk after), the video is rendered from inSeconds to outSeconds only.
-    // In the edit file: trim_ns, [start, end] in nanoseconds from the start of the range, or null.
-    const trim = project.edit.trim_ns;
-    this.inSeconds = trim ? trim[0] / NS_PER_SECOND : 0;
-    this.outSeconds = trim ? Math.min(this.songSeconds, trim[1] / NS_PER_SECOND) : this.songSeconds;
-
-    // Step 4, the Instagram story (story.js, hub/ingest/story_render.py): its own start and
-    // end (null until set: 30 s from the video's start) and where the 9:16 slice sits in each
-    // camera's picture (camera id -> 0 left edge .. 1 right edge; missing: the middle).
-    const story = project.edit.story || {};
-    this.storyRange = story.range_ns
-      ? [story.range_ns[0] / NS_PER_SECOND, Math.min(this.songSeconds, story.range_ns[1] / NS_PER_SECOND)] : null;
-    this.storyFraming = { ...(story.framing || {}) };
-
-    // Step 2, the look (docs/editor-plan.md section 5): one filter with a strength and any
-    // number of effects with a strength each, for the whole song. Definitions: looks.json.
     this.step = "cut";                       // "cut" | "look" | "title" | "story"
     this.looks = null;                       // looks.json, loaded by the page
-    this.look = { filter: "normal", filter_strength: 1, effects: {}, adjust: {}, ...(project.edit.look || {}) };
     this.comparing = false;                  // held down on the video: show without the look
-    this.history = new EditModel.History();
 
-    // The AI cut (docs/ai-cut-plan.md): the run whose cut was last put in (its id is saved
-    // with the edit), loaded by the page for the Music lane and the reasons.
-    this.aiRunId = project.edit.ai_run || null;
-    this.aiRun = null;
+    // The smart cut runs loaded so far, for the Music lane and the reasons (docs/ai-cut-plan.md).
+    this.aiRuns = new Map();
     this.musicFor = undefined;               // the run the Music lane was last worked out for
     this.musicCache = null;
 
@@ -98,6 +65,8 @@ export class EditorStore {
     this.saveState = "saved";     // "saved" | "unsaved" | "saving" | "error"
     this.saveProblem = null;
     this.saveTimer = null;
+    this.saves = Promise.resolve();          // one save at a time, in order
+    this.savedAt = project.edit.saved_at ?? null;   // the state on the hub this page's edit came from
     this.toast = null;
     this.listeners = new Set();
   }
@@ -175,16 +144,33 @@ export class EditorStore {
     return EditModel.shots(this.cuts, this.songSeconds).map(shot => ({ ...shot, camera: this.camerasById.get(shot.cameraId) }));
   }
 
-  // -- changing the cut (every change goes through here: history, warnings, saving)
-  beginChange() {
-    this.history.record(this.cuts);
+  // -- changing the edit: every change goes through here (undo, saving, redrawing)
+  /**
+   * Make a change to the edit. `label` names it for undo ("undo title"); `key` is what is
+   * being dragged or typed in, so that one drag, or a word, is one step to undo.
+   */
+  change(label, apply, { key = null } = {}) {
+    if (this.refuseChange()) return;
+    const before = stateOf(this);
+    apply();
+    if (!sameState(before, stateOf(this))) {
+      this.history.record(before, label, key);
+      this.scheduleSave();
+    }
+    this.notify();
   }
 
-  setCuts(cuts, { warnAbout } = {}) {
-    this.cuts = cuts;
-    if (warnAbout) this.warnAboutShot(warnAbout.camera, warnAbout.start, warnAbout.end);
-    this.scheduleSave();
-    this.notify();
+  /** True (and says why) when the edit can't be changed: sync mode, or an older state on screen. */
+  refuseChange() {
+    if (this.syncMode) return true;
+    if (!this.viewing) return false;
+    this.showToast("This is an older version: restore it first to change it");
+    return true;
+  }
+
+  changeCuts(label, cuts, { warnAbout, key } = {}) {
+    this.change(label, () => { this.cuts = cuts; }, { key });
+    if (warnAbout && !this.viewing) this.warnAboutShot(warnAbout.camera, warnAbout.start, warnAbout.end);
   }
 
   warnAboutShot(camera, start, end) {
@@ -199,9 +185,8 @@ export class EditorStore {
   }
 
   chooseCameraForStretch(camera, start, end) {
-    this.beginChange();
-    this.setCuts(EditModel.chooseCameraForStretch(this.cuts, camera.id, start, end, this.songSeconds),
-                 { warnAbout: { camera, start, end } });
+    this.changeCuts("camera", EditModel.chooseCameraForStretch(this.cuts, camera.id, start, end, this.songSeconds),
+                    { warnAbout: { camera, start, end } });
   }
 
   cutToCameraAtPlayhead(camera) {
@@ -214,29 +199,20 @@ export class EditorStore {
       this.showToast(`${camera.label} wasn't recording here`);
       return;
     }
-    this.beginChange();
-    this.setCuts(EditModel.cutToCameraAt(this.cuts, camera.id, at));
+    this.changeCuts("camera", EditModel.cutToCameraAt(this.cuts, camera.id, at));
   }
 
-  /** Set shot `index`'s camera move (camera-move.js; null: none). Dragging the amount slider
-   *  sends many changes: those to the same shot's amount within a moment are one undo step. */
+  /** Set shot `index`'s camera move (camera-move.js; null: none). */
   setShotMove(index, move) {
     if (index < 0 || index >= this.cuts.length) return;
-    const now = performance.now();
-    const previous = this.cuts[index].move;
-    const sameDrag = this.lastMoveChange && this.lastMoveChange.index === index && now - this.lastMoveChange.at < 1500
-      && previous && move && previous.kind === move.kind;
-    if (!sameDrag) this.beginChange();
-    this.lastMoveChange = { index, at: now };
-    this.setCuts(EditModel.setShotMove(this.cuts, index, move));
+    this.changeCuts("camera move", EditModel.setShotMove(this.cuts, index, move), { key: move ? `move:${index}:${move.kind}` : null });
   }
 
   removeSelectedCut() {
     const index = this.selectedCutIndex;
-    if (index <= 0) return;
-    this.beginChange();
+    if (index <= 0 || this.refuseChange()) return;
     this.selectedCutIndex = -1;
-    this.setCuts(EditModel.removeCut(this.cuts, index));
+    this.changeCuts("removed cut", EditModel.removeCut(this.cuts, index));
   }
 
   /** Put an AI cut run's cuts in as the song's cut (undo brings back the cut before).
@@ -248,11 +224,19 @@ export class EditorStore {
       this.showToast("That run has no cuts inside this song");
       return;
     }
-    this.beginChange();
+    this.aiRuns.set(run.id, run);
     this.selectedCutIndex = -1;
-    this.aiRunId = run.id;
-    this.aiRun = run;
-    this.setCuts(cuts);
+    this.change("smart cut", () => { this.cuts = cuts; this.aiRunId = run.id; });
+  }
+
+  /** The smart cut run this cut came from, once the page has loaded it (AiCutBar.js), or null. */
+  get aiRun() {
+    return this.aiRuns.get(this.aiRunId) || null;
+  }
+
+  keepAiRun(run) {
+    this.aiRuns.set(run.id, run);
+    this.notify();
   }
 
   /** The Music lane from the AI run's listening: sections and moments in song seconds, or null. */
@@ -289,19 +273,57 @@ export class EditorStore {
     this.notify();
   }
 
-  undo() {
-    if (this.syncMode) return;
-    this.cuts = this.history.undo(this.cuts);
-    this.selectedCutIndex = -1;
-    this.scheduleSave();
-    this.notify();
+  undo() { if (!this.syncMode) this.stepHistory(this.history.undo(stateOf(this)), "Undone"); }
+
+  redo() { if (!this.syncMode) this.stepHistory(this.history.redo(stateOf(this)), "Redone"); }
+
+  /** Put a whole state on the page. With another range (the audio elsewhere), the playhead stays
+   *  on the same moment of the video, and the timeline fits the new length. */
+  takeState(state) {
+    const playheadNs = this.hubNsAt(this.playheadSeconds);
+    Object.assign(this, state);
+    this.musicFor = undefined;               // worked out for the range
+    this.playheadSeconds = Math.max(0, Math.min(this.songSeconds, (playheadNs - this.rangeStartNs) / NS_PER_SECOND));
+    this.setTimelineWidth(this.timelineWidth);
   }
 
-  redo() {
-    if (this.syncMode) return;
-    this.cuts = this.history.redo(this.cuts);
+  stepHistory(found, what) {
+    if (!found) return;
+    this.takeState(found.state);
     this.selectedCutIndex = -1;
     this.scheduleSave();
+    this.showToast(`${what}: ${found.label}`);          // it may be in a step that isn't open
+  }
+
+  // -- older states (checkpoints: hub/hubd/checkpoints.py)
+  /**
+   * Look at a checkpoint: `project` is the song opened at it (api.js loadCheckpoint). False if
+   * it can't be shown on this page (it has other audio): open it anew.
+   */
+  view(project) {
+    if (project.version !== this.project.version) return false;
+    this.viewing = { checkpoint: project.checkpoint, previous: this.viewing ? this.viewing.previous : stateOf(this) };
+    this.takeState(stateFromProject(project));
+    this.selectedCutIndex = -1;
+    this.notify();
+    return true;
+  }
+
+  /** Back to today's state. False if this page never had it (opened at a checkpoint). */
+  stopViewing() {
+    if (!this.viewing || !this.viewing.previous) return false;
+    this.takeState(this.viewing.previous);
+    this.viewing = null;
+    this.notify();
+    return true;
+  }
+
+  /** The hub has made the checkpoint on screen the song's edit again. Undo goes back from it, too. */
+  restored(savedAt) {
+    this.history.record(this.viewing.previous, "restored checkpoint");
+    this.viewing = null;
+    this.savedAt = savedAt;
+    this.saveState = "saved";
     this.notify();
   }
 
@@ -327,9 +349,7 @@ export class EditorStore {
   /** Tap a filter: choose it (at full strength). Its strength slider shows under the row. */
   tapFilter(id) {
     if (this.look.filter === id) return;
-    this.look = { ...this.look, filter: id, filter_strength: 1 };
-    this.scheduleSave();
-    this.notify();
+    this.change("filter", () => { this.look = { ...this.look, filter: id, filter_strength: 1 }; });
   }
 
   /** Tap an effect: on (at its default strength) or, if it's on, off (user, 2026-11-16).
@@ -342,72 +362,57 @@ export class EditorStore {
     const isOverlay = id.startsWith("overlay:");
     const effect = isOverlay ? (this.overlays || []).find(o => `overlay:${o.id}` === id) : this.looks.effects.find(e => e.id === id);
     const effects = Object.fromEntries(Object.entries(this.look.effects).filter(([key]) => !(isOverlay && key.startsWith("overlay:"))));
-    this.look = { ...this.look, effects: { ...effects, [id]: effect.default_strength } };
-    this.scheduleSave();
-    this.notify();
+    this.change("effect", () => { this.look = { ...this.look, effects: { ...effects, [id]: effect.default_strength } }; });
   }
 
   setStrength(target, strength) {
-    if (target === "filter") this.look = { ...this.look, filter_strength: strength };
-    else this.look = { ...this.look, effects: { ...this.look.effects, [target]: strength } };
-    this.scheduleSave();
-    this.notify();
+    this.change(target === "filter" ? "filter strength" : "effect strength", () => {
+      this.look = target === "filter" ? { ...this.look, filter_strength: strength }
+        : { ...this.look, effects: { ...this.look.effects, [target]: strength } };
+    }, { key: `strength:${target}` });
   }
 
   /** An Adjust slider: -1..1, 0 = untouched (definitions in looks.json "adjustments"). */
   setAdjustment(id, value) {
     const adjust = { ...this.look.adjust, [id]: value };
     if (!value) delete adjust[id];
-    this.look = { ...this.look, adjust };
-    this.scheduleSave();
-    this.notify();
+    this.change("adjustment", () => { this.look = { ...this.look, adjust }; }, { key: `adjust:${id}` });
   }
 
   resetAdjustments() {
-    this.look = { ...this.look, adjust: {} };
-    this.scheduleSave();
-    this.notify();
+    this.change("adjustments", () => { this.look = { ...this.look, adjust: {} }; });
   }
 
   removeEffect(id) {
     const effects = { ...this.look.effects };
     delete effects[id];
-    this.look = { ...this.look, effects };
-    this.scheduleSave();
-    this.notify();
+    this.change("effect", () => { this.look = { ...this.look, effects }; });
   }
 
   /** @param {{ atSeconds?: number, darken?: number } | null} changes the thumbnail's frame and darkening, or null for none */
   setThumbnail(changes) {
-    this.thumbnail = changes === null ? null : { atSeconds: 0, darken: 0.3, ...(this.thumbnail || {}), ...changes };
-    this.scheduleSave();
-    this.notify();
+    this.change("thumbnail", () => {
+      this.thumbnail = changes === null ? null : { atSeconds: 0, darken: 0.3, ...(this.thumbnail || {}), ...changes };
+    }, { key: changes && changes.atSeconds === undefined ? "thumbnail:darken" : null });
   }
 
   /** @param {string|null} channel a channel id from /api/youtube, or null for no upload */
   setYouTubeChannel(channel) {
-    this.youtubeChannel = channel;
-    this.scheduleSave();
-    this.notify();
+    this.change("YouTube channel", () => { this.youtubeChannel = channel; });
   }
 
   setBrandingColour(colour) {
-    this.brandingColour = colour;
-    this.scheduleSave();
-    this.notify();
+    this.change("border colour", () => { this.brandingColour = colour; }, { key: "branding-colour" });
   }
 
   setBranding(on) {
-    this.branding = on;
-    this.scheduleSave();
-    this.notify();
+    this.change("border and logo", () => { this.branding = on; });
   }
 
   /** Change some of the title's settings ({ text, lines, colour, duration_s, on }). */
   setTitle(changes) {
-    this.title = { ...this.title, ...changes };
-    this.scheduleSave();
-    this.notify();
+    this.change("title", () => { this.title = { ...this.title, ...changes }; },
+                { key: "on" in changes ? null : `title:${Object.keys(changes).join()}` });
   }
 
   // -- the video's start and end
@@ -422,28 +427,19 @@ export class EditorStore {
 
   /** The video starts here (on a frame; at least MIN_VIDEO_SECONDS before the end). */
   setInPoint(seconds) {
-    if (this.syncMode) return;
     const onFrame = Math.round(seconds / FRAME_SECONDS) * FRAME_SECONDS;
-    this.inSeconds = Math.max(0, Math.min(onFrame, this.outSeconds - MIN_VIDEO_SECONDS));
-    this.scheduleSave();
-    this.notify();
+    this.change("video start", () => { this.inSeconds = Math.max(0, Math.min(onFrame, this.outSeconds - MIN_VIDEO_SECONDS)); }, { key: "in" });
   }
 
   /** The video ends here (on a frame; at least MIN_VIDEO_SECONDS after the start). */
   setOutPoint(seconds) {
-    if (this.syncMode) return;
     const onFrame = Math.round(seconds / FRAME_SECONDS) * FRAME_SECONDS;
-    this.outSeconds = Math.min(this.songSeconds, Math.max(onFrame, this.inSeconds + MIN_VIDEO_SECONDS));
-    this.scheduleSave();
-    this.notify();
+    this.change("video end", () => { this.outSeconds = Math.min(this.songSeconds, Math.max(onFrame, this.inSeconds + MIN_VIDEO_SECONDS)); }, { key: "out" });
   }
 
   /** The whole song again. */
   clearTrim() {
-    this.inSeconds = 0;
-    this.outSeconds = this.songSeconds;
-    this.scheduleSave();
-    this.notify();
+    this.change("start and end", () => { this.inSeconds = 0; this.outSeconds = this.songSeconds; });
   }
 
   // -- the story's start and end, and its framing
@@ -464,25 +460,20 @@ export class EditorStore {
   setStoryIn(seconds) {
     const onFrame = Math.round(seconds / FRAME_SECONDS) * FRAME_SECONDS;
     const out = this.storyOutSeconds;
-    this.storyRange = [Math.max(0, Math.min(onFrame, out - MIN_VIDEO_SECONDS)), out];
-    this.scheduleSave();
-    this.notify();
+    this.change("story start", () => { this.storyRange = [Math.max(0, Math.min(onFrame, out - MIN_VIDEO_SECONDS)), out]; }, { key: "story-in" });
   }
 
   /** The story ends here (on a frame; at least MIN_VIDEO_SECONDS after its start). */
   setStoryOut(seconds) {
     const onFrame = Math.round(seconds / FRAME_SECONDS) * FRAME_SECONDS;
     const start = this.storyInSeconds;
-    this.storyRange = [start, Math.min(this.songSeconds, Math.max(onFrame, start + MIN_VIDEO_SECONDS))];
-    this.scheduleSave();
-    this.notify();
+    this.change("story end", () => { this.storyRange = [start, Math.min(this.songSeconds, Math.max(onFrame, start + MIN_VIDEO_SECONDS))]; }, { key: "story-out" });
   }
 
   /** Where the slice sits in this camera's picture, 0 (left edge) .. 1 (right edge). */
   setFraming(cameraId, position) {
-    this.storyFraming = { ...this.storyFraming, [cameraId]: Math.round(Math.min(1, Math.max(0, position)) * 10000) / 10000 };
-    this.scheduleSave();
-    this.notify();
+    const place = Math.round(Math.min(1, Math.max(0, position)) * 10000) / 10000;
+    this.change("story framing", () => { this.storyFraming = { ...this.storyFraming, [cameraId]: place }; }, { key: `framing:${cameraId}` });
   }
 
   /** In the story, dissolve at this cut (true) or glide the slice across (false). Undoable, like the cut. */
@@ -496,13 +487,12 @@ export class EditorStore {
   }
 
   setStoryDissolveAt(indexes, on) {
-    this.beginChange();
     const cuts = this.cuts.map((cut, index) => {
       if (!indexes.includes(index)) return cut;
       const { storyGlide, ...rest } = cut;            // dissolve is the default: only a glide is marked
       return on ? rest : { ...rest, storyGlide: true };
     });
-    this.setCuts(cuts);
+    this.changeCuts("story cut", cuts);
   }
 
   // -- the start and end the timeline shows and the keys I and O set: the story's in the
@@ -524,12 +514,66 @@ export class EditorStore {
   }
 
   setDissolve(seconds) {
-    this.dissolveSeconds = seconds;
-    this.scheduleSave();
+    this.change("dissolve", () => { this.dissolveSeconds = seconds; }, { key: "dissolve" });
+  }
+
+  // -- Sync: move the audio against the video
+  /** Open it: the whole take with the camera that's on now, and the audio to move. */
+  openSync() {
+    if (this.refuseChange()) return;
+    if (this.saveState === "unsaved") this.saveNow();        // nothing is saved while it's open
+    const camera = this.cameraAt(this.playheadSeconds) || this.cameras[0];
+    this.beforeSync = { state: stateOf(this), step: this.step,
+                        view: { pixelsPerSecond: this.pixelsPerSecond, viewStartSeconds: this.viewStartSeconds, fitWholeSong: this.fitWholeSong } };
+    const [start, end] = takeSpanNs(this.cameras);
+    this.syncMode = true;
+    this.step = "cut";
+    this.selectedCutIndex = -1;
+    this.syncStartNs = this.bounceStartNs;
+    this.fitWholeSong = true;
+    this.takeState({ rangeStartNs: start, songSeconds: (end - start) / NS_PER_SECOND });
+    this.showCamera(camera);
+  }
+
+  /** Leave it. save: the audio's place becomes part of the edit; if it would miss the video, Sync stays open. */
+  closeSync(save) {
+    const { state, step, view } = this.beforeSync;
+    const moved = save && withAudioAt(state, this.bounceStartNs, this.project.bounce.duration_s, this.cameras);
+    if (save && !moved) {
+      this.showToast("The audio and the video don't overlap there");
+      return;
+    }
+    this.syncMode = false;
+    this.beforeSync = null;
+    this.step = step;
+    this.takeState(state);
+    Object.assign(this, view);
+    this.clampView();
+    if (save) this.change("audio position", () => this.takeState({ ...moved, hasOwnPosition: true, alignedByHand: true }));
     this.notify();
   }
 
-  // -- Sync mode: move the bounce against the video
+  /** The hub has aligned the audio (it does so right after an upload): `bounce` is the project's
+   *  now. An edit that has its own place for the audio keeps it. */
+  audioAligned(bounce) {
+    this.aligning = false;
+    this.automaticStartNs = bounce.automatic_start_ns;
+    this.project.bounce.sync = bounce.sync;
+    const aligned = state => (state.hasOwnPosition ? state
+      : withAudioAt(state, bounce.automatic_start_ns, this.project.bounce.duration_s, this.cameras) || state);
+    this.history.updateStates(aligned);
+    if (this.viewing) {
+      if (this.viewing.previous) this.viewing.previous = aligned(this.viewing.previous);
+    } else if (this.syncMode) {
+      const untouched = !this.bounceMovedSeconds;
+      this.beforeSync.state = aligned(this.beforeSync.state);
+      if (untouched) this.bounceStartNs = this.syncStartNs = this.beforeSync.state.bounceStartNs;
+    } else {
+      this.takeState(aligned(stateOf(this)));
+    }
+    this.notify();
+  }
+
   /** Show this camera in the video window (Sync mode shows one camera, no cut). */
   showCamera(camera) {
     this.cuts = [{ atSeconds: 0, cameraId: camera.id, by: "user" }];
@@ -547,52 +591,40 @@ export class EditorStore {
     this.setBounceStartNs(this.bounceStartNs + seconds * NS_PER_SECOND);
   }
 
-  /** How far the bounce has moved since Sync mode opened, in seconds. */
+  /** How far the audio has moved since Sync opened, in seconds. */
   get bounceMovedSeconds() {
-    return (this.bounceStartNs - this.syncStartNs) / NS_PER_SECOND;
-  }
-
-  /** Save the placement as the bounce's sync (by hand). Resolves when the hub has it. */
-  async saveBouncePlacement() {
-    const { take_id: takeId, song, version } = this.project;
-    this.syncSaveState = "saving";
-    this.notify();
-    try {
-      await saveSync(takeId, song.id, version, this.bounceStartNs);
-      this.syncStartNs = this.bounceStartNs;
-      this.syncSaveState = "idle";
-      this.notify();
-      return true;
-    } catch (error) {
-      this.syncSaveState = "error";
-      this.showToast(`The sync wasn't saved: ${error.message}`);
-      return false;
-    }
+    return !this.syncMode ? 0 : (this.bounceStartNs - this.syncStartNs) / NS_PER_SECOND;
   }
 
   // -- saving: the working copy on the hub, shortly after each change
   scheduleSave() {
-    if (this.syncMode) return;                 // Sync mode doesn't change the edit
+    if (this.syncMode || this.viewing) return;           // neither is the song's edit
     this.saveState = "unsaved";
     clearTimeout(this.saveTimer);
     this.saveTimer = setTimeout(() => this.saveNow(), SAVE_DELAY_MS);
   }
 
-  async saveNow() {
+  /** Save the edit as it is now. Resolves when the hub has it, or has refused it (saveState). */
+  saveNow() {
     clearTimeout(this.saveTimer);
+    if (this.syncMode || this.viewing) return this.saves;
+    const edit = stateToFile(stateOf(this));
     this.saveState = "saving";
     this.notify();
+    this.saves = this.saves.then(() => this.send(edit));
+    return this.saves;
+  }
+
+  async send(edit) {
     const { take_id: takeId, song, version } = this.project;
     try {
-      await saveEdit(takeId, song.id, version, { cuts: cutsToFile(this.cuts), dissolve_s: this.dissolveSeconds, look: this.look,
-                      branding: this.branding, branding_colour: this.brandingColour, title: this.title,
-                      trim_ns: this.isTrimmed ? [Math.round(this.inSeconds * NS_PER_SECOND), Math.round(this.outSeconds * NS_PER_SECOND)] : null,
-                      story: { framing: this.storyFraming,
-                               range_ns: this.storyRange ? this.storyRange.map(seconds => Math.round(seconds * NS_PER_SECOND)) : null },
-                      ai_run: this.aiRunId,
-                      thumbnail: this.thumbnail ? { at_ns: Math.round(this.thumbnail.atSeconds * NS_PER_SECOND),
-                                                    darken: this.thumbnail.darken } : null,
-                      ...(this.youtubeChannel !== undefined ? { youtube_channel: this.youtubeChannel } : {}) });
+      // song_version: the audio this page has. based_on: if another window has saved since, the hub keeps that state as a checkpoint
+      const saved = await saveEdit(takeId, song.id, { ...edit, song_version: version, based_on: this.savedAt });
+      this.savedAt = saved.saved_at ?? this.savedAt;
+      if (saved.song_version !== version) {              // replaced on the hub page meanwhile
+        this.onAudioReplaced?.();
+        throw new Error("the audio track was replaced: opening the edit again");
+      }
       this.saveState = this.saveState === "saving" ? "saved" : this.saveState;
       this.saveProblem = null;
     } catch (error) {
@@ -600,6 +632,12 @@ export class EditorStore {
       this.saveProblem = error.message;
     }
     this.notify();
+  }
+
+  /** Save, and throw if that didn't work: before anything made from the hub's copy. */
+  async saveOrThrow() {
+    await this.saveNow();
+    if (this.saveState === "error") throw new Error(`the edit wasn't saved: ${this.saveProblem}`);
   }
 
   // -- the view: zoom and scroll

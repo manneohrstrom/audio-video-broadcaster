@@ -178,37 +178,53 @@ export function removeCut(cuts, index) {
   return normalize(cuts.filter((_, i) => i !== index));
 }
 
-/** Undo and redo over cut lists: push before a change, then undo/redo swap lists. */
+/** Changes to the same thing within this long are one step to undo (a slider's drag, a word typed). */
+const SAME_CHANGE_MS = 1000;
+
+/**
+ * Undo and redo over whole states of the edit: `record` the state before a change, then
+ * undo and redo hand back the state to put in place, with the name of the change.
+ */
 export class History {
-  constructor(limit = 200) {
+  constructor(limit = 200, clock = () => performance.now()) {
     this.limit = limit;
-    this.undoStack = [];
+    this.clock = clock;
+    this.undoStack = [];                 // [{ state, label }]
     this.redoStack = [];
+    this.going = null;                   // { key, at }: the drag or typing that may go on
   }
 
-  record(cuts) {
-    this.undoStack.push(cuts);
+  /** key: what is being dragged or typed in; the changes of one go are one step. */
+  record(state, label = "the last change", key = null) {
+    const now = this.clock();
+    const sameGo = key !== null && this.going && this.going.key === key && now - this.going.at < SAME_CHANGE_MS;
+    this.going = key === null ? null : { key, at: now };
+    if (sameGo) return;
+    this.undoStack.push({ state, label });
     if (this.undoStack.length > this.limit) this.undoStack.shift();
     this.redoStack = [];
   }
 
-  /** Forget the last record (a drag that didn't change anything). */
-  dropLast() {
-    this.undoStack.pop();
+  /** { state, label } to go back to, or null. @param current the state now, for redo */
+  undo(current) { return this.step(this.undoStack, this.redoStack, current); }
+
+  redo(current) { return this.step(this.redoStack, this.undoStack, current); }
+
+  step(from, to, current) {
+    this.going = null;
+    const found = from.pop();
+    if (!found) return null;
+    to.push({ state: current, label: found.label });
+    return found;
   }
 
-  undo(current) {
-    if (!this.undoStack.length) return current;
-    this.redoStack.push(current);
-    return this.undoStack.pop();
-  }
-
-  redo(current) {
-    if (!this.redoStack.length) return current;
-    this.undoStack.push(current);
-    return this.redoStack.pop();
+  /** Change every state kept, e.g. when the hub has found where the audio sits. */
+  updateStates(update) {
+    for (const kept of [...this.undoStack, ...this.redoStack]) kept.state = update(kept.state);
   }
 
   get canUndo() { return this.undoStack.length > 0; }
   get canRedo() { return this.redoStack.length > 0; }
+  get undoLabel() { return this.canUndo ? this.undoStack[this.undoStack.length - 1].label : null; }
+  get redoLabel() { return this.canRedo ? this.redoStack[this.redoStack.length - 1].label : null; }
 }

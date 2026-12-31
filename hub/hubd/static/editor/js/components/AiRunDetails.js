@@ -45,7 +45,7 @@ export function AiRunDetails({ store, runId, onClose }) {
               thinking ${run.settings.thinking} · temperature ${run.settings.temperature ?? "the model's own"} ·
               longest answer ${run.settings.max_output_tokens} tokens</p>
             <div class="ai-keys ai-downloads">
-              <a class="button quiet" href=${aiRunAudioUrl(takeId, song.id, runId)} download>bounce as sent (mp3)</a>
+              <a class="button quiet" href=${aiRunAudioUrl(takeId, song.id, runId)} download>audio as sent (mp3)</a>
               <a class="button quiet" href=${aiRunFileUrl(takeId, song.id, runId)} download>whole run (json)</a>
             </div>
             ${run.extra && html`<p class="ai-note">Note for this cut: <strong>${run.extra}</strong></p>`}
@@ -53,7 +53,7 @@ export function AiRunDetails({ store, runId, onClose }) {
             ${run.failed_call && html`<${CopyText} title="The answer that failed" text=${run.failed_call.text} open />`}
 
             <h3>1. Listen</h3>
-            <${CopyText} title="Prompt, as sent (with the bounce)" text=${run.prompts.listen} />
+            <${CopyText} title="Prompt, as sent (with the audio)" text=${run.prompts.listen} />
             ${run.listening && html`
               <${CopyText} title="Settings and answer format sent with it" text=${run.listening.config || "(not recorded for this run)"} />
               <${CallFacts} call=${run.listening} />

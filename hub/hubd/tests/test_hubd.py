@@ -9,6 +9,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import hubd  # noqa: E402
+from working_mic import WorkingMic  # noqa: E402
 
 GOOD = {"mode": "idle", "clock_synced": True, "clock_offset_ms": 0.1, "temp_c": 45.0,
         "free_hours": 10.0, "wifi_powersave": False, "throttled": 0x50000}
@@ -80,7 +81,7 @@ class HubTest(unittest.TestCase):
         self.cfg = hubd.load_config(None)
         self.cfg.update(state_dir=tempfile.mkdtemp(), client_head_start_s=0, sync_timeout_s=1)
         self.rig = FakeRig(self.cfg["nodes"])
-        self.hub = hubd.Hub(self.cfg, nodes=self.rig, sleep=lambda s: None)
+        self.hub = hubd.Hub(self.cfg, nodes=self.rig, sleep=lambda s: None, mic=WorkingMic())
 
     def test_rec_stop_order_and_summary(self):
         t = self.hub.rec()
@@ -143,8 +144,10 @@ class HubTest(unittest.TestCase):
             def stop(f):
                 calls.append(("stop", self.hub.state))
                 return {"device": "hw:1", "rate": 48000, "channels": 1, "samples": 4800, "problems": [], "command": []}
+            def device(f):
+                return "hw:1"
             def status(f):
-                return {"state": "ready"}
+                return {"state": "recording", "error": None}
         self.hub.scratch = Fake()
         t = self.hub.rec()
         self.assertEqual(calls[0], ("start", t["take_id"], "starting"))     # before the cameras arm
@@ -153,12 +156,19 @@ class HubTest(unittest.TestCase):
         self.assertEqual(self.hub.read_log()[-1]["scratch"]["samples"], 4800)
         self.assertNotIn("command", self.hub.read_log()[-1]["scratch"])
 
-    def test_no_mic_take_still_records(self):
-        self.hub.scratch.find_device = lambda: None
-        self.hub.rec()
-        self.hub.stop()
-        self.assertIsNone(self.hub.read_log()[-1]["scratch"])
-        self.assertEqual(self.hub.snapshot()["scratch"]["state"], "no mic")
+    def test_rec_needs_a_hub_mic_that_records(self):
+        mic = self.hub.scratch
+        mic.device = lambda: None
+        with self.assertRaisesRegex(hubd.Refused, "no hub mic plugged in"):
+            self.hub.rec()
+        self.assertEqual(self.hub.snapshot()["state"], "idle")
+        self.assertFalse([c for c in self.rig.calls if c[1] == "/take/arm"])          # no camera started
+        mic.device = lambda: "hw:1"
+        mic.status = lambda: {"state": "recording", "error": "arecord stopped"}         # plugged in, but it fails
+        with self.assertRaisesRegex(hubd.NodeError, "hub mic isn't recording: arecord stopped"):
+            self.hub.rec()
+        self.assertEqual(self.hub.snapshot()["state"], "idle")
+        self.assertTrue(all(st["mode"] == "idle" for st in self.rig.st.values()))
 
     def test_audio_upload_only_for_real_takes_and_waits_during_a_take(self):
         import io
@@ -360,7 +370,7 @@ class HubTest(unittest.TestCase):
 
     def test_adopts_running_take_after_restart(self):
         self.hub.rec()
-        hub2 = hubd.Hub(self.cfg, nodes=self.rig, sleep=lambda s: None)   # "restarted" hub
+        hub2 = hubd.Hub(self.cfg, nodes=self.rig, sleep=lambda s: None, mic=WorkingMic())   # "restarted" hub
         self.assertEqual(hub2.snapshot()["state"], "idle")
         hub2.poll_once()
         snap = hub2.snapshot()
@@ -651,7 +661,7 @@ class SnapshotTest(unittest.TestCase):
         self.cfg = hubd.load_config(None)
         self.cfg.update(state_dir=tempfile.mkdtemp(), client_head_start_s=0, sync_timeout_s=1)
         self.rig = FakeRig(self.cfg["nodes"])
-        self.hub = hubd.Hub(self.cfg, nodes=self.rig, sleep=lambda s: None)
+        self.hub = hubd.Hub(self.cfg, nodes=self.rig, sleep=lambda s: None, mic=WorkingMic())
         self.hub.poll_once()
 
     def test_snapshot_uses_hub_settings_and_overrides(self):
@@ -670,7 +680,7 @@ class SnapshotTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.hub.set_camera_settings("cam9", {"lens_position": 1})
         self.hub.set_camera_settings("cam1", {"lens_position": 0.5})
-        again = hubd.Hub(self.cfg, nodes=self.rig, sleep=lambda s: None)
+        again = hubd.Hub(self.cfg, nodes=self.rig, sleep=lambda s: None, mic=WorkingMic())
         self.assertEqual(again.cam_settings, {"cam1": {"lens_position": 0.5}})
         self.hub.rec()
         arms = {n: b for n, p, b in self.rig.bodies if p == "/take/arm"}
@@ -752,7 +762,7 @@ class SyncRequestTest(unittest.TestCase):
         cfg = hubd.load_config(None)
         tmp = tempfile.mkdtemp()
         cfg.update(state_dir=tmp, ingest_dir=os.path.join(tmp, "ingest"), client_head_start_s=0, sync_timeout_s=1)
-        hub = hubd.Hub(cfg, nodes=FakeRig(cfg["nodes"]), sleep=lambda s: None)
+        hub = hubd.Hub(cfg, nodes=FakeRig(cfg["nodes"]), sleep=lambda s: None, mic=WorkingMic())
         hub.audio.version_info = lambda t, s, v: {"complete": True}
         hub.request_sync("20261116-185403", "track-1", 1)
         d = os.path.join(tmp, "ingest", "commands")
@@ -775,12 +785,16 @@ class YouTubeTest(unittest.TestCase):
         self.spool = os.path.join(self.tmp, "youtube", "uploads")
         cfg.update(state_dir=self.tmp, ingest_dir=os.path.join(self.tmp, "ingest"), client_head_start_s=0,
                    sync_timeout_s=1, youtube_channels_dir=self.channels, youtube_spool_dir=self.spool)
-        self.hub = hubd.Hub(cfg, nodes=FakeRig(cfg["nodes"]), sleep=lambda s: None)
-        self.hub.audio.version_info = lambda t, s, v: {"synced": True}
-        self.hub.editor.working_copy_path = lambda t, s, v: os.path.join(self.tmp, "edit.json")
-        self.hub.editor._song_and_version = lambda t, s, v: ({"name": "Blue in Green"}, {}, {})
+        self.hub = hubd.Hub(cfg, nodes=FakeRig(cfg["nodes"]), sleep=lambda s: None, mic=WorkingMic())
+        self.hub.audio.list = lambda t: {"songs": [{"id": "track-1", "name": "Blue in Green", "versions": [
+            {"version": 1, "complete": True, "duration_s": 60.0, "filename": "mix.wav"}]}]}
+        self.hub.editor.working_copy_path = lambda t, s, v=1: os.path.join(self.tmp, "edit.json")
+        self.change_the_edit()
+
+    def change_the_edit(self, start_s=0):
         with open(os.path.join(self.tmp, "edit.json"), "w") as f:
-            f.write("{}")
+            json.dump({"cuts": [{"at_ns": 0, "camera": "cam1"}], "range_ns": [0, 60_000_000_000],
+                       "trim_ns": [start_s * 1_000_000_000, 60_000_000_000]}, f)
 
     def commands(self):
         d = os.path.join(self.tmp, "ingest", "commands")
@@ -794,58 +808,83 @@ class YouTubeTest(unittest.TestCase):
     def test_only_to_a_channel_the_hub_is_signed_in_to(self):
         self.assertEqual(self.hub.youtube_status(),
                          {"signed_in": False, "channels": [], "default_channel": "brockley-live"})
-        self.hub.request_edit_render("20261117-201741", "track-1", 1, youtube_channel="brockley-live")
+        self.hub.request_edit_render("20261117-201741", "track-1", youtube_channel="brockley-live")
         self.sign_in()
         self.sign_in("yonks", "YONKS")
         self.assertEqual(self.hub.youtube_status()["channels"],
                          [{"id": "brockley-live", "name": "Brockley Live"}, {"id": "yonks", "name": "YONKS"}])
-        self.hub.request_edit_render("20261117-201741", "track-1", 1, youtube_channel="yonks")
-        self.hub.request_edit_render("20261117-201741", "track-1", 1, youtube_channel=None)
-        self.hub.request_edit_render("20261117-201741", "track-1", 1, youtube_channel="not-signed-in")
+        for start_s, channel in ((1, "yonks"), (2, None), (3, "not-signed-in")):
+            self.change_the_edit(start_s)
+            self.hub.request_edit_render("20261117-201741", "track-1", youtube_channel=channel)
         self.assertEqual([(c["youtube"], c["youtube_channel"], c["song_name"]) for c in self.commands()],
                          [(False, None, "Blue in Green"), (True, "yonks", "Blue in Green"),
                           (False, None, "Blue in Green"), (False, None, "Blue in Green")])
         with self.assertRaises(ValueError):
-            self.hub.request_edit_render("20261117-201741", "track-1", 1, youtube_channel="../credentials")
+            self.hub.request_edit_render("20261117-201741", "track-1", youtube_channel="../credentials")
 
     def test_a_story_is_its_own_render_and_never_uploaded(self):
         self.sign_in()
-        self.hub.request_edit_render("20261117-201741", "track-1", 1, youtube_channel="brockley-live", kind="story")
+        self.hub.request_edit_render("20261117-201741", "track-1", youtube_channel="brockley-live", kind="story")
         self.assertEqual([(c["kind"], c["youtube"]) for c in self.commands()], [("story", False)])
         with self.assertRaises(ValueError):
-            self.hub.request_edit_render("20261117-201741", "track-1", 1, kind="reel")
+            self.hub.request_edit_render("20261117-201741", "track-1", kind="reel")
         for name in os.listdir(os.path.join(self.tmp, "ingest", "commands")):   # read and removed, as hub-ingest does
             os.remove(os.path.join(self.tmp, "ingest", "commands", name))
         os.makedirs(os.path.join(self.tmp, "ingest"), exist_ok=True)
         with open(os.path.join(self.tmp, "ingest", "state.json"), "w") as f:
             json.dump({"renders": {"20261117-201741/track-1:edit": {"status": "done", "video_number": 4},
                                    "20261117-201741/track-1:story": {"status": "rendering", "progress": 0.5}}}, f)
-        self.assertEqual(self.hub.edit_render_status("20261117-201741", "track-1", 1, "story")["status"], "rendering")
-        self.assertEqual(self.hub.edit_render_status("20261117-201741", "track-1", 1)["video_number"], 4)
+        self.assertEqual(self.hub.edit_render_status("20261117-201741", "track-1", "story")["status"], "rendering")
+        self.assertEqual(self.hub.edit_render_status("20261117-201741", "track-1")["video_number"], 4)
         song = {"id": "track-1", "render": None, "videos": [{"number": 1, "format": "story"}]}
         self.hub.add_youtube("20261117-201741", song, {})
         self.assertIsNone(song["videos"][0]["youtube"])
 
     def test_a_render_ingest_hasnt_read_yet_shows_as_waiting(self):
         self.sign_in()
-        self.assertIsNone(self.hub.edit_render_status("20261117-201741", "track-1", 1).get("status"))
+        self.assertIsNone(self.hub.edit_render_status("20261117-201741", "track-1").get("status"))
         self.sign_in("yonks", "YONKS")
-        self.hub.request_edit_render("20261117-201741", "track-1", 1, youtube_channel="yonks")
-        status = self.hub.edit_render_status("20261117-201741", "track-1", 1)
+        self.hub.request_edit_render("20261117-201741", "track-1", youtube_channel="yonks")
+        status = self.hub.edit_render_status("20261117-201741", "track-1")
         self.assertEqual((status["status"], status["youtube"], status["youtube_channel"]), ("queued", True, "YONKS"))
-        self.assertIsNone(self.hub.edit_render_status("20261117-201741", "track-1", 1, "story").get("status"))
+        self.assertIsNone(self.hub.edit_render_status("20261117-201741", "track-1", "story").get("status"))
         os.makedirs(os.path.join(self.tmp, "ingest"), exist_ok=True)      # ingest read it and queued the job
         for name in os.listdir(os.path.join(self.tmp, "ingest", "commands")):
             os.remove(os.path.join(self.tmp, "ingest", "commands", name))
         with open(os.path.join(self.tmp, "ingest", "state.json"), "w") as f:
             json.dump({"renders": {"20261117-201741/track-1:edit": {"status": "rendering", "progress": 0.1,
                                                                     "queued_at": time.time()}}}, f)
-        self.assertEqual(self.hub.edit_render_status("20261117-201741", "track-1", 1)["status"], "rendering")
+        self.assertEqual(self.hub.edit_render_status("20261117-201741", "track-1")["status"], "rendering")
+
+    def test_several_of_one_songs_videos_wait_in_the_queue(self):
+        # A series of clips from one song (user, 2026-12-31): change the start, ask, and so on.
+        take, song = "20261117-201741", "track-1"
+        asked = []
+        for start_s in (0, 20, 40):
+            self.change_the_edit(start_s)
+            asked.append(self.hub.request_edit_render(take, song)["checkpoint"]["id"])
+        self.assertTrue(self.hub.request_edit_render(take, song)["already"])      # nothing changed: not twice
+        self.assertFalse(self.hub.request_edit_render(take, song, kind="story").get("already"))
+        self.assertEqual([(c["kind"], c["checkpoint"]) for c in self.commands()],
+                         [("edit", asked[0]), ("edit", asked[1]), ("edit", asked[2]), ("story", asked[2])])
+        status = self.hub.edit_render_status(take, song)
+        self.assertEqual((status["status"], status["checkpoint"], status["waiting"]), ("queued", asked[0], 2))
+        with open(os.path.join(self.tmp, "ingest", "state.json"), "w") as f:      # ingest has read the first
+            json.dump({"renders": {"%s/%s:edit:%s" % (take, song, asked[0]): {
+                "status": "rendering", "progress": 0.5, "checkpoint": asked[0], "queued_at": 1.0}},
+                "videos": {take: {song: [{"number": 1, "format": "video", "file": "a.mp4", "checkpoint": asked[1]}]}}}, f)
+        status = self.hub.edit_render_status(take, song)
+        self.assertEqual((status["status"], status["progress"], status["waiting"]), ("rendering", 0.5, 2))
+        listed = {c["id"]: c for c in self.hub.checkpoint_list(take, song)["checkpoints"]}
+        self.assertEqual([listed[i]["start_s"] for i in asked], [0, 20, 40])
+        self.assertTrue(listed[asked[0]]["rendering"])
+        self.assertEqual(listed[asked[1]]["videos"], [{"format": "video", "number": 1, "file": "a.mp4"}])
 
     def test_the_takes_name_goes_with_the_render(self):
-        self.hub.request_edit_render("20261117-201741", "track-1", 1)
+        self.hub.request_edit_render("20261117-201741", "track-1")
         self.hub.names.set("takes", "20261117-201741", "Sunday jam")
-        self.hub.request_edit_render("20261117-201741", "track-1", 1)
+        self.change_the_edit(1)
+        self.hub.request_edit_render("20261117-201741", "track-1")
         self.assertEqual([c["take_name"] for c in self.commands()], [None, "Sunday jam"])
         self.assertEqual(self.hub.snapshot()["names"]["takes"], {"20261117-201741": "Sunday jam"})
 
@@ -854,11 +893,11 @@ class YouTubeTest(unittest.TestCase):
         with open(os.path.join(self.tmp, "ingest", "state.json"), "w") as f:
             json.dump({"renders": {"20261117-201741/track-1:edit": {
                 "status": "done", "video_number": 2, "youtube": True, "upload": "20261117-201741_track-1_video2"}}}, f)
-        self.assertIsNone(self.hub.edit_render_status("20261117-201741", "track-1", 1)["upload"])
+        self.assertIsNone(self.hub.edit_render_status("20261117-201741", "track-1")["upload"])
         os.makedirs(self.spool)
         with open(os.path.join(self.spool, "20261117-201741_track-1_video2.json"), "w") as f:
             json.dump({"status": "uploading", "progress": 0.4, "session_uri": "secret-ish", "video_number": 2}, f)
-        upload = self.hub.edit_render_status("20261117-201741", "track-1", 1)["upload"]
+        upload = self.hub.edit_render_status("20261117-201741", "track-1")["upload"]
         self.assertEqual((upload["status"], upload["progress"]), ("uploading", 0.4))
         self.assertEqual(upload["channel"], "brockley-live")      # a record from before channels, not signed in here
         self.assertNotIn("session_uri", upload)                    # the page doesn't need YouTube's session
@@ -923,7 +962,7 @@ class DeleteTakeTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         cfg.update(state_dir=self.tmp, ingest_dir=os.path.join(self.tmp, "ingest"), client_head_start_s=0,
                    sync_timeout_s=1, youtube_spool_dir=os.path.join(self.tmp, "uploads"))
-        self.hub = hubd.Hub(cfg, nodes=FakeRig(cfg["nodes"]), sleep=lambda s: None)
+        self.hub = hubd.Hub(cfg, nodes=FakeRig(cfg["nodes"]), sleep=lambda s: None, mic=WorkingMic())
         self.state = {"takes": {self.TAKE: {"complete": True, "drive_id": "SSD", "cam1": {"done": ["marked"]}}},
                       "drive_index": {"drive_id": "SSD", "present": True, "takes": {self.TAKE: {}}}}
         self.write_state()
@@ -953,6 +992,23 @@ class DeleteTakeTest(unittest.TestCase):
         with open(os.path.join(self.hub.cfg["youtube_spool_dir"], self.TAKE + "_track-1_video1.json"), "w") as f:
             json.dump({"status": "uploading"}, f)
         self.assertEqual(self.refused(), ["a video is being made", "a video is still uploading to YouTube"])
+
+    def test_an_edit_is_deleted_by_itself_unless_something_runs_for_it(self):
+        for name in ("Track 1", "Track 1 2"):
+            self.hub.audio.new_song(self.TAKE, name)
+        self.state["renders"] = {self.TAKE + "/track-1:edit:x": {"status": "queued"}}
+        self.write_state()
+        with self.assertRaises(hubd.Refused) as cm:
+            self.hub.request_delete_song(self.TAKE, "track-1")
+        self.assertEqual(cm.exception.reasons, ["a video is being made"])
+        self.hub.request_delete_song(self.TAKE, "track-1-2")                    # the other one's render is no reason
+        self.assertEqual([s["id"] for s in self.hub.audio.list(self.TAKE)["songs"]], ["track-1"])
+        self.assertEqual(self.hub.audio.new_song(self.TAKE, "Track 1 2")["id"], "track-1-2-2")   # its id is never used again
+        self.state["renders"], self.state["drive_index"]["present"] = {}, False
+        self.write_state()
+        with self.assertRaises(hubd.Refused) as cm:
+            self.hub.request_delete_song(self.TAKE, "track-1")
+        self.assertEqual(cm.exception.reasons, ["its drive isn't plugged in"])
 
     def test_refused_for_takes_in_flight_or_on_another_drive(self):
         self.state["takes"][self.TAKE]["complete"] = False

@@ -59,6 +59,15 @@ export function isIngested(take) {
   return take.complete || (cameras.length > 0 && cameras.every(([, camera]) => (camera.done || []).includes("marked")));
 }
 
+/** Is every recording that can still come on the drive, so that a new edit has all its cameras
+ *  (user, 2026-12-31)? A camera ingest gave up on, and a phone that is gone or has lost its
+ *  recording, aren't waited for: one dead phone would keep the take from being edited. */
+export function readyForEdits(take) {
+  const cameras = allCamerasOf(take).map(([, camera]) => camera);
+  const onDrive = camera => (camera.done || []).includes("written");
+  return cameras.some(onDrive) && cameras.every(camera => onDrive(camera) || camera.gave_up || camera.lost || camera.stuck);
+}
+
 /** A camera's name: the one given on the hub page, else a phone's own label, else its id. */
 export function labelOf(take, cameraId, names) {
   return givenCameraName(names, cameraId) || (take[cameraId] && take[cameraId].label) ||

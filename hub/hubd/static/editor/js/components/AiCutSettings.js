@@ -128,8 +128,8 @@ function PromptsTab({ page, draft, change, store }) {
   async function showPreview() {
     try {
       await saveAiSettings(draft);                        // the preview is made from the saved settings
-      const { take_id: takeId, song, version } = store.project;
-      setPreview(await previewAiCut(takeId, song.id, version));
+      const { take_id: takeId, song } = store.project;
+      setPreview(await previewAiCut(takeId, song.id));
     } catch (error) {
       setPreview({ error: error.message });
     }
@@ -144,8 +144,8 @@ function PromptsTab({ page, draft, change, store }) {
     <${PromptBox} label="2. Edit" value=${draft.edit_direction} fixed=${page.fixed.edit} schema=${page.schemas.edit} placeholders=${placeholders}
                   onChange=${text => change({ edit_direction: text })} onReset=${() => change({ edit_direction: page.defaults.edit_direction })} />
     <div class="ai-keys">
-      <a class="button quiet" href=${aiSongAudioUrl(store.project.take_id, store.project.song.id, store.project.version)} download
-         title="This song's bounce exactly as it goes to Gemini: mono MP3">bounce as sent (mp3)</a>
+      <a class="button quiet" href=${aiSongAudioUrl(store.project.take_id, store.project.song.id)} download
+         title="This song's audio exactly as it goes to Gemini: mono MP3">audio as sent (mp3)</a>
       <button class="button quiet" onClick=${showPreview} title="Saves the settings, then shows both prompts as they'd be sent">preview for this song</button>
     </div>
     ${preview && (preview.error ? html`<p class="ai-note problem">${preview.error}</p>` : html`

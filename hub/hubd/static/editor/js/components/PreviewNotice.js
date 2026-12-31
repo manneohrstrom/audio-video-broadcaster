@@ -5,6 +5,7 @@
 // the edit first, since the player picks its files when the song opens.
 import { useEffect, useState } from "preact/hooks";
 import { html } from "./html.js";
+import { Chip } from "shared/chip.js";
 import { loadProject } from "../api.js";
 
 const CHECK_EVERY_MS = 30_000;
@@ -27,7 +28,7 @@ export function PreviewNotice({ store, project }) {
   useEffect(() => {
     if (allAtOpen || ready === total) return undefined;
     const timer = setInterval(() => {
-      loadProject(project.take_id, project.song.id, project.version)
+      loadProject(project.take_id, project.song.id)
         .then(latest => setReady(countReady(latest.cameras)))
         .catch(() => {});                          // the hub busy or restarting: ask again next time
     }, CHECK_EVERY_MS);
@@ -44,7 +45,8 @@ export function PreviewNotice({ store, project }) {
   }
   return html`
     <div class="preview-notice" role="status">
-      Preview copies: ${ready} of ${total} ready. Until they all are, switching camera is slow and
+      <${Chip} state="running" name="Preview copies" percent=${Math.floor(100 * ready / total)} />
+      ${ready} of ${total} ready. Until they all are, switching camera is slow and
       a thumbnail stands in. The hub makes them when no take is running.
     </div>`;
 }

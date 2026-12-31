@@ -8,7 +8,7 @@ import { saveName } from "./api.js";
 
 /** @typedef {{ cameras?: Record<string, string>, takes?: Record<string, string> }} Names */
 
-const LONGEST = { cameras: 32, takes: 80 };              // as names.py
+const LONGEST = { cameras: 32, takes: 80, songs: 60 };   // as names.py and audio.py
 
 /** A phone that rejoined mid-take records "pauls-pixel-part2": it's still pauls-pixel. */
 const baseCamera = id => id.replace(/-part\d{1,2}$/, "");
@@ -34,13 +34,14 @@ export function nameWithId(given, fallback, id) {
 }
 
 /** A name with its id in small brackets when the user named it. */
-export function Name({ given, fallback, id }) {
-  return html`${given || fallback}${given && html` <small class="nick">(${id})</small>`}`;
+export function Name({ given, fallback, id, showId = true }) {
+  return html`${given || fallback}${given && showId && html` <small class="nick">(${id})</small>`}`;
 }
 
 /** A name that can be changed in place: the pencil (or a double click) opens a field;
- * Enter or leaving the field saves, Esc cancels, an empty name goes back to the default. */
-export function EditableName({ kind, id, given, fallback, say, onSaved }) {
+ * Enter or leaving the field saves, Esc cancels, an empty name goes back to the default.
+ * save(name): how it's saved, for a name kept elsewhere (a song's); resolves with the name. */
+export function EditableName({ kind, id, given, fallback, say, onSaved, save: saveElsewhere, showId = true }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [shown, setShown] = useState(null);              // the saved name until the next status poll has it
@@ -63,8 +64,8 @@ export function EditableName({ kind, id, given, fallback, say, onSaved }) {
     const name = draft.trim().replace(/\s+/g, " ");
     if (!save || name === (current || "")) return;
     try {
-      const names = await saveName(kind, id, name);
-      setShown((names[kind] || {})[id] || "");
+      if (saveElsewhere) setShown(await saveElsewhere(name));
+      else setShown(((await saveName(kind, id, name))[kind] || {})[id] || "");
       if (onSaved) onSaved();
     } catch (error) {
       if (say) say(error.message, true);
@@ -82,7 +83,7 @@ export function EditableName({ kind, id, given, fallback, say, onSaved }) {
                        onBlur=${() => finish(true)} />`;
   }
   return html`<span class="name-edit" onDblClick=${open}>
-    <${Name} given=${current} fallback=${fallback} id=${id} />
+    <${Name} given=${current} fallback=${fallback} id=${id} showId=${showId} />
     <button class="name-pencil" onClick=${open} title=${`Rename ${current || fallback}`} aria-label=${`Rename ${current || fallback}`}>
       <${Icon} name="pencil" size=${12} /></button></span>`;
 }
