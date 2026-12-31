@@ -2,13 +2,14 @@
 
 Everything that runs on each camera (`cam1`, `cam2` and so on: Raspberry Pi Zero 2 W + Camera Module 3 Wide). For parts and assembly, see the [main README](../README.md#what-you-need).
 
-A node does one thing at a time: **live** (streaming), **recording a take**, or taking a **still** for the hub's cameras view. It never does two at once. It does no heavy processing: the Zero 2 W has a slow CPU and only 2.4 GHz Wi-Fi, so it captures and stores, and the hub does the rest.
+A node does one thing at a time: **live** (streaming), **recording a take**, or taking a **still** for the hub's cameras view. It never does two at once, except that a live stream can be saved to the card as it goes out. It does no heavy processing: the Zero 2 W has a slow CPU and only 2.4 GHz Wi-Fi, so it captures and stores, and the hub does the rest.
 
 ## What's here
 
 | Path | What it is |
 |---|---|
 | `camnode/camnode.py` | **The camera agent.** A small HTTP service the hub talks to. It owns the camera and switches between live and take modes. |
+| `camnode/live_recorder.py` | Saves the LIVE stream as a take: one more viewer of the stream, in its own low-priority process, so a problem there never touches LIVE. |
 | `camnode/tests/` | Unit tests, using a fake `rpicam-vid` (`fake_rpicam_vid.py`) that can drop frames, crash or hang, so the tests run on the Mac. |
 | `mediamtx/mediamtx.yml.j2` | MediaMTX config template for live mode: RTSP over TCP on 8554, WebRTC preview on 8889. Ansible fills in the shared shutter and each camera's starting image settings. |
 | `systemd/` | `camnode.service`, which runs at boot, and `mediamtx.service`, which camnode starts and stops; it doesn't run at boot. |
@@ -43,6 +44,7 @@ For the hub and tools only: a request with an `Origin` header (one from a web pa
 | `GET /takes` | Takes on this camera, with their manifests and whether the hub has verified them |
 | `POST /take/arm`, `POST /take/stop` | Start and stop a take (see above) |
 | `POST /live/start`, `POST /live/stop` | Start and stop MediaMTX streaming |
+| `POST /live/record/start`, `POST /live/record/stop` | Save the running live stream as a take, or stop saving; LIVE goes on |
 | `POST /live/settings` | Change gain, white balance gains or focus on the running live stream, without a gap (MediaMTX API) |
 | `POST /snapshot` | A still with given settings, or auto-metered (`{"auto": true}`, used by the card calibration, removed from the hub 2026-11-28); returns the JPEG and the camera's metadata |
 | `POST /takes/<id>/verified` | The hub reports it has a verified copy on the drive: the take is deleted |

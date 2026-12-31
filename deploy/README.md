@@ -92,7 +92,7 @@ Then do the one-off steps for phones, the editor and YouTube listed in the [main
 - **A second run should report `changed=0`.**
 - **There's a safety guard:** the first step asks the hub whether a take or live session is running and refuses to deploy if so. It runs whatever `--limit` you use, so the hub must be on. `-e force_deploy=true` overrides it; use that only if you're sure.
 - **Cameras can be off for a hub deploy:** with `--limit hub`, cameras that don't answer are skipped with a warning.
-- **Deleted files stay on the Pis:** the copy tasks don't remove files that have left the repo, except where a role removes an old module by name (as `hubd` does for the card calibration's).
+- **Deleted files stay on the Pis:** the copy tasks don't remove files that have left the repo, except where a role removes an old module by name (as `hubd` does for the card calibration and the old sync by hand).
 
 ## What's here
 
@@ -119,7 +119,7 @@ Then do the one-off steps for phones, the editor and YouTube listed in the [main
 | `ingest_key_hub` | hub | The hub's SSH key for pulling takes, and the cameras' host keys |
 | `ingest_key_node` | cameras | Lets that key do read-only rsync of the takes folder and nothing else |
 | `node_net` | cameras | Wi-Fi power saving off |
-| `mediamtx` | cameras | MediaMTX for LIVE (pinned, sha256-checked). camnode starts and stops it. |
+| `mediamtx` | all | MediaMTX for LIVE (pinned, sha256-checked). On a camera, camnode starts and stops it; on the hub it passes the video on to the screens. |
 | `camnode` | cameras | The camera agent and its config |
 
 A new Python module in `hub/hubd/` or `hub/ingest/` must also be added to its role's copy list, or the service won't start.

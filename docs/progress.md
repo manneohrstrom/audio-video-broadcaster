@@ -1267,7 +1267,7 @@ User: the phones' look in take 20261127-192905 is the one they want; the Pis loo
 - **Renders:** jobs are keyed per checkpoint and made in the order asked (YouTube videos still before ingest); a request from the page (sync, delete, eject) goes between two of them.
 - **Deployed 2026-12-31** to the hub and all four cameras (cam2 back online: 0.11.0 → 0.12.0, so all four are the same). 12 older videos got their checkpoints. Not yet done: a real render through the new queue.
 
-## 2026-12-31: outputs instead of songs (hubd 0.95.0)
+## 2026-12-31: edits instead of songs, their audio part of the edit, one work queue, the pages tidied (hubd 0.95.0 to 0.98.1, ingest 0.55.0 to 0.56.1)
 
 - **User, after trying 0.94.0:** one table for all of a take's songs is confusing. Each is now an "output" with a block and table of its own, "+ new output", and "update audio track" inside each. No song column, no "uploaded as private".
 - **Editing before the mix** (user's idea: the hub mic as version 1): `hub_mic.py`, with the mic's clock corrected (692 ppm on the take checked, 0.3 s over 8 minutes). The hub mic is now required: REC refuses without one that records (user: less logic to maintain); LIVE goes on without it. A video's YouTube upload is part of its row.
@@ -1292,3 +1292,7 @@ User: the phones' look in take 20261127-192905 is the one they want; the Pis loo
 - **An orange warning triangle on "Update with latest audio"** (user), so an edit with older audio is noticed.
 - "open" has no pen, and is orange in the table too (user).
 - hubd 0.98.0 and ingest 0.56.1 **deployed 2026-12-31** to the hub (the cameras are unchanged). Not yet done: a real render since the audio became part of the edit.
+- **A moment from its video behind each take's card** (user: "to make it look cool", 2026-12-31): one frame from a random camera and a random point in the take, darkened (lightened on the three light themes), dissolving into another every 40 to 70 s, and new on every reload. The browser reads it from the preview copy on the hub's SD card (about 0.4 MB a read, one card at a time, only cards on screen), so the drive isn't woken; nothing is fetched while a take or LIVE runs. A take without preview copies keeps a plain card. `static/hub/js/moments.js`, `components/TakeMoment.js`, `tests/hub/moments.test.mjs`.
+- **Docs checked against the code** (user, 2026-12-31): the READMEs, runbook, editor and YouTube plans and `release-1.0.md` ("Since 1.0") describe the pages and services as they are now.
+- **Take titles** (user, 2026-12-31): the name is big, in the theme's display face, with the id, date, length and size on a row below. The status light starts that row, with a tooltip saying what its colour means (`TakeTitle` in `Archive.js`).
+- **Full redeploy, 2026-12-31:** `site.yml` on the hub and cam1 to cam4: nothing outdated (only a file permission on `hubd.py` and the new page files), no failures. Every code file compared equal by checksum; hubd 0.98.1, ingest 0.56.1, camnode 0.12.0; services active, clocks synced.

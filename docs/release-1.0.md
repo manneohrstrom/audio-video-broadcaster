@@ -11,6 +11,16 @@
 - A browser editor: rule-based automatic cut, cut, look, title, start and end.
 - A render on the hub, and optional private upload to YouTube.
 
+## Since 1.0
+
+Asked for and built afterwards, so this page describes the rig as it was on 2026-11-22. The [runbook](runbook.md) describes it as it is now.
+
+- LIVE goes to screens in the room (the *show*) instead of OBS, phones stream too, and a live session can be saved as a take.
+- The smart cut replaced the rule-based automatic cut, with camera moves per shot. Vertical stories.
+- The Pis' picture is set by eye; the calibration card is gone.
+- Edits: one per video, each with its own audio, checkpoints and queue of videos. The hub mic is required for REC.
+- YouTube thumbnails and several channels, and notifications to a phone.
+
 ## Closed without being built
 
 These were ideas or backlog items during development. They were dropped at 1.0.
@@ -21,7 +31,7 @@ These were ideas or backlog items during development. They were dropped at 1.0.
 | Picture | Automatic and per-camera colour matching; manual brightness and warmth trims; fixes to the phones' optional `locked` calibration mode; autofocus and focus checks during takes *(2026-11-28, user: the Pis' picture is now set by hand after all, one setting for all four, and the card calibration and `locked` mode are gone: `docs/colour-plan.md`)* |
 | Sync | Sync from claps alone; LTC timecode; the phones' own audio for sync |
 | Getting files around | Network share; Mac auto-pull; pulling only the cameras that fit on the hub; salvaging takes cut short by a power loss |
-| Control | Physical REC button; tally lights on the cameras; OBS scene export; voice control and notifications |
+| Control | Physical REC button; tally lights on the cameras; OBS scene export; voice control and notifications (notifications were built after all, 2026-12-09) |
 | Platform | HTTPS on the hub; iPhone support; live-latency tuning |
 
 ## Known issues

@@ -7,7 +7,7 @@ New here? Start with the [main README](../README.md). The project was finished a
 | File | Read it when you want to know… |
 |---|---|
 | [`release-1.0.md`](release-1.0.md) | What 1.0 is, its known issues, and what was left out |
-| [`runbook.md`](runbook.md) | How to run the rig: mounting a camera, shows on screens, the drive, phones, the editor's browser setting, the recording light |
+| [`runbook.md`](runbook.md) | How to run the rig: mounting a camera, shows on screens, the drive, edits and videos, phones, the editor's browser setting, the recording light, notifications |
 | [`design.md`](design.md) | Why the system is built this way: hardware limits, sync, ingest, storage, risks. It began as the proposal of 2026-11-07, so some details (shutter, ingest method, number of cameras) have since moved on. |
 | [`../CLAUDE.md`](../CLAUDE.md) | The decisions that are settled, with dates. It is also the instruction file for the AI assistant used on the project. |
 | [`versions.md`](versions.md) | The pinned package versions and bundled libraries |
@@ -22,7 +22,7 @@ New here? Start with the [main README](../README.md). The project was finished a
 | [`phase3-plan.md`](phase3-plan.md), [`phase3-results.md`](phase3-results.md) | Ingest, the frame-timing problem and the drive rules |
 | [`phone-spike-plan.md`](phone-spike-plan.md), [`phone-spike-results.md`](phone-spike-results.md), [`phone-plan.md`](phone-plan.md) | Android phones as cameras |
 | [`phase4-plan.md`](phase4-plan.md), [`phase4-spikes.md`](phase4-spikes.md) | Calibration (removed 2026-11-28), audio sync, recording light |
-| [`editor-plan.md`](editor-plan.md), [`editor-spikes.md`](editor-spikes.md) | The editor, automatic cut (replaced by the smart cut), looks, titles and render |
+| [`editor-plan.md`](editor-plan.md), [`editor-spikes.md`](editor-spikes.md) | The editor: cut (the automatic one was replaced by the smart cut), looks, titles, sync, checkpoints and render |
 | [`stick-db-plan.md`](stick-db-plan.md) | The USB drive as the record of every take |
 | [`youtube-plan.md`](youtube-plan.md) | YouTube uploads, including how to set them up |
 

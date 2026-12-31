@@ -83,7 +83,7 @@ It runs right after a bounce is synced, so the cut is ready the first time the u
 
 **Who and where.** The main editor is not technical. The interface has to be simple and quick, in the spirit of the Instagram video editor or early iMovie (visual filmstrip timelines). It runs on a Mac mini with two monitors, so there's plenty of room.
 
-**The model: choose, never arrange.** The take is fixed. The only editing decision is *which camera is showing from this moment on*. Nothing is moved, trimmed, duplicated or reordered, and there's no non-linear editing. A cut holds until the next one (the edit format in section 2 already works this way). *(2026-11-21, user, after the first real edit: the video's **start and end** can be set (`trim_ns` in the edit, [start, end] in ns from the start of the range, null for the whole song): the clap or count-in stays in the edit, the render and YouTube get only the part between. Set in the Title step, with the keys I and O, or by dragging the brackets on the ruler. And a dragged shot or edge runs over the shots in its way, as far as it's dragged; two shots of the same camera that meet become one.)*
+**The model: choose, never arrange.** The take is fixed. The only editing decision is *which camera is showing from this moment on*. Nothing is moved, trimmed, duplicated or reordered, and there's no non-linear editing. A cut holds until the next one (the edit format in section 2 already works this way). *(2026-11-21, user, after the first real edit: the video's **start and end** can be set (`trim_ns` in the edit, [start, end] in ns from the start of the range, null for the whole song): the clap or count-in stays in the edit, the render and YouTube get only the part between. Set in the Title step (called Video since 2026-12-31), with the keys I and O, or by dragging the brackets on the ruler. And a dragged shot or edge runs over the shots in its way, as far as it's dragged; two shots of the same camera that meet become one.)*
 
 **Layout (one screen):**
 - **Video window:** the program output (the chosen camera) at the playhead. With the look from step 2 applied, so it looks like the result.
@@ -121,9 +121,9 @@ It runs right after a bounce is synced, so the cut is ready the first time the u
 *Changed 2026-12-31 (user: "The sync should belong to the current snapshot, just like an edit decision or a visual style"; hubd 0.97.0), and this replaces what's below where they differ:*
 
 - An edit has **one audio track**, with no versions to choose from. Which file it is (`song_version`) and where it sits (`bounce_start_ns`; null: where the hub puts it) are in the edit file and in every checkpoint, so restoring one brings its audio back exactly where it was. "Update audio track" replaces it after keeping a checkpoint; files that were replaced stay for the checkpoints and videos that use them.
-- **Sync opens only by its button**, in place (no page of its own, no `?mode=sync`). Save is one change to the edit (`audio position`): undone, redone and saved like a cut.
+- **Sync opens only when asked**, with the pencil on the timeline's Audio track (user; it was a button in the header), in place (no page of its own, no `?mode=sync`). Save is one change to the edit (`audio position`): undone, redone and saved like a cut.
 - Audio the hub couldn't align opens like any other: where the audio before it was, else the failed sync's best guess, else the take's start (`hub/hubd/audio_position.py`, `static/editor/js/audio-position.js`). The archive says "may need manual audio alignment" until it's been saved in Sync.
-- **Update with latest audio** (user; hubd 0.98.0): for an older video with a new bounce. Restore is always exact, old audio included; then this button in the editor's header, there only when the edit isn't using the newest upload, swaps in that file and nothing else. It goes where the user last put that file by hand, else where the hub aligned it.
+- **Update with latest audio** (user; hubd 0.98.0): for an older video with a new bounce. Restore is always exact, old audio included; then this button in the Cut step's header, there only when the edit isn't using the newest upload, swaps in that file and nothing else. An orange triangle on it, and on the Audio track in every step, says the edit has older audio. It goes where the user last put that file by hand, else where the hub aligned it.
 - `sync.json` is only the automatic sync's answer now. Older ones made by hand still count.
 
 *Built 2026-11-17 (hubd 0.23.0): the editor's Sync mode.*
@@ -154,7 +154,9 @@ A second step (a tab, after the cut is done): **what's the vibe of this video?**
 - **Colour tables from macOS** (user, 2026-12-01: "Photo Effect Process", the macOS look ScreenFlow offers): a filter can be a colour table (a `.cube` 3D LUT) instead of grade settings. `swift mac/make_look_table.swift CIPhotoEffectProcess process "Process"` runs macOS's own Core Image filter over a 33³ grid of colours (sRGB in and out) and writes `~/.config/studio-multicam/look-tables/process.cube`; the deploy copies every table there to the hub's `/var/lib/hubd/look-tables/`. They stay out of git, as they're made from Apple's filters. hubd lists them (`/api/look-tables`, named by the table's TITLE) and serves them (`/look-tables/<id>.cube`); the editor shows each with the Studio filters (user, 2026-12-02: no group of its own; id `table:<id>`, grade `{table: id}`, `look/look-tables.js`), with the usual strength; the preview (`grade.js`) and the render (`grade.py`) look colours up in the same table, trilinear. Only colour filters can be tables (one colour in, one colour out: Core Image's photo effects, sepia, monochrome…, not blur or vignette). Checked against macOS: Process applied by Core Image and by the table to real frames (cam2 and a phone, take 20261127-192905) differ by 0.1 of 255 on average, at most 7. Other macOS colour filters can be added the same way, with no code: run the script with their name.
 - **Not in v1:** per-camera colour controls, keyframed or changing looks, masks, split screen, picture-in-picture.
 
-## 5b. Editor UI: step 3, the title
+## 5b. Editor UI: step 3, the title (the "Video" step since 2026-12-31)
+
+*2026-12-31 (user): the steps are **Cut, Look, Video, Story**, and each has only its own buttons: Generate video (was Make video) and the YouTube channel in Video, Generate story video (was Make story) in Story, Update with latest audio and the dissolve in Cut. "Play the video" and "Play the story" play from start to end, or stop.*
 
 *Added by the user, 2026-11-18 (titles were "not in v1" before).*
 
@@ -181,15 +183,17 @@ A second step (a tab, after the cut is done): **what's the vibe of this video?**
 ## 6a. Checkpoints and the render queue (user 2026-12-31; built, hubd 0.94.0)
 
 - **Like named versions in Google Docs:** one straight timeline of the song's edit, no branches. Any state can be named, looked at, and restored; restoring makes it the newest version and first keeps what was there as a checkpoint.
-- **When:** by hand (a name, or its time), at every "Make video" and "Make story" (a story works just like a video), and before a restore, a smart cut or another window's save replaces the edit, unless a checkpoint holds that state already.
-- **What:** the whole edit (`static/editor/js/edit-state.js`), as a copy that never changes: `/var/lib/hubd/checkpoints/<take>/<song>/<id>.json`, also in the take's folder on the drive. The bounce's version is part of it; the sync is not (the editor says when it moved since).
+- **When:** by hand (a name, or its time), at every "Generate video" and "Generate story video" (a story works just like a video), and before a restore, a smart cut, new audio or another window's save replaces the edit, unless a checkpoint holds that state already.
+- **What:** the whole edit (`static/editor/js/edit-state.js`), as a copy that never changes: `/var/lib/hubd/checkpoints/<take>/<song>/<id>.json`, also in the take's folder on the drive. The audio is part of it, both which file and where it sits (since 0.97.0; section 4b).
 - **Renders are made from their checkpoint**, so several can wait in the queue while the edit goes on changing. Videos from before get theirs from the edit beside them on the drive.
 - **Undo covers every change to the edit**, not only the cut.
-- **Watching finished videos and YouTube links are on the hub page only**, in one table per edit in time order (`static/hub/js/song-history.js`): bounces, videos (with their YouTube upload), stories, checkpoints.
+- **Watching finished videos and YouTube links are on the hub page only**, in one table per edit in time order (`static/hub/js/song-history.js`), under a first row that opens the edit as it is now: audio (with a player), videos (with their YouTube upload), stories, checkpoints.
 - **Edits** (user 2026-12-31, hubd 0.95.0): on the pages a take's songs are called edits (called outputs for a few hours; still `song` in code, files and URLs). Each is a block of its own on the hub page: they have nothing to do with each other. "+ new edit" makes one; "update audio track" inside it uploads its next bounce.
 - **Editing before the mix:** a new edit starts with the hub mic's recording as bounce v1 (`hub/hubd/hub_mic.py`: a copy at the hub clock's speed, since the mic's clock is up to 2000 ppm off; checked against a real mix: 10 ms apart, the same at 0:30 and 7:20). The hub mic is a hard requirement: REC refuses without one that records (LIVE doesn't need it). An edit of an older take without its recording needs an audio track before it can be edited. Cuts are on the hub clock, so the edit fits the mix when it comes.
 
 ## 6b. Video versions (user 2026-11-16; built)
+
+*The take card and the choice of bounce versions described here were replaced on 2026-12-31: sections 4b and 6a.*
 
 - Rendered videos are numbered per song: **video v1, v2, v3, …** (not "final" / "quick"), each noting the bounce version inside it ("video v3 · bounce v2"), on the take card and in the editor.
 - **The edit (cut, dissolve, look) belongs to the song, not to a bounce version.** Today the working copy is stored per bounce version (`edits/<take>/<song>/v<N>.json`); move it to one per song. Its times are on the hub clock, so a newly uploaded and synced bounce (e.g. a new mix) fits it as is (the range is rebased if the new bounce starts or ends elsewhere).
@@ -200,7 +204,7 @@ A second step (a tab, after the cut is done): **what's the vibe of this video?**
 
 ## 6c. Border and logo (user, 2026-11-17; built)
 
-Every video on the channel has a white border and the Brockley Live logo in the bottom right. The editor's footer has a **Border & logo** switch (off by default, saved with the edit as `branding`). It is the topmost layer: on top of the look, its effects, the film overlays, the grain and the dissolves, and nothing changes it.
+Every video on the channel has a white border and the Brockley Live logo in the bottom right. The editor's Video step (at first its footer) has a **Border & logo** switch (off by default, saved with the edit as `branding`). It is the topmost layer: on top of the look, its effects, the film overlays, the grain and the dissolves, and nothing changes it.
 
 - Colour (user, same day): a colour picker next to the switch, white by default, saved as `branding_colour` ("#rrggbb"). The image is white with transparency, so the editor uses it as a CSS mask over the colour and the render multiplies it by the colour (lutrgb) before the overlay: both give exactly that colour.
 - Sizes (user, option A of three mock-ups): border 24 px on every side, covering the picture's edges; logo 345 px wide (18 % of the width, its empty margin trimmed); 32 px in from the border's inner edge, right and below; no shadow.

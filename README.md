@@ -17,7 +17,7 @@ There is no app to install and no cloud service in the middle (the YouTube uploa
 flowchart LR
     Cams["Pi cameras"]
     Phones["Android phones<br/>(optional)"]
-    Mic["USB room mic<br/>(for sync)"]
+    Mic["USB room mic<br/>(sync, first sound)"]
     DAW["Your DAW<br/>(the real sound)"]
     Browser["Any browser<br/>REC, STOP, edit"]
     Hub["Hub<br/>Raspberry Pi 5<br/>clock, sync,<br/>editor, render"]
@@ -35,7 +35,7 @@ flowchart LR
 
 - **The cameras only capture.** Each Pi camera records 1080p30 to its own SD card, kept in step with the others by Raspberry Pi's software camera sync.
 - **The hub does the rest.** It is the remote control, the clock every camera follows, the file server, the editor and the render machine.
-- **The sound comes from your DAW.** The cameras record no audio. The hub's USB mic records a rough track of the room, used only to work out where your mix belongs on the video.
+- **The sound comes from your DAW.** The cameras record no audio. The hub's USB mic records a rough track of the room. It works out where your mix belongs on the video, and it's the sound you edit to until there is a mix.
 - **The drive keeps the results.** Footage, mixes, edits and finished videos live in one folder per take on an ordinary USB drive.
 
 There are two ways to use the cameras, one at a time:
@@ -65,27 +65,29 @@ flowchart TB
     A["Set up<br/>aim, focus, match the colour by eye"]
     B["Record<br/>REC in the browser and the DAW, then play"]
     C["Ingest<br/>the hub copies and checks the footage"]
-    D["Add the mix<br/>export each song and upload it"]
-    E["Sync<br/>automatic, or drag it by hand"]
-    F["Edit<br/>cut, look, title"]
-    G["Make video<br/>to the drive, and YouTube if you want"]
+    D["Make an edit<br/>one for each video"]
+    E["Add the mix<br/>upload it; it's synced automatically"]
+    F["Edit<br/>cut, look, title, story"]
+    G["Generate video<br/>to the drive, and YouTube if you want"]
 
     A --> B --> C --> D --> E --> F --> G
 ```
 
-Everything below happens at **http://studio-hub.local/**. The page has five views: **deck** (REC, STOP, LIVE), **show** (what the screens show in LIVE), **monitor** (health of each device), **cameras** (pictures and focus) and **archive** (takes, songs and videos).
+Everything below happens at **http://studio-hub.local/**. The page has five views: **deck** (REC, STOP, LIVE), **show** (what the screens show in LIVE), **monitor** (health of each device), **cameras** (pictures and focus) and **archive** (takes, edits and videos).
 
 1. **Set up.** In *cameras*, check the framing and save each Pi camera's focus. Then set the Pis' picture by eye with the *Pi picture* sliders (warmth, tint, brightness) until they look like the phones beside them; it's the same for all four and stays fixed during a take. For a phone, scan the QR code under *use a phone as a camera*; it sets its own colour (and a tripod phone locks its exposure at REC).
 2. **Record.** Start recording in your DAW, press **REC** on the deck, and clap once in view of the cameras as a fallback for syncing by hand. Play as many songs as you like, with the music audible to the hub's mic. Press **STOP** at the end.
 3. **Ingest.** Leave everything powered and the drive plugged in. After 30 minutes idle, or when you press **ingest now** in the archive, the hub copies each camera's video to the drive and checks it (a phone's, uploaded to the hub during the take, is joined from its pieces first). Only then does the camera delete its own copy.
-4. **Add the mix.** Export each song from the DAW (a *bounce*) and upload it with **add a bounce** on the take. WAV, AIFF, FLAC, MP3 and M4A work. A newer mix of the same song becomes a new version.
-5. **Sync.** The hub finds the song in the room recording and lines it up. If it isn't sure, it says **needs sync**, and you drag the mix into place in the editor.
-6. **Edit.** Press **edit video**. The editor has four steps:
+4. **Make an edit.** Press **+ new edit** on the take, one for each video you want from it. Each edit is a block of its own in the archive, with a table of its videos, audio and checkpoints. It starts with the room mic's recording as its sound, so you can begin before there is a mix. **open** on *Latest changes* opens the editor.
+5. **Add the mix.** Export the song from the DAW (a *bounce*) and upload it with **update audio track** under the edit. WAV, AIFF, FLAC, MP3 and M4A work. It replaces the edit's audio, and your cuts stay. The hub finds the song in the room recording and lines it up by itself. If the archive says **may need manual audio alignment**, check it in the editor: the pencil on the *Audio* track lets you drag it into place.
+6. **Edit.** The editor has four steps:
    - **Cut:** choose which camera shows when, from the first camera for the whole song, or press **Smart cut** to have Gemini listen to the mix and cut it (optional, needs a key). A shot can have a slow camera move (push in, pull out, drift).
    - **Look:** one filter and any effects for the whole song.
-   - **Title:** an opening title, the players' names, and where the video starts and ends.
+   - **Video:** where the video starts and ends, an opening title with the players' names, the border and logo, the YouTube thumbnail and channel.
    - **Story:** a vertical 9:16 version for Instagram, with its own start and end.
-7. **Make video.** The hub renders a 1080p30 file with your mix as the soundtrack and writes it to the drive (**Make story** does the same for the vertical version, which is never uploaded). Rendering can take several times the length of the song. With YouTube set up, it then uploads the video as **private**, for you to check and publish.
+
+   Everything saves by itself and can be undone. **Checkpoints** are older versions of the whole edit to go back to, its audio included; every video you generate keeps one.
+7. **Generate video.** In the *Video* step, **Generate video** has the hub render a 1080p30 file with your mix as the soundtrack and write it to the drive (**Generate story video** in *Story* does the same for the vertical version, which is never uploaded). You can queue several and go on editing. Rendering can take several times the length of the song. With YouTube set up, it then uploads the video as **private**, for you to check and publish.
 
 Recording always has priority: ingest, renders and uploads pause during a take or LIVE, and carry on afterwards.
 
@@ -97,8 +99,8 @@ STUDIO/takes/2026-11-21_20261121-184414/
 ├── cam1.mov               one file per camera, all on the same timecode
 ├── cam2.mov
 ├── phone-k7q2.mov
-├── audio/                 the room recording and your bounces
-└── edits/                 saved cuts and finished videos, per song
+├── audio/                 the room recording and your mixes
+└── edits/                 cuts, checkpoints and finished videos, per edit
 ```
 
 > [!WARNING]
@@ -116,7 +118,7 @@ STUDIO/takes/2026-11-21_20261121-184414/
 | 1 | **microSD card, 128 GB** for the hub | Holds phone uploads, work in progress and editing previews. |
 | 1 | **Ethernet cable** | From the hub to your router. |
 | 1 | **USB drive or SSD** | exFAT, labelled `STUDIO`. Allow about 7 GB per camera per hour. Use a powered drive if it draws much current. |
-| 1 | **USB microphone** for the hub | For automatic sync. A cheap one is fine. Without one you sync by hand. |
+| 1 | **USB microphone** for the hub | Needed: REC refuses to start without one (LIVE doesn't need it). It's for automatic sync and as an edit's first sound. A cheap one is fine. |
 
 ### For each Pi camera (the original rig has four)
 
@@ -187,7 +189,7 @@ flowchart LR
 
 - **Cameras:** fixed, and **the right way up**, because the software doesn't rotate the picture. Check on the *cameras* view before fixing one permanently, and keep mic stands out of the edges of the wide lens.
 - **Wi-Fi:** aim for −60 dBm or better at every camera (the *monitor* view shows it). Weak Wi-Fi is the most common cause of trouble.
-- **Hub microphone:** somewhere it hears the music. If everyone is on headphones and direct inputs it hears nothing, and you sync by hand.
+- **Hub microphone:** somewhere it hears the music. If everyone is on headphones and direct inputs it hears nothing useful, and you sync by hand.
 - **Lighting:** plenty of it, and steady. The camera sensors are small.
 - **Recording light:** out of shot, so it doesn't tint the picture.
 
@@ -236,7 +238,7 @@ Some things need a one-off step of their own:
 | Editor and render | Working |
 | Automatic audio sync | Built and accurate on a test take; not proven on a full-band session |
 | Smart cut | Built and used on real takes; each run uses Gemini credit (about $0.03 to $0.25 so far) |
-| Camera moves, stories | Working |
+| Camera moves, stories, checkpoints | Working |
 | YouTube upload | Built; see the [setup and limits](docs/youtube-plan.md) |
 
 Limits to know about before you buy anything:
