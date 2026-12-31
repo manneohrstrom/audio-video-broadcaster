@@ -27,6 +27,13 @@ test("a video's own checkpoint is opened from its row; the others have a row of 
   assert.deepEqual(rows.filter(row => row.kind === "checkpoint").map(row => row.checkpoint.id), ["g", "f", "e"]);
 });
 
+test("the edit kept before an upload replaced its audio is below that upload", () => {
+  const versions = [{ version: 1, at: 100, complete: true }, { version: 2, at: 500, complete: true }];
+  const rows = historyRows({ id: "x", name: "X", versions, checkpoints: [
+    checkpoint("swap", 500.4, "before_new_audio"), checkpoint("mine", 499), checkpoint("later", 900, "before_new_audio")] });
+  assert.deepEqual(rows.map(row => row.key), ["checkpoint/later", "bounce/2", "checkpoint/swap", "checkpoint/mine", "bounce/1"]);
+});
+
 test("a render and the video that comes of it are the same row", () => {
   const key = "video-20261231-101500";
   const [render] = historyRows({ id: "x", name: "X", jobs: [{ kind: "edit", status: "writing", queued_at: 1, key }] });

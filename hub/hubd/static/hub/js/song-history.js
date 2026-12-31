@@ -3,6 +3,7 @@
 // bounces, videos, stories, uploads to YouTube and checkpoints, newest first. Pure, no DOM.
 
 const ACTIVE = ["queued", "rendering", "paused", "checking", "writing"];
+const SWAP_S = 10;       // an upload becomes the edit's audio within this many seconds of finishing
 
 /**
  * The rows of its table, from /api/ingest's song: { kind, key, at (Unix seconds), and what
@@ -36,11 +37,25 @@ export function historyRows(song) {
 
   for (const checkpoint of checkpoints.values()) {
     const onlyForItsVideo = checkpoint.kind === "video" || checkpoint.kind === "story";       // whose row has its name
-    if (!(onlyForItsVideo && shown.has(checkpoint.id))) add("checkpoint", checkpoint.id, checkpoint.at, { checkpoint });
+    if (onlyForItsVideo && shown.has(checkpoint.id)) continue;
+    const upload = uploadItMadeWayFor(checkpoint, song.versions || []);
+    add("checkpoint", checkpoint.id, upload ? upload.at : checkpoint.at, { checkpoint, before: Boolean(upload) });
   }
   // At the same moment: what came of it above what it came from.
   const order = ["video", "render", "checkpoint", "bounce"];
-  return rows.sort((a, b) => b.at - a.at || order.indexOf(a.kind) - order.indexOf(b.kind));
+  const rank = row => (row.before ? order.length : order.indexOf(row.kind));
+  return rows.sort((a, b) => b.at - a.at || rank(a) - rank(b));
+}
+
+/**
+ * The upload that replaced the audio in this checkpoint, or undefined. The hub keeps the old
+ * edit just after the upload finishes, but it's the edit from before it, so the table shows it
+ * below the upload (user, 2026-12-31). "Update with latest audio" makes the same kind of
+ * checkpoint with no upload at that moment: that one stays at its own time.
+ */
+function uploadItMadeWayFor(checkpoint, bounces) {
+  if (checkpoint.kind !== "before_new_audio") return undefined;
+  return bounces.find(bounce => bounce.complete && bounce.at <= checkpoint.at && checkpoint.at - bounce.at < SWAP_S);
 }
 
 /** The first `count` rows, and always everything still being made. */
