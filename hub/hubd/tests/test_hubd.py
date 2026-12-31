@@ -595,6 +595,35 @@ class HubTest(unittest.TestCase):
         self.assertEqual(song["render"]["status"], "rendering")          # the running one keeps its progress
         self.assertEqual(song["render"]["progress"], 0.2)
 
+    def test_a_videos_name_is_when_it_was_asked_for_until_it_gets_one(self):
+        self.cfg["ingest_dir"] = os.path.join(self.cfg["state_dir"], "ingest")
+        tid = self.hub.rec()["take_id"]
+        self.hub.stop()
+        self.hub.audio.new_song(tid, "Song")
+        os.makedirs(self.cfg["ingest_dir"], exist_ok=True)
+
+        def made(state=None):
+            if state is not None:
+                with open(os.path.join(self.cfg["ingest_dir"], "state.json"), "w") as f:
+                    json.dump(state, f)
+            song = self.hub.ingest_state()["takes"][tid]["audio"]["songs"][0]
+            return [(v["key"], v["asked"], v["name"]) for v in song["jobs"] + song["videos"]]
+        asked, checkpoint = "20261231-150605", "20261231-150604"
+        self.hub.ingest_command("render", take=tid, song="song", version=1, kind="edit", checkpoint=checkpoint,
+                                asked=asked)
+        key = "video-" + asked
+        self.assertEqual(made({}), [(key, asked, None)])                 # not even read by hub-ingest yet
+        self.hub.audio.name_video(tid, "song", key, "Long intro")
+        job = {"kind": "edit", "status": "rendering", "version": 1, "checkpoint": checkpoint, "asked": asked}
+        for name in os.listdir(os.path.join(self.cfg["ingest_dir"], "commands")):
+            os.remove(os.path.join(self.cfg["ingest_dir"], "commands", name))
+        self.assertEqual(made({"renders": {"%s/song:edit:%s" % (tid, checkpoint): job}}), [(key, asked, "Long intro")])
+        videos = [{"number": 1, "format": "video", "checkpoint": checkpoint},       # from before videos knew
+                  {"number": 1, "format": "story", "asked": asked},
+                  {"number": 2, "format": "video", "checkpoint": checkpoint, "asked": asked}]
+        self.assertEqual(made({"videos": {tid: {"song": videos}}}),
+                         [("video1", checkpoint, None), ("story-" + asked, asked, None), (key, asked, "Long intro")])
+
     def test_media_drive_not_mounted(self):
         get = self._media_server(mounted=False)
         orig = self.hub.media_file

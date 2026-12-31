@@ -398,7 +398,8 @@ def unread_ingest_jobs(cfg):
             continue                          # asked twice: ingest takes the first
         out[group][key] = {"take": take, "song": song, "version": version, "status": "queued",
                            "kind": kind, "checkpoint": request.get("checkpoint"),
-                           "queued_at": queued_at, "status_note": UNREAD_NOTE, "progress": None, "error": None,
+                           "queued_at": queued_at, "asked": request.get("asked"),
+                           "status_note": UNREAD_NOTE, "progress": None, "error": None,
                            "youtube": kind == "edit" and request.get("youtube") is True,
                            "youtube_channel": request.get("youtube_channel") if kind == "edit" else None}
     return out
@@ -1431,16 +1432,32 @@ class Hub:
                 # The archive's table: every render waiting, running or failed, and the checkpoints.
                 song["jobs"] = [self.job_in_the_table(job) for job in made + song_jobs(jobs, tid, song["id"], "story")
                                 if job.get("status") != "done"]
+                self.add_video_names(song)
                 song["checkpoints"] = self.checkpoints.list(tid, song["id"])
                 song["audio"] = self.editor.current_audio(tid, song)
             if a:
                 t["audio"] = a
         return st
 
+    def add_video_names(self, song):
+        """Put the user's names with the song's videos, finished and being made.
+
+        Each gets "key" (audio.video_key), "asked" (when Generate was pressed: its name until it gets
+        another) and "name" (the user's, or None).
+        """
+        given = song.pop("video_names", {})
+        for made in song["videos"] + song["jobs"]:
+            kind = "story" if "story" in (made.get("format"), made.get("kind")) else "video"
+            key = audio.video_key(kind, made.get("asked"), made.get("number"))
+            asked = made.get("asked") or (made.get("checkpoint") or "")[:15]      # an older one: about then
+            if not asked and (made.get("made_at") or made.get("queued_at")):
+                asked = time.strftime("%Y%m%d-%H%M%S", time.localtime(made.get("made_at") or made["queued_at"]))
+            made.update(key=key, asked=asked or None, name=given.get(key))
+
     def job_in_the_table(self, job):
         """The parts of a render job that the archive's table shows."""
         out = {k: job.get(k) for k in ("kind", "status", "progress", "eta_s", "error", "status_note", "version",
-                                       "checkpoint", "queued_at", "finished", "youtube")}
+                                       "checkpoint", "queued_at", "asked", "finished", "youtube")}
         out["youtube_channel"] = self.youtube_channel_name(job.get("youtube_channel")) if job.get("youtube") else None
         return out
 
@@ -1773,7 +1790,7 @@ class Hub:
         if any(job.get("checkpoint") == checkpoint["id"] and job.get("status") in ACTIVE_JOB for job in jobs):
             return {"already": True, "checkpoint": checkpoint}
         self.ingest_command("render", take=take, song=song, version=checkpoint["bounce_version"], kind=kind,
-                            checkpoint=checkpoint["id"],
+                            checkpoint=checkpoint["id"], asked=time.strftime("%Y%m%d-%H%M%S"),
                             youtube=youtube_channel is not None, youtube_channel=youtube_channel,
                             song_name=song_name, take_name=self.names.take(take))
         return {"queued": "render", "checkpoint": checkpoint}
@@ -1961,6 +1978,7 @@ class Handler(BaseHTTPRequestHandler):
     P_AUDIO_PIECE = re.compile(r"^/api/audio/(\d{8}-\d{6})/([a-z0-9-]+)/v(\d+)\?offset=(\d+)$")
     P_AUDIO_FINISH = re.compile(r"^/api/audio/(\d{8}-\d{6})/([a-z0-9-]+)/v(\d+)/finish$")
     P_AUDIO_NAME = re.compile(r"^/api/audio/(\d{8}-\d{6})/([a-z0-9-]+)/name$")
+    P_VIDEO_NAME = re.compile(r"^/api/audio/(\d{8}-\d{6})/([a-z0-9-]+)/video-name$")
     P_AUDIO_DELETE = re.compile(r"^/api/audio/(\d{8}-\d{6})/([a-z0-9-]+)/delete$")
     P_AUDIO_CHOOSE = re.compile(r"^/api/audio/(\d{8}-\d{6})/([a-z0-9-]+)/choose$")
     QUIET = ("/api/status", "/api/time", "/api/phone/poll", "/api/phone/chunk", "/api/phone/log",
@@ -2385,6 +2403,9 @@ class Handler(BaseHTTPRequestHandler):
             m = self.P_AUDIO_NAME.match(self.path)
             if m:                                  # {"name"}: the song's name, on every page and in new videos
                 return self._send(200, h.audio.rename_song(m.group(1), m.group(2), b.get("name")))
+            m = self.P_VIDEO_NAME.match(self.path)
+            if m:                                  # {"key", "name"}: a video's own name; "" goes back to its time
+                return self._send(200, h.audio.name_video(*m.groups(), b.get("key"), b.get("name")))
             m = self.P_AUDIO_DELETE.match(self.path)
             if m:
                 return self._send(200, h.request_delete_song(m.group(1), m.group(2)))

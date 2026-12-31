@@ -8,7 +8,7 @@ import { saveName } from "./api.js";
 
 /** @typedef {{ cameras?: Record<string, string>, takes?: Record<string, string> }} Names */
 
-const LONGEST = { cameras: 32, takes: 80, songs: 60 };   // as names.py and audio.py
+const LONGEST = { cameras: 32, takes: 80, songs: 60, videos: 80 };   // as names.py and audio.py
 
 /** A phone that rejoined mid-take records "pauls-pixel-part2": it's still pauls-pixel. */
 const baseCamera = id => id.replace(/-part\d{1,2}$/, "");

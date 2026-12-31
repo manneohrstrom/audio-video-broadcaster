@@ -9,6 +9,8 @@ import { checkpointName, checkpointReason, whenText } from "shared/checkpoint-la
 import { Chip, YouTubeChip } from "shared/chip.js";
 import { Download, DriveChip, ListenKey } from "./Chip.js";
 import { fmtBytes, fmtDur, fmtEta } from "../format.js";
+import { nameVideo } from "../api.js";
+import { EditableName } from "../names.js";
 import { firstRows, historyRows } from "../song-history.js";
 
 const FIRST_ROWS = 6;
@@ -18,8 +20,8 @@ const isStory = video => video.format === "story";
 /** "video 3" or "story 2": videos and stories are numbered on their own. */
 const videoLabel = video => `${isStory(video) ? "story" : "video"} ${video.number}`;
 const capital = text => text[0].toUpperCase() + text.slice(1);
-/** "Sunday jam - Blue in Green - video 3.mp4"; the take's date when it has no name. */
-const videoFileName = (takeLabel, song, video) => `${takeLabel} - ${song.name} - ${videoLabel(video)}.mp4`;
+/** "Sunday jam - Blue in Green - video 3.mp4", or the video's own name; the take's date when it has no name. */
+const videoFileName = (takeLabel, song, video) => `${takeLabel} - ${song.name} - ${video.name || videoLabel(video)}.mp4`;
 
 const editorLink = (take, song, checkpoint = null) =>
   `/editor/?take=${encodeURIComponent(take)}&song=${encodeURIComponent(song)}${checkpoint ? `&checkpoint=${checkpoint.id}` : ""}`;
@@ -88,14 +90,26 @@ function BounceRow({ take, song, bounce, activity, say, listeningTo, setListenin
   };
 }
 
-function VideoRow({ take, takeLabel, song, video, checkpoint, driveOk, openDialog }) {
+/** A video's name, finished or being made: like a take's, its time until the user gives it one
+ *  (user, 2026-12-31). The same key in both rows, so that a name being typed survives the change. */
+function VideoName({ take, song, video, say, refresh }) {
+  if (!video.key) return null;
+  return html`<b><${EditableName} kind="videos" id=${video.asked} given=${video.name || ""} fallback=${video.asked} showId=${false}
+    say=${say} onSaved=${refresh} save=${name => nameVideo(take, song.id, video.key, name).then(saved => saved.name)} /></b>`;
+}
+
+/** What it was made from, when that has a name; and its time, once it goes by another name. */
+const madeFrom = (video, checkpoint) =>
+  words(video.name && video.asked, checkpoint && checkpoint.name && `from “${checkpoint.name}”`, partOf(checkpoint));
+
+function VideoRow({ take, takeLabel, song, video, checkpoint, driveOk, openDialog, say, refresh }) {
   const upload = video.youtube;
   const uploading = upload && upload.status !== "done";
   const uploaded = upload && upload.status === "done";
   return {
     icon: isStory(video) ? "phone" : "clapper", what: capital(videoLabel(video)),
-    details: html`${checkpoint && checkpoint.name && html`<b>${checkpoint.name}</b> `}
-      <small>${words(partOf(checkpoint), video.length_s && `${fmtDur(video.length_s)} long`, video.bytes && fmtBytes(video.bytes))}</small>
+    details: html`<${VideoName} key="name" take=${take} song=${song} video=${video} say=${say} refresh=${refresh} />
+      <small>${words(madeFrom(video, checkpoint), video.length_s && `${fmtDur(video.length_s)} long`, video.bytes && fmtBytes(video.bytes))}</small>
       ${uploaded && upload.thumbnail === "error" && html` <small class="warn">the thumbnail wasn't set: ${upload.thumbnail_error || ""}</small>`}
       ${(uploading || video.upload_error) && html` <${YouTubeChip} upload=${upload} error=${video.upload_error} />`}`,
     keys: html`
@@ -111,12 +125,12 @@ function VideoRow({ take, takeLabel, song, video, checkpoint, driveOk, openDialo
   };
 }
 
-function RenderRow({ take, song, job, checkpoint }) {
+function RenderRow({ take, song, job, checkpoint, say, refresh }) {
   const story = job.kind === "story";
   return {
     icon: story ? "phone" : "clapper", what: story ? "New story" : "New video",
-    details: html`${checkpoint && checkpoint.name && html`<b>${checkpoint.name}</b> `}
-      <small>${partOf(checkpoint)}</small> ${job.status === "queued"
+    details: html`<${VideoName} key="name" take=${take} song=${song} video=${job} say=${say} refresh=${refresh} />
+      <small>${madeFrom(job, checkpoint)}</small> ${job.status === "queued"
         ? html`<${Chip} name="Queued" title=${job.status_note || ""} />`
         : html`<span class="chips"><${RenderChips} render=${job} /></span>`}
       ${job.status === "error" && html`<small class="bad">${job.error}</small>`}`,

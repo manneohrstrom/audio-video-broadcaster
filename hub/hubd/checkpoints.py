@@ -207,7 +207,7 @@ class Checkpoints:
             kept = self.keep_current(take_id, song_id, "before_restore")
             edit = dict(document["edit"], song_version=document["bounce_version"],
                         bounce_start_ns=document.get("bounce_start_ns"), saved_at=self.clock())
-            for key in ("checkpoint", "rendered_at"):    # from a finished video's copy of its edit
+            for key in ("checkpoint", "asked", "rendered_at"):    # from a finished video's copy of its edit
                 edit.pop(key, None)
             self.editor._write_working_copy(take_id, song_id, edit)
             return {"version": document["bounce_version"], "saved_at": edit["saved_at"], "kept": kept,

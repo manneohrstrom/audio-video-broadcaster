@@ -9,7 +9,7 @@ is kept; the newest is the default unless the user picks another.
 Uploads land on the hub's SD card first, under <audio_dir>/<take>/, in the same
 layout they get on the drive (STUDIO/takes/<take folder>/audio/):
 
-    songs.json                      songs, their versions and the chosen one
+    songs.json                      songs, their versions, the chosen one and the names of their videos
     <song>/v<N>/<file as sent>      the upload (.part until finished)
     <song>/v<N>/version.json        name, size, sha256, duration, format
     scratch/...                     the hub mic recording (scratch.py)
@@ -41,6 +41,8 @@ import hub_mic
 
 TAKE = re.compile(r"^\d{8}-\d{6}$")
 SONG = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
+VIDEO_KEY = re.compile(r"^(video|story)(-\d{8}-\d{6}|[1-9]\d{0,5})$")      # see video_key
+VIDEO_NAME_MAX = 80                                # characters; the page's field too (names.js)
 AUDIO_EXT = (".wav", ".aif", ".aiff", ".flac", ".mp3", ".m4a", ".ogg")
 MAX_BYTES = 8 << 30          # 8 GB: hours of 24-bit multichannel
 MAX_PIECE = 16 << 20
@@ -72,6 +74,17 @@ def safe_filename(name):
         raise AudioError("not an audio file (%s): use %s" % (ext or "no extension", ", ".join(AUDIO_EXT)))
     stem = re.sub(r"[^A-Za-z0-9 ._()-]+", "_", stem).strip(" .") or "bounce"
     return stem[:80] + ext.lower()
+
+
+def video_key(kind, asked, number=None):
+    """What a video's name is kept under, the same from the moment it's asked for until it's finished.
+
+    asked: when Generate was pressed, "20261231-150605"; for older videos, which don't know, it's
+    the number they got at the end. None for an older render, which has neither yet.
+    """
+    if asked:
+        return "%s-%s" % (kind, asked)
+    return "%s%d" % (kind, number) if number else None
 
 
 def write_json(path, obj):
@@ -235,6 +248,30 @@ class Audio:
             self._save(take, doc)
             return found
 
+    def name_video(self, take, song, key, name):
+        """The user's own name for a video or story, also while it's being made (user, 2026-12-31).
+
+        Like a take's: without one it goes by its time, and an empty name goes back to that. Only
+        what people read; its file keeps its number. key: see video_key. Kept in songs.json, which
+        hub-ingest copies to the drive.
+        """
+        if not isinstance(key, str) or not VIDEO_KEY.match(key):
+            raise AudioError("bad video")
+        if not isinstance(name, str):
+            raise AudioError("a video's name must be text")
+        name = " ".join(name.split())
+        if len(name) > VIDEO_NAME_MAX:
+            raise AudioError("a name can be at most %d characters" % VIDEO_NAME_MAX)
+        with self.lock:
+            doc = self._load(take)
+            given = self._song(doc, song).setdefault("video_names", {})
+            if name:
+                given[key] = name
+            else:
+                given.pop(key, None)
+            self._save(take, doc)
+        return {"name": name}
+
     def delete_song(self, take, song):
         """Take a song (an edit on the pages) off the list, for good (user, 2026-12-31).
 
@@ -397,7 +434,8 @@ class Audio:
                 "story_render": {k: (renders.get("%s:story" % s["id"]) or {}).get(k)
                                  for k in ("status", "progress", "eta_s", "error", "file", "status_note", "version")}
                 if renders.get("%s:story" % s["id"]) else None,
-                "videos": videos.get(s["id"]) or []} for s in doc["songs"]]
+                "videos": videos.get(s["id"]) or [],
+                "video_names": s.get("video_names") or {}} for s in doc["songs"]]
         try:
             with open(os.path.join(self.root, take, "scratch", "scratch.json")) as f:
                 m = json.load(f)

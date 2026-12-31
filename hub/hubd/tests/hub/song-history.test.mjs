@@ -27,6 +27,13 @@ test("a video's own checkpoint is opened from its row; the others have a row of 
   assert.deepEqual(rows.filter(row => row.kind === "checkpoint").map(row => row.checkpoint.id), ["g", "f", "e"]);
 });
 
+test("a render and the video that comes of it are the same row", () => {
+  const key = "video-20261231-101500";
+  const [render] = historyRows({ id: "x", name: "X", jobs: [{ kind: "edit", status: "writing", queued_at: 1, key }] });
+  const [video] = historyRows({ id: "x", name: "X", videos: [{ number: 1, format: "video", made_at: 2, key }] });
+  assert.equal(render.key, video.key);
+});
+
 test("what is being made always shows, also past the first rows", () => {
   const rows = historyRows({ ...song, jobs: [...song.jobs, { kind: "story", status: "queued", queued_at: 1 }] });
   assert.deepEqual(firstRows(rows, 2).map(short), ["render@800", "video@700", "render@1"]);

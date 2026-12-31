@@ -13,6 +13,8 @@ const ACTIVE = ["queued", "rendering", "paused", "checking", "writing"];
 export function historyRows(song) {
   const rows = [];
   const add = (kind, id, at, more) => rows.push({ kind, key: `${kind}/${id}`, at: at || 0, ...more });
+  // A render and the video that comes of it are the same row, so a name being typed survives.
+  const sameRow = made => (made.key ? { key: `made/${made.key}` } : {});
   const checkpoints = new Map((song.checkpoints || []).map(checkpoint => [checkpoint.id, checkpoint]));
   const shown = new Set();             // checkpoints a video or render row already opens
 
@@ -22,13 +24,14 @@ export function historyRows(song) {
     const checkpoint = checkpoints.get(video.checkpoint) || null;
     const name = `${video.format || "video"}${video.number}`;
     if (checkpoint) shown.add(checkpoint.id);
-    add("video", name, video.made_at || (checkpoint && checkpoint.at), { video, checkpoint });
+    add("video", name, video.made_at || (checkpoint && checkpoint.at), { video, checkpoint, ...sameRow(video) });
   }
 
   for (const job of song.jobs || []) {
     const checkpoint = checkpoints.get(job.checkpoint) || null;
     if (checkpoint) shown.add(checkpoint.id);
-    add("render", `${job.kind}${job.checkpoint || ""}`, ACTIVE.includes(job.status) ? job.queued_at : job.finished || job.queued_at, { job, checkpoint });
+    add("render", `${job.kind}${job.checkpoint || ""}`, ACTIVE.includes(job.status) ? job.queued_at : job.finished || job.queued_at,
+        { job, checkpoint, ...sameRow(job) });
   }
 
   for (const checkpoint of checkpoints.values()) {

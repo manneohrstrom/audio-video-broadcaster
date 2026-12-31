@@ -2180,6 +2180,8 @@ class Ingest:
         # A job per checkpoint they're made from, so a song can have several in the queue;
         # `version` is the bounce version that goes into the video.
         checkpoint = doc.get("checkpoint") if checkpoint_files.ID.match(str(doc.get("checkpoint") or "")) else None
+        # When Generate was pressed: the video's name until the user gives it one (hubd's audio.video_key).
+        asked = doc.get("asked") if TAKE_RE.match(str(doc.get("asked") or "")) else None
         key = "%s/%s:%s" % (take, song, kind)
         if checkpoint:
             key += ":" + checkpoint
@@ -2187,7 +2189,7 @@ class Ingest:
         if (jobs.get(key) or {}).get("status") in ("queued", "rendering", "checking", "writing"):
             return
         jobs[key] = {"take": take, "song": song, "version": v, "kind": kind, "status": "queued",
-                     "checkpoint": checkpoint,
+                     "checkpoint": checkpoint, "asked": asked,
                      "queued_at": self.clock(), "progress": None, "error": None,
                      # The editor's YouTube channel for the song: the finished video goes on to
                      # hub-upload, for that channel (None: the default one, as before channels).
@@ -2418,6 +2420,8 @@ class Ingest:
             except Exception as e:  # noqa: BLE001
                 job["thumbnail_error"] = "couldn't make the thumbnail: %s" % e
         edit["rendered_at"] = self.clock()
+        if job.get("asked"):
+            edit["asked"] = job["asked"]
         with open(edit_copy, "w") as f:
             json.dump(edit, f, indent=1)
             f.flush()
@@ -2485,7 +2489,7 @@ class Ingest:
         videos.append({"number": number, "file": job["file"], "bounce_version": job["version"],
                        "made_at": self.clock(), "length_s": job.get("length_s"), "bytes": size,
                        "format": "story" if is_story else "video", "checkpoint": job.get("checkpoint"),
-                       "upload_error": job.get("upload_error"),
+                       "asked": job.get("asked"), "upload_error": job.get("upload_error"),
                        "thumbnail": os.path.relpath(thumbnail_file, self.take_folder(job["take"]))
                        if thumbnail_file else None})
         self.state["drive_free_gb"] = self.drive_free()

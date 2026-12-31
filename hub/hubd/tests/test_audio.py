@@ -59,6 +59,29 @@ class AudioTest(unittest.TestCase):
             with self.assertRaises(audio.AudioError):
                 self.a.rename_song(TAKE, "track-1", bad)
 
+    def test_a_video_can_be_named_from_the_moment_its_asked_for(self):
+        song = self.a.new_song(TAKE, "Track 1")["id"]
+        waiting = audio.video_key("video", "20261231-150605")
+        self.assertEqual(waiting, audio.video_key("video", "20261231-150605", 4))     # the same once it's finished
+        older = audio.video_key("story", None, 3)
+
+        def given():
+            return self.a.summary(TAKE)["songs"][0]["video_names"]
+        self.assertEqual(given(), {})
+        self.assertEqual(self.a.name_video(TAKE, song, waiting, "  warmer look,\nlong intro "),
+                         {"name": "warmer look, long intro"})
+        self.a.name_video(TAKE, song, older, "x" * audio.VIDEO_NAME_MAX)
+        self.a.rename_song(TAKE, song, "Blue in Green")                   # they stay
+        self.assertEqual(given(), {waiting: "warmer look, long intro", older: "x" * audio.VIDEO_NAME_MAX})
+        self.a.name_video(TAKE, song, waiting, " ")
+        self.assertEqual(list(given()), [older])
+        for key, name in (("video0", "a"), ("../x", "a"), (None, "a"), (waiting, None), ("video-x", "a"),
+                          (waiting, "x" * (audio.VIDEO_NAME_MAX + 1))):
+            with self.assertRaises(audio.AudioError):
+                self.a.name_video(TAKE, song, key, name)
+        with self.assertRaises(audio.AudioError):
+            self.a.name_video(TAKE, "nope", waiting, "a")
+
     def test_a_new_output_starts_with_the_hub_mic_at_the_hub_clocks_speed(self):
         folder = os.path.join(self.root, TAKE, "scratch")
         os.makedirs(folder)

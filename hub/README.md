@@ -57,7 +57,7 @@ The routes are all in `hubd/hubd.py`. None need a login. A request is answered o
 | `POST /api/camera-tags`, `/api/camera-tags/instrument`, `/api/camera-tags/take` | A camera's role now; a new instrument to pick from; a camera's role in one take |
 | `POST /api/ingest/start`, `POST /api/drive/eject` | "ingest now"; eject the drive |
 | `POST /api/takes/<take>/delete` | Delete a take from the drive, the hub and the cameras |
-| `/api/audio/<take>/...` | Edits and their audio: add, rename, delete, upload (see `hubd/audio.py`) |
+| `/api/audio/<take>/...` | Edits and their audio: add, rename, delete, upload, and names for their videos (see `hubd/audio.py`) |
 | `POST /api/sync` | Run the automatic sync again (no button on the pages) |
 | `/api/editor/...` | The editor: load and save, checkpoints and restoring them, the latest audio, waveform, Generate video and Generate story video |
 | `/api/ai-cut/...` | The smart cut: settings, models, a song's prompt preview, runs |

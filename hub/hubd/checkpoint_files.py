@@ -23,7 +23,8 @@ FOLDER = "checkpoints"
 # What isn't part of what the edit looks like: when and by whom it was saved, and what a
 # finished video's copy of its edit says about the video.
 NOT_THE_EDIT = ("version", "saved_at", "made_by", "notes", "based_on", "bounce_start_ns",
-                "bounce_start_was_ns", "before_audio_saved_at", "aligned_by_hand", "checkpoint", "rendered_at")
+                "bounce_start_was_ns", "before_audio_saved_at", "aligned_by_hand", "checkpoint", "asked",
+                "rendered_at")
 
 
 def folder_of(root, take_id, song_id):

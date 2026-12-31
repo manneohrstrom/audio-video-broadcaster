@@ -25,6 +25,7 @@ The detailed session log up to 2026-12-31, and the plans and test reports from b
   - A YouTube upload whose file is gone fails alone; the others go on.
   - Deleting a take or an edit also deletes its render files and the smart cut's audio and runs from the hub.
   - Tested with made-up failures only, not yet on the rig.
+- **Videos and stories have a name,** as takes do: the time Generate was pressed until you give them your own, from the queue on. Your names are kept in the edit's `songs.json`, so they go to the drive too. On the hub, but no new video has been made with it yet.
 - **Edits.** A take's songs are called edits, each independent, in a block of its own with one table in time order. They can be deleted one by one.
 - **Checkpoints:** states of the whole edit to go back to, also made by every video. Undo covers every change, and several videos can wait in the queue. Before this, a change made while a render waited ended up in the video.
 - **Editing before the mix:** a new edit starts with the hub microphone's recording. REC therefore refuses without a microphone that records.

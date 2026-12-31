@@ -94,7 +94,7 @@ def videos_in(take_folder):
                 "bytes": os.path.getsize(path),
                 "format": match.group("format"),
                 "made_at": edit.get("rendered_at") or os.path.getmtime(path),
-                **({"checkpoint": edit["checkpoint"]} if edit.get("checkpoint") else {}),
+                **{key: edit[key] for key in ("checkpoint", "asked") if edit.get(key)},
             })
         if song in out:
             out[song].sort(key=lambda video: (video["format"] == "story", video["number"]))

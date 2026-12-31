@@ -45,6 +45,8 @@ export const deleteTake = take => request("POST", `/api/takes/${encodeURICompone
 export const loadSongs = take => request("GET", `/api/audio/${take}`);
 export const newSong = (take, name) => request("POST", `/api/audio/${take}/songs`, { name });
 export const renameSong = (take, song, name) => request("POST", `/api/audio/${take}/${song}/name`, { name });
+/** Name a video or story, finished or being made ("" goes back to its time). Resolves with { name }. */
+export const nameVideo = (take, song, key, name) => request("POST", `/api/audio/${take}/${song}/video-name`, { key, name });
 /** Delete a song (an edit on the page): its audio, cut, checkpoints and videos (refused while anything runs for it). */
 export const deleteSong = (take, song) => request("POST", `/api/audio/${take}/${song}/delete`, {});
 export const newVersion = (take, song, filename, bytes) => request("POST", `/api/audio/${take}/${song}/versions`, { filename, bytes });

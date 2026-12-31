@@ -865,6 +865,18 @@ class EditRenderYouTubeTest(RenderFixture, Base):
         self.assertEqual([(v["number"], v["checkpoint"]) for v in videos], list(zip((1, 2, 3), names)))
         self.assertEqual(list(jobs), ["%s/song:edit:%s" % (TAKE, names[2])])       # the others are in the videos
 
+    def test_a_video_knows_when_it_was_asked_for(self):
+        # Its name until the user gives it one (user, 2026-12-31), also on another hub.
+        asked, name = "20261231-150605", self.checkpoint("20261231-100001", "Clip")
+        self.ing.queue_render({"take": TAKE, "song": "song", "version": 1, "kind": "edit", "checkpoint": name,
+                               "asked": asked})
+        self.ing.run_renders()
+        self.assertEqual(self.ing.state["videos"][TAKE]["song"][0]["asked"], asked)
+        on_drive = ingest.drive_records.videos_in(self.folder())["song"][0]
+        self.assertEqual((on_drive["asked"], on_drive["checkpoint"]), (asked, name))
+        self.ing.queue_render({"take": TAKE, "song": "song", "version": 1, "kind": "story", "asked": "../x"})
+        self.assertIsNone(self.ing.state["renders"][TAKE + "/song:story"]["asked"])
+
     def test_the_audio_sits_where_the_checkpoint_says(self):
         # Also when it was never synced: the position is part of the edit (user, 2026-12-31).
         os.remove(os.path.join(self.ing.cfg["audio_dir"], TAKE, "song", "v1", "sync.json"))

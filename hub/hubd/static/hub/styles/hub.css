@@ -275,6 +275,7 @@ code { font-size: 13px; color: var(--color-text-muted); }
 .song-history small { font-size: inherit; color: var(--color-text-muted); }
 .song-history small.bad { color: var(--color-problem); }
 .song-history small.warn { color: var(--color-warning); }
+.song-history .details .name-field { width: min(36ch, 100%); }
 .song-history .file-name { overflow-wrap: anywhere; }
 .song-history .keys > div { display: flex; justify-content: flex-end; gap: 6px; }
 .song-history .keys .key { white-space: nowrap; }
