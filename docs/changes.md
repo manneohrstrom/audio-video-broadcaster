@@ -10,7 +10,9 @@ The detailed session log up to 2026-12-31, and the plans and test reports from b
 
 ### 2026-12-31
 - **Five feeds in the show:** each on auto-cut or fixed to one camera, and every screen on one of them. They were all the same before. The first feed took over the old settings. Not yet tried in a real LIVE.
-- **A take can play on the screens** as if it were LIVE, from the archive, in full quality from the drive or light from the preview copies. It loops without a break until it's stopped. Tried on the hub with a real take and two screens on a Mac; not yet on the TVs, nor with five screens in full quality.
+- **A playlist of takes can play on the screens** as if it were LIVE, filled with the projector key in the archive and put in order in the show view. It goes round until it's stopped; one take alone loops without a break. Full quality from the drive, or light from the preview copies.
+- **Sound for the playlist,** on the feeds you choose: the mix of an edit or the hub mic. Checked beside the running hub with one real take: the mix is within 7 ms of what the hub mic heard, and the pictures of a Pi and a phone within two frames of their moment. Not yet heard on a TV or real speakers, and not tried with sound on several screens.
+- **Fixed: phones were up to 4 s behind the Pis** when a take played on the screens. Every file was started at its own beginning, but the phones begin recording first. The first version of that evening had this.
 - **Docs reshaped** by topic: how things are now, measurements, limits, and this list. Phases, plans and "1.0" are gone.
 - **The code tidied:** every public function and class has a docstring, lines are at most 120 long, and each major folder has a README. What the code does hasn't changed, apart from the next point.
 - **Leftovers removed:** the test programs from building the rig (`hub/spike/`, `node/spike/`), the clap check (it assumed files of exactly 30 fps, which ingest no longer makes), and the quick mix, which had had no button since November. Not yet run on the hub.

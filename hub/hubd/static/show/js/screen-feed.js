@@ -15,4 +15,17 @@ export function rememberFeed(feed, { windows = sessionStorage, computer = localS
   for (const storage of [windows, computer]) try { storage.setItem(KEY, String(feed)); } catch { /* a private window: the address still works */ }
 }
 
-function read(storage) { try { return storage.getItem(KEY); } catch { return null; } }
+const SOUND_KEY = "show-sound-ms";
+
+/** How much later this computer's sound is played than the picture (its TV or speaker has a delay of its
+ *  own), as set in the show view. The hub forgets it in the same way. @returns {number} */
+export function rememberedSoundMs(computer = localStorage) {
+  const ms = Number(read(computer, SOUND_KEY));
+  return Number.isInteger(ms) ? ms : 0;
+}
+
+export function rememberSoundMs(ms, computer = localStorage) {
+  try { computer.setItem(SOUND_KEY, String(ms)); } catch { /* until the page is reloaded, then */ }
+}
+
+function read(storage, key = KEY) { try { return storage.getItem(key); } catch { return null; } }

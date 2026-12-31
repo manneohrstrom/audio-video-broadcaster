@@ -35,6 +35,7 @@ WAIT_S = 10.0
 TICK_S = 0.25
 LOOK_EVERY_S = 1.0          # how often to ask which cameras are on air
 SHOT_S = (2, 120)
+SOUND_MS = (-500, 1000)
 
 SETTINGS = {"black": False, "dissolve": False, "look": {"filter": "normal", "strength": 1.0, "effects": {}}}
 
@@ -43,13 +44,15 @@ class Show:
     """The five feeds, the screens on them, and what they share."""
 
     def __init__(self, path, list_cameras, received=lambda camera: None, clock=time.time, rng=None,
-                 lead=lambda: LEAD_S):
+                 lead=lambda: LEAD_S, sound=lambda: None):
         """Where it gets everything from.
 
         list_cameras(): [{"id", "name", "on_air", "starting"}]. received(camera): bytes so far, or
         None. lead(): how long before a change a screen has to connect to the next camera.
+        sound(): what a screen needs to play the sound of a take (playback.sound_now), or None.
         """
         self.path, self.list_cameras, self.received, self.lead = path, list_cameras, received, lead
+        self.sound, self.told_sound = sound, None
         self.clock, self.rng = clock, rng or random.Random()
         self.changed = threading.Condition(threading.RLock())
         self.version = int(clock() * 1000)              # a restarted hubd never repeats one
@@ -59,7 +62,7 @@ class Show:
         self.failed_at = {}
         self.lost_since = None
         self.message, self.message_at = "", 0.0
-        self.screens = {}                               # id -> {"feed", "device", "seen"}, the one opened first in front
+        self.screens = {}         # id -> {"feed", "device", "sound_ms", "seen"}, the one opened first in front
         self.feeds = [Feed(self, number, feeds[number - 1]) for number in range(1, FEEDS + 1)]
         self.looked_at = float("-inf")
 
@@ -75,29 +78,31 @@ class Show:
             return dict(self.shared_state(), feeds=[feed.state() for feed in self.feeds],
                         cameras=[dict(camera, picture=self.usable(camera["id"])) for camera in self.cameras],
                         live=self.is_live(), message=self.message,
-                        screens=[{"id": screen, "feed": seen["feed"], "device": seen["device"]}
+                        screens=[{"id": screen, **{key: seen[key] for key in ("feed", "device", "sound_ms")}}
                                  for screen, seen in self.screens.items()])
 
     def screen_state(self, screen):
         """What one screen needs to know: its feed, and when its turn is."""
         with self.changed:
-            feed = self.feed(self.screens[screen]["feed"])
+            seen = self.screens[screen]
+            feed = self.feed(seen["feed"])
             return dict(self.shared_state(), feed=feed.number, program=feed.program, since=feed.since, next=feed.next,
-                        delay=feed.delay(screen))
+                        delay=feed.delay(screen), sound=self.sound() if feed.settings["sound"] else None,
+                        sound_ms=seen["sound_ms"])
 
-    def wait(self, version, screen=None, timeout=WAIT_S, feed=None, device=None):
+    def wait(self, version, screen=None, timeout=WAIT_S, feed=None, device=None, sound_ms=0):
         """The state for this page, as soon as it differs from the version the page has.
 
-        feed: the one a screen was on before, for a screen the hub doesn't know (it was just opened,
-        or hubd has restarted).
+        feed, sound_ms: what a screen had before, for a screen the hub doesn't know (it was just
+        opened, or hubd has restarted).
         """
         with self.changed:
-            self.saw(screen, feed, device)
+            self.saw(screen, feed, device, sound_ms)
             self.changed.wait_for(lambda: self.version != version, timeout)
-            self.saw(screen, feed, device)
+            self.saw(screen, feed, device, sound_ms)
             return self.screen_state(screen) if screen else self.state()
 
-    def saw(self, screen, feed=None, device=None):
+    def saw(self, screen, feed=None, device=None, sound_ms=0):
         """A screen has just asked: remember that it is there."""
         if not screen:
             return
@@ -106,7 +111,7 @@ class Show:
             known["seen"] = self.clock()
         else:
             self.screens[screen] = {"feed": feed if feed in range(1, FEEDS + 1) else 1, "device": device or "screen",
-                                    "seen": self.clock()}
+                                    "sound_ms": sound_ms if is_number(sound_ms, *SOUND_MS) else 0, "seen": self.clock()}
             self.announce()
 
     def announce(self):
@@ -125,7 +130,8 @@ class Show:
     def change(self, wanted):
         """From the show view. Three kinds:
 
-        {"screen": id, "feed": number}: put a screen on a feed. {"feed": number, ...}: a feed's
+        {"screen": id, "feed": number}: put a screen on a feed, and/or "sound_ms": how much later
+        (below 0: earlier) its sound is, for a TV or speaker with a delay of its own. {"feed": number, ...}: a feed's
         "camera" (go there and stay) and/or any of feed.SETTINGS; no "feed" means the first one.
         Any of SETTINGS: for all feeds.
         """
@@ -135,7 +141,12 @@ class Show:
             if "screen" in wanted:
                 if wanted["screen"] not in self.screens:
                     raise ValueError("that screen isn't open any more")
-                self.screens[wanted["screen"]]["feed"] = feed.number
+                screen = self.screens[wanted["screen"]]
+                if not is_number(wanted.get("sound_ms", 0), *SOUND_MS):
+                    raise ValueError("bad sound_ms")
+                screen["sound_ms"] = wanted.get("sound_ms", screen["sound_ms"])
+                if "feed" in wanted:
+                    screen["feed"] = feed.number
                 self.announce()
                 return self.state()
             checked = check_settings({key: value for key, value in wanted.items() if key != "feed"})
@@ -223,7 +234,9 @@ class Show:
         self.screens = {screen: seen for screen, seen in self.screens.items() if now - seen["seen"] < SCREEN_SEEN_S}
         if self.message and now - self.message_at > MESSAGE_FOR_S:
             self.message = ""
-        if self.news() != before:
+        sound = self.sound()
+        if self.news() != before or sound != self.told_sound:
+            self.told_sound = sound
             self.announce()
 
     def news(self):
@@ -242,6 +255,15 @@ class Show:
             for feed in self.feeds:
                 feed.start_over()
             self.save()
+            self.announce()
+
+    def start_over(self):
+        """Other pictures come (a take starts to play): nothing is on until the cameras are listed again."""
+        with self.changed:
+            self.cameras, self.on_air_since, self.failed_at, self.message = [], {}, {}, ""
+            self.looked_at = self.clock()
+            for feed in self.feeds:
+                feed.start_over()
             self.announce()
 
     def say_lost(self, feed, other, now):
@@ -270,7 +292,7 @@ def check_settings(wanted):
     """The settings in `wanted`, checked; ValueError for anything else."""
     checked = {}
     for key, value in wanted.items():
-        if key in ("auto", "black", "dissolve"):
+        if key in ("auto", "black", "dissolve", "sound"):
             good = isinstance(value, bool)
         elif key == "camera":
             good = isinstance(value, str) and len(value) <= 40

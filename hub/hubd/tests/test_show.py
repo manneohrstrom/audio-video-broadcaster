@@ -41,6 +41,30 @@ class ShowTest(unittest.TestCase):
         self.show.change(wanted)
         return self.state()
 
+    def test_sound_goes_to_the_screens_of_the_feeds_that_have_it(self):
+        self.playing = {"url": "/media-playback/x.pcm", "zero_at": 1.0, "length_s": 100}
+        self.show.sound = lambda: self.playing
+        self.show.wait(None, "a", 0, feed=1, device="Mac", sound_ms=120)
+        self.show.wait(None, "b", 0, feed=2, device="LG TV")
+        self.show.change({"feed": 2, "sound": True})
+        self.assertIsNone(self.show.screen_state("a")["sound"])
+        self.assertEqual(self.show.screen_state("b")["sound"], self.playing)
+        self.show.change({"screen": "b", "sound_ms": -80})
+        self.assertEqual([(s["id"], s["feed"], s["sound_ms"]) for s in self.show.state()["screens"]], [("a", 1, 120), ("b", 2, -80)])
+        with self.assertRaises(ValueError):
+            self.show.change({"screen": "b", "sound_ms": 5000})
+        self.assertTrue(self.new().feeds[1].settings["sound"])
+        self.go(2)
+        before, self.playing = self.show.version, None
+        self.go(2)
+        self.assertNotEqual(self.show.version, before)                         # the screens hear of it
+
+    def test_another_take_starts_from_black(self):
+        self.go(3)
+        self.assertIsNotNone(self.first.program)
+        self.show.start_over()
+        self.assertEqual((self.first.program, self.show.state()["cameras"]), (None, []))
+
     def listed(self):
         return [{"id": c, "name": {"cam1": "Piano"}.get(c), "on_air": on is True, "starting": on == "starting"}
                 for c, on in self.on_air.items()]
@@ -218,7 +242,7 @@ class ShowTest(unittest.TestCase):
         waiting.join(2)
         self.assertTrue(heard and heard[0]["black"])
         self.go(1)
-        self.assertEqual(self.state()["screens"], [{"id": "screen-a", "feed": 1, "device": "Mac"}])
+        self.assertEqual(self.state()["screens"], [{"id": "screen-a", "feed": 1, "device": "Mac", "sound_ms": 0}])
         self.go(show.SCREEN_SEEN_S + 1)
         self.assertEqual(self.state()["screens"], [])
 

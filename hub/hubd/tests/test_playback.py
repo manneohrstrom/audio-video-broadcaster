@@ -1,9 +1,12 @@
 """Playing a take on the screens (playback.py) and one camera's file into the live server (playback_feed.py)."""
+import array
+import math
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -11,11 +14,18 @@ sys.path.insert(0, os.path.dirname(HERE))
 import hubd  # noqa: E402
 import playback  # noqa: E402
 import playback_feed  # noqa: E402
+import playback_sound  # noqa: E402
+import playlist  # noqa: E402
 from test_hubd import FakeRig  # noqa: E402
 from working_mic import WorkingMic  # noqa: E402
 
-TAKE = "20261207-204906"
-SPANS = {"cam1": (0.0, 100.0), "cam2": (0.03, 102.5), "phone-aaaa": (30.0, 60.0)}
+TAKE, OTHER, THIRD = "20261207-204906", "20261207-193313", "20261207-190653"
+S = 1_000_000_000
+# As in a real take: the phone was recording 3.4 s before the Pis, whose files begin at almost the same
+# moment. Another phone joined half way and left early.
+RECORDED = {"cam1": (10.0, 110.03), "cam2": (10.03, 112.5), "phone-aaaa": (6.63, 113.0), "phone-bbbb": (40.0, 70.0)}
+TIMES = {camera: [int(first * S), int(first * S), int((last - playback.FRAME_S) * S)]
+         for camera, (first, last) in RECORDED.items()}
 
 
 class FakeRelay:
@@ -38,62 +48,82 @@ class FakeRelay:
 
 class PlaybackTest(unittest.TestCase):
     def setUp(self):
-        self.now, self.mounted, self.leases = 1000.0, True, 0
+        self.now, self.mounted, self.leases, self.changes = 1000.0, True, 0, 0
         root = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, root)
         self.folder, self.light = os.path.join(root, "drive"), os.path.join(root, "proxies")
         for folder, ending in ((self.folder, ".mov"), (os.path.join(self.light, TAKE), ".mp4")):
             os.makedirs(folder)
-            for camera in SPANS:
+            for camera in RECORDED:
                 open(os.path.join(folder, camera + ending), "w").close()
         for other in ("take.json", "cam1.motion.json", "cam3.mp4.part"):
             open(os.path.join(self.light, TAKE, other), "w").close()
         self.relay = FakeRelay()
         self.playback = playback.Playback(
-            self.relay, lambda take: self.folder, self.light, lambda: self.mounted, lambda: self.mounted, self.lease,
-            clock=lambda: self.now, probe=lambda path: SPANS[os.path.basename(path).split(".")[0]])
+            self.relay, lambda take: self.folder, self.light, self.read_times, lambda: self.mounted,
+            lambda: self.mounted, self.lease, started=self.started, clock=lambda: self.now,
+            first_keyframe=lambda path, begin_s: math.ceil(begin_s))
+
+    def read_times(self, take):
+        if not self.mounted:
+            raise ValueError("the STUDIO drive isn't plugged in")
+        return TIMES
 
     def lease(self):
         self.leases += 1
+
+    def started(self):
+        self.changes += 1
+
+    def play(self, take=TAKE, quality="full"):
+        self.playback.play(self.playback.prepare(take, quality))
+        return self.playback.status()
 
     def on_air(self):
         return [camera["id"] for camera in self.playback.cameras() if camera["on_air"]]
 
     def test_nothing_plays(self):
-        self.assertEqual((self.playback.status(), self.playback.cameras(), self.playback.lead(),
-                          self.playback.received("cam1"), self.playback.still("cam1")), (None,) * 5)
+        self.assertEqual((self.playback.status(), self.playback.cameras(), self.playback.lead(), self.playback.rounds(),
+                          self.playback.sound_now(), self.playback.received("cam1"), self.playback.still("cam1")),
+                         (None,) * 7)
         self.playback.stop()
 
     def test_cameras_are_on_air_while_they_have_a_picture(self):
-        self.playback.start(TAKE)
-        self.assertEqual(self.on_air(), ["cam1", "cam2"])                      # already in the lead-in
-        self.now += playback.LEAD_IN_S + 40
-        self.assertEqual(self.on_air(), ["cam1", "cam2", "phone-aaaa"])
-        self.assertEqual(self.playback.status(), {"take": TAKE, "quality": "full", "length_s": 100.0, "position_s": 40.0, "cameras": 3})
+        self.play()
+        self.assertEqual(self.on_air(), [])                                    # the last take's picture goes away
+        self.now += playback.DARK_S
+        together = ["cam1", "cam2", "phone-aaaa"]
+        self.assertEqual(self.on_air(), together)                              # the screens connect
+        self.now += playback.LEAD_IN_S - playback.DARK_S + 40
+        self.assertEqual(self.on_air(), together + ["phone-bbbb"])
+        self.assertEqual(self.playback.status(), {"take": TAKE, "quality": "full", "length_s": 100.0, "position_s": 40.0,
+                                                  "cameras": 4})
         self.now += 20
-        self.assertEqual(self.on_air(), ["cam1", "cam2"])                      # it had left the take
+        self.assertEqual(self.on_air(), together)                              # it had left the take
         self.now += 39.9
-        self.assertEqual(self.on_air(), ["cam1", "cam2"])                      # to the very end
-        self.now += 0.1 + 100 * 7
-        self.assertEqual((self.on_air(), self.playback.status()["position_s"]), (["cam1", "cam2"], 0.0))
-        self.now += 35
-        self.assertEqual(self.on_air(), ["cam1", "cam2", "phone-aaaa"])        # and round again
+        self.assertEqual((self.on_air(), self.playback.rounds()), (together, 0))
+        self.now += 100 * 7
+        self.assertEqual((self.on_air(), self.playback.rounds()), (together, 7))
 
-    def test_every_camera_follows_the_same_clock(self):
-        self.playback.start(TAKE)
-        self.now += 10
-        self.assertEqual(self.playback.watch("cam1", b"an offer"), b"the answer")
-        self.now += 25
-        self.playback.watch("cam2", b"an offer")
-        first, second = self.relay.paths.values()
-        self.assertTrue(first.endswith("cam1.mov 1003.000 100.000"), first)
-        self.assertTrue(second.endswith("cam2.mov 1003.000 100.000"), second)
+    def test_every_camera_shows_the_same_moment(self):
+        """What each file is at, at one moment of the hub's clock, must have been recorded at one moment."""
+        self.play()
+        for camera in RECORDED:
+            self.playback.watch(camera, b"an offer")
+        moments = set()
+        for path, command in self.relay.paths.items():
+            _, _, file, shown_at, from_s, length_s = command.split()
+            camera = os.path.basename(file)[:-len(".mov")]
+            self.assertEqual(float(length_s), 100.0, camera)
+            at_1050 = float(from_s) + 1050 - float(shown_at)                   # the second of the file shown then
+            moments.add(round(TIMES[camera][0] / S + at_1050, 2))
+        self.assertEqual(moments, {round(10.03 + 1050 - self.playback.zero_at(), 2)})
         self.assertEqual(self.playback.received("cam1"), 7)
         with self.assertRaises(ValueError):
             self.playback.watch("cam9", b"an offer")
 
     def test_a_stream_goes_on_from_round_to_round_and_stop_ends_it(self):
-        self.playback.start(TAKE)
+        self.play()
         self.playback.watch("cam1", b"an offer")
         self.now += playback.LEAD_IN_S + 100 * 3
         self.playback.watch("cam1", b"an offer")
@@ -102,15 +132,15 @@ class PlaybackTest(unittest.TestCase):
         self.assertEqual((self.relay.paths, self.playback.status()), ({}, None))
 
     def test_another_quality_goes_on_from_the_same_moment(self):
-        self.playback.start(TAKE)
-        self.now += 43
-        self.assertEqual(self.playback.start(TAKE, "light")["position_s"], 40.0)
+        self.play()
+        self.now += playback.LEAD_IN_S + 40
+        self.assertEqual(self.play(quality="light")["position_s"], 40.0)
         self.playback.watch("cam1", b"an offer")
         self.assertIn("cam1.mp4", next(iter(self.relay.paths.values())))
-        self.assertEqual(self.playback.start(TAKE, "light")["cameras"], 3)     # only finished copies count
+        self.assertEqual((self.playback.status()["cameras"], self.changes), (4, 1))        # only finished copies count
 
     def test_the_drive(self):
-        self.playback.start(TAKE)
+        self.play()
         self.now += playback.LEASE_EVERY_S
         self.playback.cameras()
         self.assertEqual(self.leases, 1)
@@ -119,16 +149,151 @@ class PlaybackTest(unittest.TestCase):
         self.now += playback.DRIVE_GONE_S
         self.assertIsNone(self.playback.cameras())
         with self.assertRaises(playback.PlaybackError):
-            self.playback.start(TAKE)
-        self.assertEqual(self.playback.start(TAKE, "light")["quality"], "light")
+            self.play()
+        self.assertEqual(self.play(quality="light")["quality"], "light")       # it was read once, so the hub knows it
         with self.assertRaises(playback.PlaybackError):
-            self.playback.start("20260101-000000", "light")
+            self.play("20260101-000000", "light")
 
     def test_small_pictures_come_from_the_light_copy(self):
-        self.playback.start(TAKE)
+        self.play()
         self.now += playback.LEAD_IN_S + 5
-        self.assertEqual(self.playback.still("cam1")[3:], ["5.000", "-i", os.path.join(self.light, TAKE, "cam1.mp4")])
-        self.assertEqual(self.playback.still("phone-aaaa")[3], "30.000")       # before it joined: its first picture
+        self.assertEqual(self.playback.still("cam2")[3:], ["5.000", "-i", os.path.join(self.light, TAKE, "cam2.mp4")])
+        self.assertEqual(self.playback.still("phone-aaaa")[3], "8.400")        # 3.4 s further into its own file
+        self.assertEqual(self.playback.still("phone-bbbb")[3], "0.000")        # before it joined: its first picture
+
+
+class FakeSound:
+    def __init__(self):
+        self.made, self.kept = [], None
+
+    def choices(self, take):
+        return [{"id": "track-1", "name": "Track 1"}, {"id": "mic", "name": "hub mic"}]
+
+    def make(self, prepared, wanted=None):
+        self.made.append((prepared["take"], wanted))
+
+    def keep(self, takes):
+        self.kept = takes
+
+
+class FakePlayback:
+    """Takes of 100 s that start at once."""
+
+    def __init__(self, clock):
+        self.clock, self.now_playing, self.broken, self.played = clock, None, set(), []
+
+    def prepare(self, take, quality):
+        if take in self.broken:
+            raise playback.PlaybackError("this take isn't on the drive")
+        return {"take": take, "quality": quality}
+
+    def play(self, prepared):
+        self.now_playing = dict(prepared, since=self.clock())
+        self.played.append(prepared["take"])
+
+    def stop(self):
+        self.now_playing = None
+
+    def rounds(self):
+        return self.now_playing and int((self.clock() - self.now_playing["since"]) // 100)
+
+    def status(self):
+        return self.now_playing and {"take": self.now_playing["take"], "length_s": 100,
+                                     "position_s": (self.clock() - self.now_playing["since"]) % 100}
+
+
+class PlaylistTest(unittest.TestCase):
+    def setUp(self):
+        self.now, self.free = 0.0, True
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder)
+        self.path = os.path.join(folder, "playlist.json")
+        self.playback, self.sound = FakePlayback(lambda: self.now), FakeSound()
+        self.list = self.new()
+
+    def new(self):
+        return playlist.Playlist(self.path, self.playback, self.sound, allowed=lambda: self.free, spawn=lambda work: work())
+
+    def go(self, seconds):
+        for _ in range(int(seconds / 0.25)):
+            self.now += 0.25
+            self.list.tick()
+
+    def add(self, *takes):
+        for take in takes:
+            self.list.change({"add": take})
+
+    def test_the_list_is_kept_and_put_in_order(self):
+        self.add(TAKE, OTHER, OTHER, THIRD)
+        self.list.change({"order": [THIRD, TAKE]})                             # sent before the page knew of OTHER
+        self.list.change({"take": TAKE, "sound": "mic"})
+        self.list.change({"quality": "light"})
+        self.assertEqual(self.list.takes(), [THIRD, TAKE, OTHER])
+        again = self.new()
+        self.assertEqual((again.takes(), again.quality, again.sound_of(TAKE)), ([THIRD, TAKE, OTHER], "light", "mic"))
+        self.assertIsNone(self.playback.status())                              # adding doesn't start anything
+        for bad in ({"add": "../x"}, {"order": [TAKE, TAKE]}, {"take": TAKE, "sound": "x"}, {"play": "20260101-000000"},
+                    {"quality": "best"}, {}):
+            with self.assertRaises(ValueError):
+                self.list.change(bad)
+
+    def test_one_take_after_another_round_and_round(self):
+        self.add(TAKE, OTHER)
+        self.list.change({"play": True})
+        self.go(350)
+        self.assertEqual(self.playback.played, [TAKE, OTHER, TAKE, OTHER])
+        self.assertEqual(self.sound.made[1], (OTHER, None))                    # made before it was needed
+
+    def test_one_alone_loops_by_itself_until_another_is_added(self):
+        self.add(TAKE)
+        self.list.change({"play": True})
+        self.go(330)
+        self.assertEqual(self.playback.played, [TAKE])
+        self.add(OTHER)
+        self.go(60)
+        self.assertEqual(self.playback.played, [TAKE])                         # to the end of this round
+        self.go(15)
+        self.assertEqual(self.playback.played, [TAKE, OTHER])
+
+    def test_a_new_order_shortly_before_the_end(self):
+        self.add(TAKE, OTHER, THIRD)
+        self.list.change({"play": True})
+        self.go(90)
+        self.list.change({"order": [TAKE, THIRD, OTHER]})
+        self.go(20)
+        self.assertEqual(self.playback.played, [TAKE, THIRD])
+
+    def test_removing_the_one_that_plays(self):
+        self.add(TAKE, OTHER)
+        self.list.change({"play": TAKE})
+        self.list.change({"remove": TAKE})
+        self.assertEqual((self.playback.played, self.sound.kept), ([TAKE, OTHER], [OTHER]))
+        self.list.change({"remove": OTHER})
+        self.assertIsNone(self.playback.status())
+
+    def test_a_take_that_cant_be_played_is_passed_over(self):
+        self.add(TAKE, OTHER, THIRD)
+        self.playback.broken = {OTHER}
+        self.list.change({"play": True})
+        self.go(110)
+        self.assertEqual((self.playback.played, self.list.message["take"]), ([TAKE, THIRD], OTHER))
+        self.playback.broken = {TAKE, OTHER}
+        self.go(200)
+        self.assertEqual(self.playback.played, [TAKE, THIRD])                  # none of the others: it goes round again
+        self.playback.broken = set()
+        self.go(100)
+        self.assertEqual(self.playback.played, [TAKE, THIRD, TAKE])
+
+    def test_rec_and_live_come_first(self):
+        self.add(TAKE, OTHER)
+        self.list.change({"play": True})
+        self.go(90)
+        self.playback.stop()                                                   # REC
+        self.free = False
+        self.go(50)
+        self.assertEqual(self.playback.played, [TAKE])
+        with self.assertRaises(playback.PlaybackError):
+            self.list.change({"play": True})
 
 
 class OnTheHubTest(unittest.TestCase):
@@ -141,7 +306,11 @@ class OnTheHubTest(unittest.TestCase):
         self.rig = FakeRig(cfg["nodes"])
         self.hub = hubd.Hub(cfg, nodes=self.rig, sleep=lambda s: None, mic=WorkingMic())
         self.hub.relay = self.hub.playback.relay = FakeRelay()
-        self.hub.playback.probe = lambda path: (0.0, 100.0)
+        self.hub.playback.first_keyframe = lambda path, begin_s: 0.0
+        self.hub.playback.read_times = lambda take: TIMES
+        self.hub.spawn = lambda work, *given: work(*given)
+        self.hub.playlist.add(TAKE)
+        self.hub.playlist.change({"quality": "light"})
         folder = os.path.join(cfg["state_dir"], "proxies", TAKE)
         os.makedirs(folder)
         for camera in ("cam1", "cam2"):
@@ -150,7 +319,9 @@ class OnTheHubTest(unittest.TestCase):
 
     def test_the_show_gets_the_takes_cameras_until_rec_or_live(self):
         for action in (self.hub.rec, lambda: self.hub.live(True)):
-            self.hub.play(TAKE, "light")
+            self.hub.playlist.play(True)
+            started_at = self.hub.playback.now_playing["started_at"]
+            self.hub.playback.now_playing["started_at"] = started_at - playback.DARK_S
             self.assertEqual([(c["id"], c["on_air"]) for c in self.hub.show_cameras()], [("cam1", True), ("cam2", True)])
             self.assertFalse(any(c["on_air"] for c in self.hub.live_cameras()))          # the monitor's map says how it is
             self.assertEqual(self.hub.show.lead(), playback.LEAD_S["light"])
@@ -158,62 +329,118 @@ class OnTheHubTest(unittest.TestCase):
             self.assertIn("it's playing on the screens: stop it first", self.hub.delete_blockers(TAKE))
             action()
             self.assertIsNone(self.hub.playback.status())
-            with self.assertRaises(hubd.Refused):
-                self.hub.play(TAKE, "light")
+            with self.assertRaises(playback.PlaybackError):
+                self.hub.playlist.play(True)
             self.hub.stop_everything()
-
-    def test_a_take_that_isnt_there(self):
-        with self.assertRaises(hubd.Refused):
-            self.hub.play("20260101-000000", "light")
 
 
 @unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
 class FeedTest(unittest.TestCase):
-    """A file that starts 5 s into the take, as a phone's does that joined late."""
+    """A phone's file, 20 s with a keyframe every second, in a take that begins 3.4 s into it."""
+    ODD = 0.027711                      # as in a real one: its frames aren't at round times
 
     @classmethod
     def setUpClass(cls):
         cls.folder = tempfile.mkdtemp()
         cls.file = os.path.join(cls.folder, "phone-aaaa.mov")
-        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=160x90:rate=30:duration=8", "-c:v",
-                        "libx264", "-g", "60", "-keyint_min", "60", "-sc_threshold", "0", "-bf", "0", "-pix_fmt", "yuv420p",
-                        "-output_ts_offset", "5", "-movie_timescale", "90000", cls.file], check=True)
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=160x90:rate=30:duration=20", "-c:v",
+                        "libx264", "-g", "30", "-keyint_min", "30", "-sc_threshold", "0", "-bf", "0", "-pix_fmt", "yuv420p",
+                        "-output_ts_offset", str(cls.ODD), "-movie_timescale", "90000", cls.file], check=True)
 
     @classmethod
     def tearDownClass(cls):
         shutil.rmtree(cls.folder)
 
-    def test_when_it_starts_and_ends(self):
-        start, end = playback.probe_file(self.file)
-        self.assertAlmostEqual(start, 5, delta=0.05)
-        self.assertAlmostEqual(end, 13, delta=0.1)
-        self.assertIsNone(playback.probe_file(__file__))
+    def test_where_its_loop_begins(self):
+        self.assertAlmostEqual(playback_feed.first_keyframe(self.file, 3.4), 4 + self.ODD, delta=0.01)
+        self.assertAlmostEqual(playback_feed.first_keyframe(self.file, 4.05), 4 + self.ODD, delta=0.01)       # to the frame is enough
+        self.assertAlmostEqual(playback_feed.first_keyframe(self.file, 0.0), self.ODD, delta=0.001)
+        self.assertIsNone(playback_feed.first_keyframe(__file__, 0.0))
 
     def test_it_starts_at_the_next_keyframe(self):
-        times = playback_feed.keyframes(self.file, 7.5)
-        at = playback_feed.next_keyframe(times, 7.5)
-        self.assertAlmostEqual(at, 9, delta=0.05)
-        self.assertAlmostEqual(playback_feed.next_keyframe(playback_feed.keyframes(self.file, -3), -3), 5, delta=0.05)
-        self.assertIsNone(playback_feed.next_keyframe(times, 99))
-
-    def test_near_the_end_it_starts_with_the_next_round(self):
-        for since, wanted in ((7.5, (9, 9)), (12 * 4 + 5.5, (7, 12 * 4 + 7)), (12 * 4 + 11.5, (5, 12 * 5 + 5))):
-            at, shown = playback_feed.where_to_start(self.file, since, 12)
-            self.assertAlmostEqual(at, wanted[0], delta=0.05)
-            self.assertAlmostEqual(shown, wanted[1], delta=0.05)
+        for since, wanted in ((-3, (4, 0)), (2.5, (7, 3)), (12 * 4 + 5.5, (10, 12 * 4 + 6)), (12 * 4 + 11.5, (4, 12 * 5))):
+            at, shown = playback_feed.where_to_start(self.file, since, 4 + self.ODD, 12)
+            self.assertAlmostEqual(at, wanted[0] + self.ODD, delta=0.01)
+            self.assertAlmostEqual(shown, wanted[1], delta=0.01)
 
     def test_it_loops_without_a_break(self):
-        command = playback_feed.ffmpeg_command("-")
-        command = [part for part in command[:command.index("-c")] if part != "-re"] + ["-c", "copy", "-f", "framecrc", "-"]
+        command = playback_feed.ffmpeg_command("-", "-")
+        command = command[:command.index("-readrate")] + command[command.index("-protocol_whitelist"):command.index("wav") - 1]
         with mock.patch.object(playback_feed, "LOOPS_FOR_S", 2 * 12):
-            rounds = playback_feed.loop_list(self.file, 9.0, 12)
-        sent = subprocess.run(command, input=rounds, capture_output=True, text=True, check=True).stdout
+            rounds = playback_feed.loop_list(self.file, 7 + self.ODD, 4 + self.ODD, 12)
+        sent = subprocess.run(command + ["-c", "copy", "-f", "framecrc", "-"], input=rounds, capture_output=True, text=True,
+                              check=True).stdout
         tick = float(next(line for line in sent.splitlines() if line.startswith("#tb 0")).split("/")[1])
         times = [int(line.split(",")[2]) / tick for line in sent.splitlines() if not line.startswith("#")]
-        steps = [round(after - before, 2) for before, after in zip(times, times[1:])]
-        self.assertAlmostEqual(times[90] - times[0], 3 + 5, delta=0.05)        # this file has no picture for its first 5 s
-        self.assertAlmostEqual(times[90 + 210] - times[90], 12, delta=0.05)    # every round is as long as it was told
-        self.assertEqual(sorted(steps)[-2:], [5.03, 5.03])
+        self.assertAlmostEqual(times[0], 0, delta=0.01)
+        self.assertAlmostEqual(times[-1], 9 + 24, delta=0.05)
+        self.assertEqual(len(times), 33 * 30)
+        self.assertLess(max(after - before for before, after in zip(times, times[1:])), 0.05)
+
+    def test_the_signal_comes_when_it_should(self):
+        at = time.time() + 0.4
+        with os.fdopen(playback_feed.signal_at(at), "rb") as waiting:
+            self.assertEqual(waiting.read(), playback_feed.SIGNAL)
+        os.wait()
+        self.assertAlmostEqual(time.time(), at, delta=0.05)
+
+
+@unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
+class SoundTest(unittest.TestCase):
+    """A mix with one loud click 2 s into it."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.root)
+        self.mix = os.path.join(self.root, "a 'mix'.wav")
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "aevalsrc='between(t,2,2.01)':d=6:s=44100",
+                        self.mix], check=True)
+        self.start_ns, self.logged = 0, []
+        self.songs = [{"id": "track-1", "name": "Track 1", "versions": [{"complete": True}]},
+                      {"id": "track-2", "name": "Track 2", "versions": [{"complete": True, "source": "hub mic"}]}]
+        self.folder = os.path.join(self.root, "playback")
+        self.sound = playback_sound.Sound(self.folder, lambda take: self.songs, self.mix_of,
+                                          lambda take: os.path.join(self.root, "scratch"), self.logged.append)
+
+    def mix_of(self, take, song):
+        if song != "track-1":
+            raise ValueError("no audio")
+        return self.mix, self.start_ns
+
+    def test_a_take_that_came_with_the_drive_has_no_sound(self):
+        def unknown(take):
+            raise ValueError("no such take")
+        self.sound.songs_of = unknown
+        self.assertEqual(self.sound.choices(OTHER), [])
+        self.sound.make({"take": OTHER, "begin_ns": 0, "length_s": 5.0})
+        self.assertIsNone(self.sound.url(OTHER))
+
+    def click(self, begin_s, length_s=5.0):
+        """The second of the take the click is at, None without one."""
+        self.sound.make({"take": TAKE, "begin_ns": int(begin_s * S), "length_s": length_s})
+        with open(self.sound.path(self.sound.url(TAKE).rsplit("/", 1)[1]), "rb") as f:
+            samples = array.array("h", f.read())
+        self.assertEqual(len(samples), round(length_s * playback_sound.RATE) * 2)
+        loud = next((number for number, value in enumerate(samples) if abs(value) > 8000), None)
+        return loud if loud is None else loud / 2 / playback_sound.RATE
+
+    def test_the_mix_is_where_it_is_in_the_edit(self):
+        self.start_ns = 100 * S
+        self.assertAlmostEqual(self.click(99.25), 2.75, delta=0.002)
+        self.assertAlmostEqual(self.click(101.5), 0.5, delta=0.002)
+        self.assertIsNone(self.click(103))
+        self.assertEqual(len(os.listdir(self.folder)), 1)                      # one file for each take
+        self.sound.keep([OTHER])
+        self.assertEqual((os.listdir(self.folder), self.sound.url(TAKE)), ([], None))
+
+    def test_the_choices(self):
+        self.assertEqual(self.sound.choices(TAKE), [{"id": "track-1", "name": "Track 1"}])
+        os.makedirs(os.path.join(self.root, "scratch"))
+        open(os.path.join(self.root, "scratch", "scratch.wav"), "w").close()
+        self.assertEqual([choice["id"] for choice in self.sound.choices(TAKE)], ["track-1", "mic"])
+        self.sound.make({"take": TAKE, "begin_ns": 0, "length_s": 5.0}, "mic")
+        self.assertEqual((self.sound.url(TAKE), len(self.logged)), (None, 1))  # it can't be read: silence
+        self.assertIsNone(self.sound.path("../songs.json"))
 
 
 if __name__ == "__main__":

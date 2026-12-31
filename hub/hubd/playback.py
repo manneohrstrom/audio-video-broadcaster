@@ -3,12 +3,17 @@
 The take's cameras take the place of the live ones: the show cuts between them, fixes a feed to
 one and applies the look, without knowing the difference. Nothing is decoded or encoded: the
 recordings are H.264 that a browser can show, so the hub only reads the files and sends them on.
-There is no sound, as in LIVE. A take loops without a break until it is stopped (user, 2026-12-31).
+A take loops without a break until it is stopped, or gives way to the next one of the playlist
+(playlist.py; user, 2026-12-31).
+
+The cameras' files don't begin together: a phone starts up to a few seconds before the Pis.
+take.json says when each one did, on the hub's clock. The take is played from the moment they were
+all recording to the moment the first of them stopped, and second 0 is the same moment for all.
 
 Every camera has a path of its own on the hub's MediaMTX, which starts playback_feed.py when the
-first screen asks for it and ends it a few seconds after the last one leaves. All of them follow
-one clock: they start at zero_at and loop after the same length, so they are all at the same
-moment of the take, however often it has gone round.
+first screen asks for it and ends it a few seconds after the last one leaves. All of them, and the
+sound (playback_sound.py), follow one clock: they start at zero_at and loop after the same length,
+so they are at the same moment of the take, however often it has gone round.
 
 "Full" plays the recordings on the STUDIO drive (about 16 Mbit/s for each screen), "light" the
 editor's 540p copies on the hub's SD card (about 2 Mbit/s, and no drive needed).
@@ -16,21 +21,27 @@ editor's 540p copies on the hub's SD card (about 2 Mbit/s, and no drive needed).
 REC and LIVE stop it at once (hubd.py). Standard library only.
 """
 import concurrent.futures
+import json
 import os
 import re
 import shlex
-import subprocess
 import sys
 import threading
 import time
 
+import playback_feed
+
 FEEDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "playback_feed.py")
 CAMERA_FILE = re.compile(r"^((?:cam\d+|phone-[a-z0-9]{4,8})(?:-part\d+)?)\.(mov|mp4)$")
 PATHS = "take-"                 # what the names of its MediaMTX paths begin with
-LEAD_IN_S = 3.0                 # the screens connect before the take's first picture
-TOGETHER_S = 10.0               # cameras that stop within this of the last one count as recorded to the end
-AT_ONCE_S = 1.0                 # and one that starts within this, as there from the beginning
+DARK_S = 1.5                    # before a take: the last one's picture fades to the logo
+LEAD_IN_S = 5.0                 # that included, the screens connect before the take's first picture
+TOGETHER_S = 10.0               # cameras that start (stop) within this of the first (last) one belong together
+SHORTEST_S = 1.0
 TAIL_S = 4.0                    # a camera that left the take half way isn't cut to in its last seconds
+FRAME_S = 1 / 30
+NS_PER_SECOND = 1_000_000_000
+TIMES_FILE = "playback.json"    # beside the light copies: when each camera recorded, for when the drive is out
 # How long before a change a screen connects: a picture can only start at a keyframe, 2 s apart in
 # the Pis' recordings and 0.5 s in the light copies.
 LEAD_S = {"full": 3.5, "light": 2.0}
@@ -46,38 +57,61 @@ class PlaybackError(ValueError):
 class Playback:
     """Which take is playing, and where in it."""
 
-    def __init__(self, relay, take_folder, proxies_dir, wait_for_drive, drive_mounted, touch_lease,
-                 clock=time.time, probe=None):
-        """relay: relay.Relay, for the paths. The rest: hubd's, for the files and the drive."""
-        self.relay, self.take_folder, self.proxies_dir = relay, take_folder, proxies_dir
+    def __init__(self, relay, take_folder, proxies_dir, read_times, wait_for_drive, drive_mounted, touch_lease,
+                 sound=None, started=lambda: None, clock=time.time, first_keyframe=None):
+        """relay: relay.Relay, for the paths. sound: playback_sound.Sound. started(): another take is on.
+
+        read_times(take): {camera: [its file's second 0, its first frame, its last]} on the hub's
+        clock, in ns, from the drive. The rest: hubd's, for the files and the drive.
+        """
+        self.relay, self.take_folder, self.proxies_dir, self.read_times = relay, take_folder, proxies_dir, read_times
         self.wait_for_drive, self.drive_mounted, self.touch_lease = wait_for_drive, drive_mounted, touch_lease
-        self.clock, self.probe = clock, probe or probe_file
-        self.starting = threading.Lock()
+        self.sound, self.started, self.clock = sound, started, clock
+        self.first_keyframe = first_keyframe or playback_feed.first_keyframe
         self.lock = threading.RLock()
-        self.now_playing = None         # {"take", "quality", "files": {camera: {"path", "start_s", "end_s"}}, "length_s", "started_at"}
+        self.now_playing = None         # what prepare() gives, plus "started_at"
         self.leased_at = self.drive_seen_at = 0.0
 
     # -- start and stop
 
-    def start(self, take_id, quality="full"):
+    def prepare(self, take_id, quality="full"):
+        """Everything needed to play this take, for play(); PlaybackError when it can't be. Takes a second or two."""
+        if quality not in LEAD_S:
+            raise PlaybackError("bad quality")
+        found, missing = self.find_files(take_id, quality)
+        times = {camera: spans for camera, spans in self.camera_times(take_id, quality).items() if camera in found}
+        if not times:
+            raise PlaybackError(missing)
+        begin_ns, end_ns = common_span([spans[1] for spans in times.values()], [spans[2] for spans in times.values()])
+
+        def file_of(camera):
+            zero_ns, first_ns, last_ns = times[camera]
+            shift_s = (begin_ns - zero_ns) / NS_PER_SECOND
+            from_s = self.first_keyframe(found[camera], max(0.0, shift_s))
+            return from_s is not None and {
+                "path": found[camera], "shift_s": shift_s, "from_s": from_s,
+                "start_s": max((first_ns - begin_ns) / NS_PER_SECOND, 0.0),
+                "end_s": (last_ns - begin_ns) / NS_PER_SECOND + FRAME_S}
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+            files = {camera: file for camera, file in zip(times, pool.map(file_of, times)) if file}
+        if not files:
+            raise PlaybackError(missing)
+        return {"take": take_id, "quality": quality, "files": files, "begin_ns": begin_ns,
+                "length_s": (end_ns - begin_ns) / NS_PER_SECOND}
+
+    def play(self, prepared):
         """Play this take from its beginning, instead of whatever is playing.
 
         When it's playing already, it goes on from where it is, in this quality.
         """
-        if quality not in LEAD_S:
-            raise PlaybackError("bad quality")
-        with self.starting:
-            files = self.find_files(take_id, quality)
-            length_s = loop_length([file["end_s"] for file in files.values()])
-            with self.lock:
-                now = self.clock()
-                same = self.now_playing and self.now_playing["take"] == take_id
-                started_at = self.now_playing["started_at"] if same else now
-                self.stop()
-                self.leased_at = self.drive_seen_at = now
-                self.now_playing = {"take": take_id, "quality": quality, "files": files, "length_s": length_s,
-                                    "started_at": started_at}
-        return self.status()
+        with self.lock:
+            now, before = self.clock(), self.now_playing
+            same = before and before["take"] == prepared["take"]
+            self.stop()
+            self.leased_at = self.drive_seen_at = now
+            self.now_playing = dict(prepared, started_at=before["started_at"] if same else now)
+        if not same:
+            self.started()
 
     def stop(self):
         """Stop playing. Fine when nothing is."""
@@ -87,7 +121,7 @@ class Playback:
                 self.forget_paths()
 
     def find_files(self, take_id, quality):
-        """{camera: its file and when it starts and ends in the take}; PlaybackError without any."""
+        """({camera: its file}, what to say when none can be played); PlaybackError without the drive."""
         if quality == "light":
             folder, missing = os.path.join(self.proxies_dir, take_id), "this take has no light copies yet"
         else:
@@ -98,14 +132,28 @@ class Playback:
             names = sorted(os.listdir(folder))
         except OSError:
             names = []
-        found = {match.group(1): os.path.join(folder, match.group(0)) for match in map(CAMERA_FILE.match, names) if match}
-        with concurrent.futures.ThreadPoolExecutor(4) as pool:
-            spans = list(pool.map(self.probe, found.values()))
-        files = {camera: {"path": path, "start_s": span[0], "end_s": span[1]}
-                 for (camera, path), span in zip(found.items(), spans) if span}
-        if not files:
-            raise PlaybackError(missing)
-        return files
+        return {match.group(1): os.path.join(folder, match.group(0))
+                for match in map(CAMERA_FILE.match, names) if match}, missing
+
+    def camera_times(self, take_id, quality):
+        """read_times, kept beside the light copies so that those can play without the drive."""
+        folder = os.path.join(self.proxies_dir, take_id)
+        kept = os.path.join(folder, TIMES_FILE)
+        if quality == "light":
+            try:
+                with open(kept) as f:
+                    return json.load(f)
+            except (OSError, ValueError):
+                pass
+        try:
+            times = self.read_times(take_id)
+        except ValueError as error:
+            raise PlaybackError(str(error)) from None
+        if os.path.isdir(folder):
+            with open(kept + ".tmp", "w") as f:
+                json.dump(times, f)
+            os.replace(kept + ".tmp", kept)
+        return times
 
     # -- where it is
 
@@ -113,6 +161,13 @@ class Playback:
         """Seconds into the take; below 0 in the lead-in, before the first round. Call with something playing."""
         since = self.clock() - self.zero_at()
         return since % self.now_playing["length_s"] if since >= 0 else since
+
+    def rounds(self):
+        """How many times it has played to the end; None when nothing plays."""
+        with self.lock:
+            if not self.now_playing:
+                return None
+            return max(0, int((self.clock() - self.zero_at()) // self.now_playing["length_s"]))
 
     def zero_at(self):
         """When the first round's second 0 was, or will be."""
@@ -128,6 +183,13 @@ class Playback:
                     "position_s": round(max(self.position(), 0.0), 1),
                     "cameras": len(playing["files"])}
 
+    def sound_now(self):
+        """For the screens that play it: {"url", "zero_at", "length_s"}; None without any, or while it's made."""
+        with self.lock:
+            playing = self.now_playing
+            url = playing and self.sound and self.sound.url(playing["take"])
+            return {"url": url, "zero_at": self.zero_at(), "length_s": playing["length_s"]} if url else None
+
     def lead(self):
         """How long before a change a screen has to connect; None when nothing plays."""
         with self.lock:
@@ -142,7 +204,8 @@ class Playback:
             if not self.now_playing or not self.drive_is_there():
                 return None
             at, length_s = self.position(), self.now_playing["length_s"]
-            return [{"id": camera, "starting": False, "on_air": has_picture(file, at, length_s)}
+            dark = at < DARK_S - LEAD_IN_S
+            return [{"id": camera, "starting": False, "on_air": not dark and has_picture(file, at, length_s)}
                     for camera, file in self.now_playing["files"].items()]
 
     def drive_is_there(self):
@@ -172,8 +235,10 @@ class Playback:
             if not file:
                 raise ValueError("unknown camera")
             path = self.path_name(camera)
-            self.relay.start_on_demand(path, shlex.join([sys.executable, FEEDER, file["path"], "%.3f" % self.zero_at(),
-                                                         "%.3f" % self.now_playing["length_s"]]))
+            shown_at = self.zero_at() + file["from_s"] - file["shift_s"]
+            self.relay.start_on_demand(path, shlex.join([
+                sys.executable, FEEDER, file["path"], "%.4f" % shown_at, "%.4f" % file["from_s"],
+                "%.4f" % self.now_playing["length_s"]]))
         return self.relay.exchange(path + "/whep", offer, WATCH_TIMEOUT_S, camera)
 
     def received(self, camera):
@@ -196,29 +261,23 @@ class Playback:
             if not file:
                 return None
             light = os.path.join(self.proxies_dir, self.now_playing["take"], camera + ".mp4")
-            at = min(max(self.position(), file["start_s"]), file["end_s"] - 1)
-            return ["-seek_timestamp", "1", "-ss", "%.3f" % at, "-i", light if os.path.isfile(light) else file["path"]]
+            at = min(max(self.position(), file["start_s"]), file["end_s"] - 1) + file["shift_s"]
+            path = light if os.path.isfile(light) else file["path"]
+            return ["-seek_timestamp", "1", "-ss", "%.3f" % max(at, 0.0), "-i", path]
 
 
-def loop_length(ends):
-    """How long one round is: until the first camera stops of those that were recorded to the end."""
-    return min(end for end in ends if end >= max(ends) - TOGETHER_S)
+def common_span(firsts, lasts):
+    """(begin, end) of what is played, in ns: from when all were recording until the first one stopped.
+
+    A camera that joined much later or left much earlier doesn't count: it's off air for the rest.
+    """
+    together = TOGETHER_S * NS_PER_SECOND
+    begin = max(first for first in firsts if first <= min(firsts) + together)
+    end = min(last for last in lasts if last >= max(lasts) - together) + int(FRAME_S * NS_PER_SECOND)
+    return (begin, end) if end - begin >= SHORTEST_S * NS_PER_SECOND else (min(firsts), max(lasts))
 
 
 def has_picture(file, at, length_s):
     """Has this camera a picture at this moment of the take, and for a while after it?"""
-    started = file["start_s"] <= AT_ONCE_S or at >= file["start_s"]
-    return started and (file["end_s"] >= length_s or at < file["end_s"] - TAIL_S)
-
-
-def probe_file(path, ffprobe="ffprobe"):
-    """(start, end) of the file's video in the take, in seconds; None when it can't be read."""
-    try:
-        done = subprocess.run([ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries",
-                               "stream=start_time,duration", "-of", "default=nw=1", path],
-                              capture_output=True, text=True, timeout=20)
-        found = dict(line.split("=", 1) for line in done.stdout.split())
-        start = float(found["start_time"])
-        return start, start + float(found["duration"])
-    except (OSError, subprocess.TimeoutExpired, KeyError, ValueError):
-        return None
+    return (file["start_s"] == 0 or at >= file["start_s"]) and (file["end_s"] >= length_s - FRAME_S
+                                                               or at < file["end_s"] - TAIL_S)

@@ -14,7 +14,7 @@ import { Chip } from "shared/chip.js";
 import { Download, DriveChip, ListenKey } from "./Chip.js";
 import { SongHistory } from "./SongHistory.js";
 import { TakeMoment } from "./TakeMoment.js";
-import { newSong, playOnScreens, renameSong, stopPlaying } from "../api.js";
+import { changePlaylist, newSong, renameSong } from "../api.js";
 import { clockAhead, fmtBytes, fmtDur, fmtEta, takeStart } from "../format.js";
 import { STEPS, PREP_STEPS, camerasOf, allCamerasOf, isPhone, notIngested, labelOf, prepOf, prepUnfinished, readyForEdits } from "../takes.js";
 import { EditableName, takeName } from "../names.js";
@@ -161,26 +161,21 @@ function Problems({ recorded }) {
     ? html`<p class="note bad">⚠ ${recorded.problems.join(" · ")}</p>` : null;
 }
 
-/** The round key beside a take's name: plays the take on the screens in the room, as if it were
- *  LIVE, and stops it again (it's lit while the take plays). Without the drive: its light copies. */
-function OnScreensKey({ id, driveOk, light, rigFree, playing, say, go, refreshStatus }) {
-  const possible = playing || (rigFree && (driveOk || light));
+/** The round key beside a take's name: puts the take in the playlist for the screens in the room (the
+ *  show view has the list), and takes it out again. Lit while it's in it. */
+function PlaylistKey({ id, playlist, say, refreshStatus }) {
+  const listed = playlist.includes(id);
   const press = async () => {
     try {
-      if (playing) await stopPlaying();
-      else {
-        await playOnScreens(id, driveOk ? "full" : "light");
-        go("show");
-      }
+      await changePlaylist(listed ? { remove: id } : { add: id });
     } catch (error) {
-      say(`Can't ${playing ? "stop it" : "play it on the screens"}: ${error.message}`, true);
+      say(`Can't change the playlist: ${error.message}`, true);
     }
     refreshStatus();
   };
-  const what = playing ? "Playing on the screens: press to stop" : !rigFree ? "Not while recording or live"
-    : possible ? "Play this take on the screens in the room" : "STUDIO drive not in the hub";
-  return html`<button class=${"round-key on-screens" + (playing ? " lit" : "")} disabled=${!possible} onClick=${press}
-    title=${what} aria-label=${what} aria-pressed=${String(playing)}><${Icon} name="projector" size=${20} /></button>`;
+  const what = listed ? "In the playlist for the screens: press to take it out" : "Add this take to the playlist for the screens";
+  return html`<button class=${"round-key in-playlist" + (listed ? " lit" : "")} onClick=${press}
+    title=${what} aria-label=${what} aria-pressed=${String(listed)}><${Icon} name="projector" size=${20} /></button>`;
 }
 
 /** A take that's still only on the cameras: what was done in the session, at a glance. */
@@ -255,8 +250,7 @@ function TakeCard({ id, take, paused, driveOk, names, quiet, ...rest }) {
       <${TakeMoment} id=${id} cameras=${withPreview} quiet=${quiet} />
       <header><${TakeTitle} id=${id} names=${names} say=${rest.say} led=${led} meaning=${meaning}
                  facts=${[takeStart(id), length ? fmtDur(length) + " of video" : "", size]} />${state}
-        ${playable.length > 0 && html`<${OnScreensKey} id=${id} driveOk=${driveOk && !take.drive_absent} light=${withPreview.length > 0} rigFree=${rest.rigFree}
-            playing=${rest.playingTake === id} say=${rest.say} go=${rest.go} refreshStatus=${rest.refreshStatus} />`}</header>
+        ${playable.length > 0 && html`<${PlaylistKey} id=${id} playlist=${rest.playlist} say=${rest.say} refreshStatus=${rest.refreshStatus} />`}</header>
       ${allDone
         ? html`<p class="note">${cameras.map(([c, v], i) => html`${i ? " · " : ""}${label(c)}: ${v.frames_out != null ? v.frames_out + " frames" : "done"}${v.repeated > 0 ? ` (${v.repeated} repeated)` : v.repeated < 0 ? ` (${-v.repeated} skipped to fit 30 fps)` : ""}${v.dropped ? `, ${v.dropped} dropped on camera` : ""}<${RoughNote} camera=${v} />`)}</p>`
         : cameras.map(([c, v]) => html`
@@ -277,7 +271,7 @@ function TakeCard({ id, take, paused, driveOk, names, quiet, ...rest }) {
     </article>`;
 }
 
-export function Archive({ ingest, status: rig, act, say, refreshIngest, refreshStatus, openDialog, go }) {
+export function Archive({ ingest, status: rig, act, say, refreshIngest, refreshStatus, openDialog }) {
   if (!ingest) return html`<p class="empty">Rewinding the tapes…</p>`;
   const status = ingest.status || "–";
   const paused = /^paused/.test(status);
@@ -289,7 +283,7 @@ export function Archive({ ingest, status: rig, act, say, refreshIngest, refreshS
   const driveOk = !/^no .* drive|needs repair/.test(status) && ingest.drive !== "ejected";
   const driveView = ingest.drive_view || {};
   const shared = { say, refresh: refreshIngest, openDialog, names: rig && rig.names, quiet: !!rig && rig.state === "idle" && !rig.live && !rig.playback,
-                   rigFree: !!rig && rig.state === "idle" && !rig.live, playingTake: rig && rig.playback && rig.playback.take, go, refreshStatus, activity: { ...ingest.activity, audioError: ingest.audio_error } };
+                   playlist: rig && rig.playlist ? rig.playlist.items.map(item => item.take) : [], refreshStatus, activity: { ...ingest.activity, audioError: ingest.audio_error } };
   return html`
     <section class="archive" aria-label="Archive">
       <div class="archive-bar">

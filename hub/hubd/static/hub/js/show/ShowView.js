@@ -1,6 +1,6 @@
 // The show view: what the screens in the room show (/screen, on other computers). Five feeds, and
 // for the one chosen a button for each camera and how it changes; which screen is on which feed; the
-// look; and the take that plays instead of LIVE. Mostly used on a phone. The hub runs the show
+// look; and the playlist: takes that play instead of LIVE. Mostly used on a phone. The hub runs the show
 // (hub/hubd/show.py), so nothing changes when this view is closed.
 import { useEffect, useReducer, useState } from "preact/hooks";
 import { html } from "shared/html.js";
@@ -8,7 +8,7 @@ import { ShowStore } from "./show-store.js";
 import { CameraButton } from "./CameraButton.js";
 import { Feeds } from "./Feeds.js";
 import { LookControls } from "./LookControls.js";
-import { Playing } from "./Playing.js";
+import { Playlist } from "./Playlist.js";
 import { Screens } from "./Screens.js";
 
 export function ShowView({ go, say, unsay, status, refreshStatus }) {
@@ -41,13 +41,13 @@ export function ShowView({ go, say, unsay, status, refreshStatus }) {
       <div class="show-cameras">
         <${Feeds} store=${store} />
         ${!state.cameras.length && html`<p class="empty">${status && status.playback ? "The take is about to start…"
-          : html`Nothing is on air. Press live on the <button class="link" onClick=${() => go("deck")}>deck</button>, or play a take from the <button class="link" onClick=${() => go("archive")}>archive</button>, and the cameras appear here.`}</p>`}
+          : html`Nothing is on air. Press live on the <button class="link" onClick=${() => go("deck")}>deck</button>, or play the playlist, and the cameras appear here.`}</p>`}
         <div class="show-buttons">
           ${state.cameras.map((camera, index) => html`<${CameraButton} key=${camera.id} store=${store} camera=${camera} number=${index + 1} />`)}
         </div>
       </div>
       <div class="show-controls">
-        ${status && status.playback && html`<${Playing} playback=${status.playback} names=${status.names} say=${say} refreshStatus=${refreshStatus} />`}
+        ${status && status.playlist && html`<${Playlist} status=${status} say=${say} go=${go} refreshStatus=${refreshStatus} />`}
         <div class="show-keys">
           <button class=${"key auto" + (state.auto ? " lit" : "")} aria-pressed=${String(state.auto)} title=${`Feed ${store.feed} changes camera by itself. Press a camera to fix it to that one`} onClick=${() => store.toggle("auto")}>auto-cut<kbd>A</kbd></button>
           <button class=${"key black" + (state.black ? " lit" : "")} aria-pressed=${String(state.black)} title="Every screen, whatever its feed" onClick=${() => store.toggle("black")}>black<kbd>B</kbd></button>
@@ -73,6 +73,7 @@ function Cutting({ store }) {
       <h2>feed ${store.feed}</h2>
       ${seconds("shortest", "shortest shot")}
       ${seconds("longest", "longest shot")}
+      <label class="show-tick" title="The sound of the takes in the playlist, on this feed's screens. LIVE has none"><input type="checkbox" checked=${state.sound} onChange=${() => store.toggle("sound")} />sound, when a take plays</label>
       <h2>all feeds</h2>
       <div class="segmented" role="group" aria-label="How to change camera">
         ${[[false, "cut"], [true, "dissolve"]].map(([value, label]) => html`

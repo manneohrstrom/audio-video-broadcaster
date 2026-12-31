@@ -26,7 +26,8 @@ Plain Python from Raspberry Pi OS, no framework. Ansible copies the modules by n
 |---|---|
 | `show.py` | The show: five feeds, which screen is on which, and the look |
 | `feed.py` | One feed: the camera it's on, its auto-cut, and its screens' turns |
-| `playback.py`, `playback_feed.py` | A take played on the screens instead of LIVE; one camera's file sent to MediaMTX |
+| `playlist.py` | The takes that play on the screens instead of LIVE, and going on to the next |
+| `playback.py`, `playback_feed.py`, `playback_sound.py` | One take on the screens; one camera's file sent to MediaMTX; its sound |
 | `relay.py` | LIVE's video through the hub's MediaMTX, and the small stills on the show's buttons |
 | `live_record.py` | LIVE saved as a take |
 | `traffic.py` | What each camera sends and each screen gets (the monitor's signal map) |

@@ -28,9 +28,9 @@ export const loadHistory = () => request("GET", "/api/history");
 /** REC, STOP, LIVE on/off, ingest now, eject: a rig action. Resolves with hubd's answer. */
 export const rigAction = (path, body = {}) => request("POST", path, body);
 
-/** Play a take on the screens (hub/hubd/playback.py). quality: "full" (from the drive) or "light" (the 540p copies). */
-export const playOnScreens = (take, quality) => request("POST", "/api/playback", { take, quality });
-export const stopPlaying = () => request("POST", "/api/playback", { stop: true });
+/** The takes that play on the screens (hub/hubd/playlist.py): { add: take }, { remove: take }, { order: [takes] },
+ *  { take, sound }, { quality: "full" or "light" }, { play: take or true }, { stop: true }. */
+export const changePlaylist = change => request("POST", "/api/playlist", change);
 
 /** Name a camera or take ("" goes back to the default). Resolves with every name. */
 export const saveName = (kind, id, name) => request("POST", "/api/names", { kind, id, name });

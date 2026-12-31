@@ -15,4 +15,7 @@ export class HubClock {
 
   /** The hub's time now, or null before its first answer. */
   time(here) { return this.differences.length ? here + Math.max(...this.differences) : null; }
+
+  /** This computer's own clock at that time of the hub's; the other way round. */
+  here(hubTime) { return this.differences.length ? hubTime - Math.max(...this.differences) : null; }
 }

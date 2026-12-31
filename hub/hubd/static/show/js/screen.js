@@ -9,7 +9,8 @@ import { loadLooks, lookToPaint } from "./looks.js";
 import { keepAwake } from "./keep-awake.js";
 import { deviceName, drawsWithoutVideos } from "./device.js";
 import { reportEvery } from "./report.js";
-import { rememberFeed, rememberedFeed } from "./screen-feed.js";
+import { rememberFeed, rememberedFeed, rememberSoundMs, rememberedSoundMs } from "./screen-feed.js";
+import { TakeSound } from "./take-sound.js";
 
 const LOOKS_RETRY_MS = 3000;
 const VIDEOS_OUT = drawsWithoutVideos(navigator.userAgent);      // with a look: the <video>s out of the page (device.js)
@@ -21,11 +22,14 @@ const holder = document.getElementById("videos");
 const painter = new ProgramPainter(/** @type {HTMLCanvasElement} */ (document.getElementById("picture")),
                                    id => cameras.has(id) ? cameras.get(id).video : undefined, { light: VIDEOS_OUT });
 const screenId = Math.random().toString(36).slice(2, 10);
-let feed = rememberedFeed();
+let feed = rememberedFeed(), soundMs = rememberedSoundMs();
 const { clock } = followShow(news => {
   state = news;
   if (news.feed !== feed) rememberFeed(feed = news.feed);
-}, { screen: screenId, device: deviceName(navigator.userAgent), feed: () => feed });
+  if (news.sound_ms !== soundMs) rememberSoundMs(soundMs = news.sound_ms);
+  sound.follow(news.black ? null : news.sound, soundMs / 1000);
+}, { screen: screenId, device: deviceName(navigator.userAgent), feed: () => feed, soundMs: () => soundMs });
+const sound = new TakeSound(clock, silent => document.body.classList.toggle("silent", silent));
 
 function addVideo(stream) {
   const video = Object.assign(document.createElement("video"), { muted: true, autoplay: true, playsInline: true, srcObject: stream });
@@ -110,6 +114,7 @@ reportEvery(2000, screenId, () => ({ camera: painter.blackness < 1 ? painter.sho
                                      streams: [...cameras].map(([id, { stream }]) => ({ id, stats: stream.stats })) }));
 
 document.addEventListener("click", () => {
+  sound.allow();
   if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
 });
 document.addEventListener("fullscreenchange", () => document.body.classList.toggle("filled", !!document.fullscreenElement));

@@ -15,7 +15,8 @@ DISSOLVE_TURN_S = 1.6       # it holds on to both for longer
 TURNS_WITHIN_S = 6.0        # the last screen follows within this, however long the shots
 MOMENTS_TRIED = 12          # looking for a moment when no other feed changes
 
-SETTINGS = {"auto": True, "camera": None, "shortest": 8, "longest": 20, "left_out": []}
+SETTINGS = {"auto": True, "camera": None, "shortest": 8, "longest": 20, "left_out": [],
+            "sound": False}      # of a take that plays; LIVE has none
 
 
 class Feed:

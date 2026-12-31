@@ -35,6 +35,8 @@ import names  # noqa: E402
 import notify  # noqa: E402
 import phones  # noqa: E402
 import playback  # noqa: E402
+import playback_sound  # noqa: E402
+import playlist  # noqa: E402
 import relay  # noqa: E402
 import request_guard  # noqa: E402
 import sharpness  # noqa: E402
@@ -44,7 +46,7 @@ import traffic  # noqa: E402
 import editor_projects  # noqa: E402
 import health_history  # noqa: E402
 
-VERSION = "0.99.0"
+VERSION = "0.100.0"
 LOOK_TABLE_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")         # a colour table's file name
 YOUTUBE_CHANNEL_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")   # a channel login's file name
 SHOT_LINGER_S = 1.5         # the camera icon stays on this long after a still
@@ -329,6 +331,11 @@ def drive_view(takes, index):
     return {"drive_id": drive_id, "present": present, "other_drive_takes": len(elsewhere)}
 
 
+def whole_number(text):
+    """The number in a page's question, 0 for anything else."""
+    return int(text) if re.match(r"^-?\d{1,5}$", text) else 0
+
+
 def take_summary(take_id, manifests, errors, limit_us=1000):
     """What the page says about a finished take, from the cameras' manifests."""
     cams = {}
@@ -475,11 +482,20 @@ class Hub:
         self.tags = camera_tags.CameraTags(os.path.join(cfg["state_dir"], "camera_tags.json"))
         self.budget = budget.limits(None, 0, {}, {})
         self.relay = relay.Relay(cfg)
+        # A take on the screens instead of LIVE, with its sound, and the list of them
+        self.take_sound = playback_sound.Sound(
+            os.path.join(cfg["state_dir"], "playback"), lambda take: self.audio.list(take)["songs"],
+            lambda take, song: self.editor.mix_of(take, song),
+            lambda take: os.path.join(self.audio.take_dir(take), "scratch"), log)
         self.playback = playback.Playback(self.relay, self.take_folder, os.path.join(cfg["state_dir"], "proxies"),
-                                          self.wait_for_drive, self.drive_mounted, self.touch_lease, clock=clock)
+                                          self.camera_times, self.wait_for_drive, self.drive_mounted, self.touch_lease,
+                                          sound=self.take_sound, started=lambda: self.show.start_over(), clock=clock)
+        self.playlist = playlist.Playlist(
+            os.path.join(cfg["state_dir"], "playlist.json"), self.playback, self.take_sound,
+            allowed=lambda: not self.rig_busy(), log=log, spawn=lambda work: self.spawn(work))
         self.live_stills = relay.Stills(cfg, self.phones, playing=self.playback.still)
         self.show = show.Show(os.path.join(cfg["state_dir"], "show.json"), self.show_cameras, self.video_received,
-                              lead=lambda: self.playback.lead() or show.LEAD_S)
+                              lead=lambda: self.playback.lead() or show.LEAD_S, sound=self.playback.sound_now)
         self.traffic = traffic.Traffic(lambda what: self.relay.api("GET", what), self.live_cameras,
                                        wifi_sent=lambda n: (self.status.get(n) or {}).get("wifi_sent"),
                                        playing=lambda: self.playback.status() is not None)
@@ -693,7 +709,7 @@ class Hub:
                     "scratch": self.scratch.status(), "names": self.names.all(),
                     "camera_tags": dict(self.tags.vocabulary(), cameras=self.tags.current()),
                     "last_take": self.last_take(), "traffic": self.traffic.snapshot(),
-                    "playback": self.playback.status()}
+                    "playback": self.playback.status(), "playlist": self.playlist.status()}
 
     # -- phones
     def phone_poll(self, body):
@@ -742,21 +758,6 @@ class Hub:
     def video_received(self, camera):
         """Bytes of video from this camera so far, live or from the take that plays; None while nobody watches."""
         return (self.playback if self.playback.status() else self.relay).received(camera)
-
-    def play(self, take_id, quality):
-        """Play a take on the screens (playback.py), from its beginning. REC and LIVE come first."""
-        if self.rig_busy():
-            raise Refused(["not while a take or live session is running"])
-        if take_id in self.deletes_asked():
-            raise Refused(["the take is being deleted"])
-        try:
-            playing = self.playback.start(take_id, quality)
-        except playback.PlaybackError as error:
-            raise Refused([str(error)]) from None
-        if self.rig_busy():                            # REC or LIVE was pressed meanwhile
-            self.playback.stop()
-            raise Refused(["not while a take or live session is running"])
-        return {"playback": playing}
 
     # -- take log
     def read_log(self):
@@ -1550,6 +1551,11 @@ class Hub:
         except (OSError, ValueError):
             raise editor_projects.ProjectError("take %s isn't on the drive yet (ingest)" % take_id) from None
 
+    def camera_times(self, take_id):
+        """When each camera of a take recorded, for playback.py."""
+        return {camera["id"]: [camera["file_zero_ns"], camera["first_frame_ns"], camera["last_frame_ns"]]
+                for camera in editor_projects.describe_cameras(self.read_take_document(take_id))}
+
     def read_drive_edit(self, take_id, song_id):
         """The working cut in the take's folder on the drive (copied there by hub-ingest), or None."""
         if not self.drive_mounted():
@@ -1684,6 +1690,7 @@ class Hub:
             raise Refused(reasons)
         self.names.set("takes", take_id, "")
         self.tags.forget_take(take_id)
+        self.playlist.remove(take_id)
         return self.ingest_command("delete_take", take=take_id)
 
     def deletes_asked(self):
@@ -2092,6 +2099,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(404, {"error": "no finished hub mic recording for this take"})
         return self._serve_file(path, "audio/wav", head)
 
+    # The sound of a take that plays on the screens (playback_sound.py): they ask for one piece at a time.
+    MEDIA_PLAYBACK = re.compile(r"^/media-playback/([0-9a-f.pcm-]{1,60})$")
+
+    def _media_playback(self):
+        path = self.hub.take_sound.path(self.MEDIA_PLAYBACK.match(self.path).group(1))
+        if not path:
+            return self._send(404, {"error": "no such sound"})
+        return self._serve_file(path, "application/octet-stream")
+
     def _media(self, head=False):
         """Serve a take's .mov from the drive, with Range support (seeking)."""
         take_id, rel = self.MEDIA.match(self.path.split("?")[0]).groups()
@@ -2166,6 +2182,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._media_audio()
         if self.MEDIA_SCRATCH.match(self.path.split("?")[0]):
             return self._media_scratch()
+        if self.MEDIA_PLAYBACK.match(self.path):
+            return self._media_playback()
         if self.MEDIA_PROXY.match(self.path.split("?")[0]):
             return self._media_proxy()
         if self.MEDIA_OVERLAY.match(self.path.split("?")[0]):
@@ -2178,7 +2196,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, h.show.wait(int(version) if version.isdigit() else None,
                                                asked.get("screen", [""])[0][:40],
                                                feed=int(feed) if feed.isdigit() else None,
-                                               device=asked.get("device", [""])[0][:40]))
+                                               device=asked.get("device", [""])[0][:40],
+                                               sound_ms=whole_number(asked.get("sound_ms", [""])[0])))
         m = self.P_SHOW_STILL.match(path)
         if m:
             jpeg = h.live_stills.get(m.group(1))
@@ -2393,13 +2412,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, h.set_camera_settings(m.group(1), b))
             if self.path == "/api/show":
                 return self._send(200, h.show.change(b))
-            if self.path == "/api/playback":       # {"take", "quality"}: play it on the screens; {"stop": true}
-                if b.get("stop") is True:
-                    h.playback.stop()
-                    return self._send(200, {"playback": None})
-                if not audio.TAKE.match(str(b.get("take"))):
-                    raise ValueError("bad take")
-                return self._send(200, h.play(b["take"], b.get("quality", "full")))
+            if self.path == "/api/playlist":       # the takes for the screens (playlist.py)
+                return self._send(200, h.playlist.change(b))
             if self.path == "/api/show/screen":    # what a screen gets and shows (traffic.py)
                 return self._send(200, h.traffic.report(b) or {})
             if self.path == "/api/picture":        # {"gain", "awb_gains"}: the same for every Pi
@@ -2576,6 +2590,7 @@ def main():
     threading.Thread(target=hub.poll_forever, args=(stop,), daemon=True).start()
     threading.Thread(target=hub.lamp.run, args=(stop,), daemon=True).start()
     threading.Thread(target=hub.show.run, args=(stop, log), daemon=True).start()
+    threading.Thread(target=hub.playlist.run, args=(stop,), daemon=True).start()
     threading.Thread(target=hub.traffic.run, args=(stop, log), daemon=True).start()
     srv = make_server(cfg["bind"], cfg["port"])
 

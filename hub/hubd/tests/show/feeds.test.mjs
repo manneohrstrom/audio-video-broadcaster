@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { withChoice } from "../../static/hub/js/show/with-choice.js";
+import { moved } from "../../static/hub/js/show/moved.js";
 import { rememberedFeed, rememberFeed } from "../../static/show/js/screen-feed.js";
 import { camerasNeeded } from "../../static/show/js/program.js";
 
@@ -29,4 +30,13 @@ test("a take's next camera is fetched earlier than a live one", () => {
   const coming = { program: "cam1", next: { camera: "cam2", at: 100 } };
   assert.equal(camerasNeeded(coming, 97, "cam1", ["cam1"]).size, 1);
   assert.equal(camerasNeeded({ ...coming, lead: 3.5 }, 97, "cam1", ["cam1"]).size, 2);
+});
+
+test("a screen's sound delay changes without its feed", () => {
+  assert.deepEqual(withChoice(state, { screen: "b", sound_ms: 80 }).screens, [{ id: "a", feed: 1 }, { id: "b", feed: 1, sound_ms: 80 }]);
+});
+
+test("a take is moved in the playlist", () => {
+  assert.deepEqual(moved(["a", "b", "c", "d"], 0, 2), ["b", "c", "a", "d"]);
+  assert.deepEqual(moved(["a", "b", "c", "d"], 3, 0), ["d", "a", "b", "c"]);
 });

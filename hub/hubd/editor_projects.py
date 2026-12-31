@@ -474,6 +474,14 @@ class EditorProjects:
         folder = self._version_dir(take_id, song_id, version)
         return os.path.join(folder, version_info["filename"]), read_json(os.path.join(folder, "beats.json"))
 
+    def mix_of(self, take_id, song_id, cameras=None):
+        """(the audio file this edit uses now, where it starts on the hub's clock in ns), for playback_sound.py."""
+        self._check_ids(take_id, song_id, 1)
+        edit = read_json(self.working_copy_path(take_id, song_id)) or {}
+        version = self.audio_version(take_id, song_id, edit)
+        return (self.bounce_files(take_id, song_id, version)[0],
+                self.audio_position(take_id, song_id, version, edit, cameras)["start_ns"])
+
     def project(self, take_id, song_id, checkpoint=None):
         """Everything the editor page needs for one song, with the audio its edit uses.
 

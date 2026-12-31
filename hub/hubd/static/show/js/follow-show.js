@@ -6,17 +6,17 @@ const RETRY_MS = 1000;
 
 /**
  * @param {(state: any) => void} onState
- * @param {{ screen?: string, device?: string, feed?: () => number | null, onLost?: () => void }} options screen: this screen's id;
- *   device: what it is, for the show view; feed: the one it was on, for a hub that doesn't know it
+ * @param {{ screen?: string, device?: string, feed?: () => number | null, soundMs?: () => number, onLost?: () => void }} options screen: this screen's id;
+ *   device: what it is, for the show view; feed: the one it was on, and soundMs: how much later its sound is, for a hub that doesn't know it
  * @returns {{ clock: HubClock, stop: () => void }} clock: the hub's, for `next.at`
  */
-export function followShow(onState, { screen = "", device = "", feed = () => null, onLost = () => {} } = {}) {
+export function followShow(onState, { screen = "", device = "", feed = () => null, soundMs = () => 0, onLost = () => {} } = {}) {
   const clock = new HubClock();
   const stopping = new AbortController();
   let version = "";
   const ask = async () => {
     try {
-      const asked = new URLSearchParams({ after: version, screen, device, feed: String(feed() || "") });
+      const asked = new URLSearchParams({ after: version, screen, device, feed: String(feed() || ""), sound_ms: String(soundMs()) });
       const response = await fetch(`/api/show?${asked}`, { signal: AbortSignal.any([stopping.signal, AbortSignal.timeout(20000)]) });
       if (!response.ok) throw new Error(String(response.status));
       const state = await response.json();

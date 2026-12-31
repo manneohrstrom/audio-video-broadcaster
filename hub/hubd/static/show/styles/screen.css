@@ -13,6 +13,9 @@ html, body { height: 100%; margin: 0; background: #000; overflow: hidden; cursor
 /* The canvas goes a moment later, when the videos are back in the page and have a picture. */
 .plain #picture { visibility: hidden; transition: visibility 0s 0.3s; }
 .keep-awake { position: fixed; right: 0; bottom: 0; width: 16px; height: 16px; opacity: 0.01; }
-#hint { position: fixed; z-index: 2; bottom: 8%; left: 50%; transform: translateX(-50%); margin: 0; padding: 12px 20px; border-radius: 12px; background: rgba(0, 0, 0, 0.75); color: #ece5d6; font: 500 18px/1.4 var(--font-ui); white-space: nowrap; }
+#hint, #sound-hint { position: fixed; z-index: 2; bottom: 8%; left: 50%; transform: translateX(-50%); margin: 0; padding: 12px 20px; border-radius: 12px; background: rgba(0, 0, 0, 0.75); color: #ece5d6; font: 500 18px/1.4 var(--font-ui); white-space: nowrap; }
 .filled { cursor: none; }
 .filled #hint { display: none; }
+/* A browser plays no sound before the first click. */
+#sound-hint, .silent #hint { display: none; }
+.silent #sound-hint { display: block; }

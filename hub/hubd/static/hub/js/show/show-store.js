@@ -73,6 +73,7 @@ export class ShowStore {
   }
 
   putScreen(screen, feed) { this.queue({ screen, feed }); }
+  setSoundDelay(screen, ms) { this.queue({ screen, sound_ms: ms }); }
 
   queue(choice) {
     this.problem = "";
