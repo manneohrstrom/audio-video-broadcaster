@@ -7,7 +7,7 @@ import { html } from "shared/html.js";
 import { Icon } from "shared/icons.js";
 import { checkpointName, checkpointReason, whenText } from "shared/checkpoint-label.js";
 import { Chip, YouTubeChip } from "shared/chip.js";
-import { Download, DriveChip } from "./Chip.js";
+import { Download, DriveChip, ListenKey } from "./Chip.js";
 import { fmtBytes, fmtDur, fmtEta } from "../format.js";
 import { firstRows, historyRows } from "../song-history.js";
 
@@ -68,19 +68,23 @@ const words = (...parts) => parts.filter(Boolean).join(" · ");
 
 /** An uploaded audio track. The edit uses one at a time, normally the newest; the ones it
  *  replaced are quieter, and still there for the checkpoints and videos made with them. */
-function BounceRow({ take, song, bounce, activity }) {
+function BounceRow({ take, song, bounce, activity, say, listeningTo, setListeningTo }) {
   if (!bounce.complete) return { icon: "note", what: "Audio", details: html`<${Chip} state="running" name="Uploading" percent=${Math.floor(100 * bounce.received / bounce.bytes)} />` };
   const used = song.audio && song.audio.version === bounce.version;
   const findingBeats = activity && activity.kind === "beats" && activity.take === take && activity.song === song.id
     && activity.version === "v" + bounce.version;
   const file = bounce.original_name || bounce.filename;
+  const src = `/media-audio/${take}/${song.id}/v${bounce.version}`, listening = listeningTo === bounce.version;
   return {
     icon: bounce.hub_mic ? "mic" : "note", what: "Audio", quiet: !used,
     details: html`<span class="file-name">${bounce.hub_mic ? "the hub mic's recording" : file}</span>
-      ${used ? html` <${SyncState} bounce=${bounce} alignedByHand=${song.audio.aligned_by_hand} />` : html` <small>not used now</small>`}
+      ${used && html` <${SyncState} bounce=${bounce} alignedByHand=${song.audio.aligned_by_hand} />`}
       ${findingBeats && html`<${Chip} state="running" name="Find the beats" />`}
       <${DriveChip} take=${take} onDrive=${bounce.on_drive} activity=${activity} />`,
-    keys: html`<${Download} href=${`/media-audio/${take}/${song.id}/v${bounce.version}`} name=${file} what=${`the audio (${file})`} />`,
+    keys: html`<${ListenKey} listening=${listening} onToggle=${() => setListeningTo(listening ? null : bounce.version)} what=${`the audio (${file})`} />
+      <${Download} href=${src} name=${file} what=${`the audio (${file})`} />`,
+    below: listening && html`<audio class="audio-player" src=${src} controls autoplay preload="metadata"
+                                    onError=${() => say(`This browser can't play ${file}: download it instead`, true)}></audio>`,
   };
 }
 
@@ -132,6 +136,7 @@ const ROWS = { bounce: BounceRow, video: VideoRow, render: RenderRow, checkpoint
 
 export function SongHistory({ song, ...rest }) {
   const [all, setAll] = useState(false);
+  const [listeningTo, setListeningTo] = useState(null);      // the audio being played: one at a time
   const rows = historyRows(song);
   const shown = all ? rows : firstRows(rows, FIRST_ROWS);
   if (!rows.length) return null;
@@ -139,14 +144,15 @@ export function SongHistory({ song, ...rest }) {
     <table class="song-history">
       <thead><tr><th>When</th><th>What</th><th>Details</th><th><span class="sr-only">Actions</span></th></tr></thead>
       <tbody>${shown.map(row => {
-        const { icon, what, details, keys, quiet } = ROWS[row.kind]({ song, ...rest, ...row });
+        const { icon, what, details, keys, quiet, below } = ROWS[row.kind]({ song, listeningTo, setListeningTo, ...rest, ...row });
         return html`
           <tr key=${row.key} class=${quiet ? "quiet" : ""}>
             <td class="when">${row.at ? whenText(row.at) : ""}</td>
             <td class="what"><span><${Icon} name=${icon} size=${15} />${what}</span></td>
             <td class="details">${details}</td>
             <td class="keys"><div>${keys}</div></td>
-          </tr>`;
+          </tr>
+          ${below && html`<tr key=${`${row.key}/below`} class="below-row"><td colSpan="4">${below}</td></tr>`}`;
       })}</tbody>
     </table>
     ${rows.length > shown.length && html`<button class="key small quiet more-rows" onClick=${() => setAll(true)}>show all ${rows.length}</button>`}

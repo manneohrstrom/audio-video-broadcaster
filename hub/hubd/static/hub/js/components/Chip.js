@@ -3,6 +3,12 @@ import { html } from "shared/html.js";
 import { Icon } from "shared/icons.js";
 import { Chip } from "shared/chip.js";
 
+/** Opens and closes an audio player beside it (user, 2026-12-08 and 2026-12-31). what: "the hub mic's recording". */
+export function ListenKey({ listening, onToggle, what }) {
+  return html`<button class="key small" aria-pressed=${listening} aria-label=${listening ? "Close the player" : `Listen to ${what}`} onClick=${onToggle}
+                      title=${listening ? "Close the player" : `Listen to ${what}`}>${listening ? "■ close" : "▶ listen"}</button>`;
+}
+
 /** An audio file's copy to the STUDIO drive. It goes at once and takes seconds, so it's only
  * mentioned while it runs, or when it can't be made (user, 2026-12-31). */
 export function DriveChip({ take, onDrive, activity }) {

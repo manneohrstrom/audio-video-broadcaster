@@ -253,7 +253,7 @@ code { font-size: 13px; color: var(--color-text-muted); }
 .song-history .quiet .what, .song-history .quiet .details b { color: var(--color-text-muted); font-weight: 500; }
 .more-rows { justify-self: start; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-@media (max-width: 720px) {                     /* a phone: each row becomes a small block */
+@media (max-width: 880px) {                     /* a phone or a tablet: each row becomes a small block */
   .song-history thead { display: none; }
   .song-history tr { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 8px 0; border-top: 1px solid var(--color-line); }
   .song-history td { border: 0; padding: 0; }
@@ -266,7 +266,7 @@ code { font-size: 13px; color: var(--color-text-muted); }
 .hub-mic { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .hub-mic-length { display: inline-flex; align-items: center; gap: 6px; }
 .hub-mic-keys { display: inline-flex; gap: 8px; }
-.hub-mic-player { display: block; width: 100%; max-width: 640px; height: 36px; margin: 4px 0; }
+.audio-player { display: block; width: 100%; max-width: 640px; height: 36px; margin: 4px 0; }
 .take-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; font-size: 13px; }
 .key.small.quiet { background: transparent; box-shadow: none; color: var(--color-text-muted); }
 .key.small.quiet:hover:not(:disabled) { color: var(--color-problem); }

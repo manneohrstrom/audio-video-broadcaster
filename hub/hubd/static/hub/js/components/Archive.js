@@ -11,7 +11,7 @@ import { html } from "shared/html.js";
 import { Icon } from "shared/icons.js";
 import { SendingBar } from "./Sending.js";
 import { Chip } from "shared/chip.js";
-import { Download, DriveChip } from "./Chip.js";
+import { Download, DriveChip, ListenKey } from "./Chip.js";
 import { SongHistory, editorLink } from "./SongHistory.js";
 import { newSong, renameSong } from "../api.js";
 import { clockAhead, fmtBytes, fmtDur, fmtEta, takeStart } from "../format.js";
@@ -147,12 +147,11 @@ function HubMic({ id, take, activity, names }) {
   const takeLabel = takeName(names, id) || id.slice(0, 4) + "-" + id.slice(4, 6) + "-" + id.slice(6, 8);
   const src = `/media-scratch/${id}`;
   return html`<p class="note hub-mic"><span class="hub-mic-length"><${Icon} name="mic" size=${14} /> hub mic recorded ${fmtDur(scratch.seconds)}</span>
-    ${scratch.seconds > 0 && html`<span class="hub-mic-keys"><button class="key small" aria-pressed=${listening} onClick=${() => setListening(!listening)}
-                                           title=${listening ? "Close the player" : "Listen to the hub mic's recording"}>${listening ? "■ close" : "▶ listen"}</button>
+    ${scratch.seconds > 0 && html`<span class="hub-mic-keys"><${ListenKey} listening=${listening} onToggle=${() => setListening(!listening)} what="the hub mic's recording" />
       <${Download} href=${src} name=${`${takeLabel} - hub mic.wav`} what="the hub mic's recording" /></span>`}
     <${DriveChip} take=${id} onDrive=${scratch.on_drive} activity=${activity} />
     ${scratch.problems.length > 0 && html`<span class="bad">⚠ ${scratch.problems[0]}</span>`}</p>
-    ${listening && html`<audio class="hub-mic-player" src=${src} controls autoplay preload="metadata"></audio>`}`;
+    ${listening && html`<audio class="audio-player" src=${src} controls autoplay preload="metadata"></audio>`}`;
 }
 
 function Problems({ recorded }) {
