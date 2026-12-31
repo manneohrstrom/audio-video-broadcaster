@@ -206,7 +206,7 @@ export function App() {
 function viewLed(id, status, ingest) {
   if (!status) return "";
   if (id === "deck") return status.state === "recording" ? "red" : "";
-  if (id === "show") return status.live ? "green" : "";
+  if (id === "show") return status.live || status.playback ? "green" : "";
   if (id === "monitor") {
     const devices = [...Object.values(status.nodes || {}), ...Object.values(status.phones || {})];
     return devices.some(device => device.online && ((device.problems || []).length || device.slow)) ? "amber" : "";

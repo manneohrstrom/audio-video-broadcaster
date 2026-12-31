@@ -1,13 +1,17 @@
-// The show view: what the screens in the room show (/screen, on other computers). A button for
-// each camera, how they change, and the look. Mostly used on a phone. The hub runs the show
+// The show view: what the screens in the room show (/screen, on other computers). Five feeds, and
+// for the one chosen a button for each camera and how it changes; which screen is on which feed; the
+// look; and the take that plays instead of LIVE. Mostly used on a phone. The hub runs the show
 // (hub/hubd/show.py), so nothing changes when this view is closed.
 import { useEffect, useReducer, useState } from "preact/hooks";
 import { html } from "shared/html.js";
 import { ShowStore } from "./show-store.js";
 import { CameraButton } from "./CameraButton.js";
+import { Feeds } from "./Feeds.js";
 import { LookControls } from "./LookControls.js";
+import { Playing } from "./Playing.js";
+import { Screens } from "./Screens.js";
 
-export function ShowView({ go, say, unsay }) {
+export function ShowView({ go, say, unsay, status, refreshStatus }) {
   const [store] = useState(() => new ShowStore());
   const [, redraw] = useReducer(count => count + 1, 0);
   useEffect(() => {
@@ -35,20 +39,22 @@ export function ShowView({ go, say, unsay }) {
   return html`
     <section class="show-view" aria-label="Show">
       <div class="show-cameras">
-        ${!state.cameras.length && html`<p class="empty">Nothing is on air. Press live on the <button class="link" onClick=${() => go("deck")}>deck</button>, and the cameras appear here.</p>`}
+        <${Feeds} store=${store} />
+        ${!state.cameras.length && html`<p class="empty">${status && status.playback ? "The take is about to start…"
+          : html`Nothing is on air. Press live on the <button class="link" onClick=${() => go("deck")}>deck</button>, or play a take from the <button class="link" onClick=${() => go("archive")}>archive</button>, and the cameras appear here.`}</p>`}
         <div class="show-buttons">
           ${state.cameras.map((camera, index) => html`<${CameraButton} key=${camera.id} store=${store} camera=${camera} number=${index + 1} />`)}
         </div>
       </div>
       <div class="show-controls">
+        ${status && status.playback && html`<${Playing} playback=${status.playback} names=${status.names} say=${say} refreshStatus=${refreshStatus} />`}
         <div class="show-keys">
-          <button class=${"key auto" + (state.auto ? " lit" : "")} aria-pressed=${String(state.auto)} onClick=${() => store.toggle("auto")}>auto-cut<kbd>A</kbd></button>
-          <button class=${"key black" + (state.black ? " lit" : "")} aria-pressed=${String(state.black)} onClick=${() => store.toggle("black")}>black<kbd>B</kbd></button>
+          <button class=${"key auto" + (state.auto ? " lit" : "")} aria-pressed=${String(state.auto)} title=${`Feed ${store.feed} changes camera by itself. Press a camera to fix it to that one`} onClick=${() => store.toggle("auto")}>auto-cut<kbd>A</kbd></button>
+          <button class=${"key black" + (state.black ? " lit" : "")} aria-pressed=${String(state.black)} title="Every screen, whatever its feed" onClick=${() => store.toggle("black")}>black<kbd>B</kbd></button>
         </div>
         <${Cutting} store=${store} />
+        <${Screens} store=${store} />
         <${LookControls} store=${store} />
-        <p class="note">${state.screens === 0 ? "No screen is open. On the computer with the screen, press screen on the deck."
-          : state.screens === 1 ? "1 screen is open." : `${state.screens} screens are open. They change one after another, to spare the network.`}</p>
       </div>
     </section>`;
 }
@@ -64,11 +70,13 @@ function Cutting({ store }) {
       }} /><output>${state[name]} s</output></label>`;
   return html`
     <section class="panel" aria-label="Cutting">
+      <h2>feed ${store.feed}</h2>
+      ${seconds("shortest", "shortest shot")}
+      ${seconds("longest", "longest shot")}
+      <h2>all feeds</h2>
       <div class="segmented" role="group" aria-label="How to change camera">
         ${[[false, "cut"], [true, "dissolve"]].map(([value, label]) => html`
           <button aria-pressed=${String(state.dissolve === value)} onClick=${() => store.change({ dissolve: value })}>${label}</button>`)}
       </div>
-      ${seconds("shortest", "shortest shot")}
-      ${seconds("longest", "longest shot")}
     </section>`;
 }

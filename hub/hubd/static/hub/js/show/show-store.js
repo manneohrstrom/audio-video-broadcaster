@@ -1,27 +1,43 @@
 // The show view's copy of the show, and its choices on their way to the hub. A choice shows
 // at once; the hub's answer then confirms it.
+//
+// The view works on one feed at a time, `feed`; `state` has that feed's settings and camera beside
+// what all feeds share.
 import { followShow } from "/show/js/follow-show.js";
 import { loadLooks } from "/show/js/looks.js";
+import { withChoice } from "./with-choice.js";
 
 const STILLS_EVERY_MS = 4000;
+const FEED_KEY = "show-view-feed";     // the feed last worked on, in this browser
+const SHARED = ["black", "dissolve", "look"];
 
 export class ShowStore {
   constructor() {
-    this.state = null;
+    this.hub = null;                   // the hub's state, with the choices it hasn't had yet on top
+    this.feed = Number(localStorage.getItem(FEED_KEY)) || 1;
     this.hubLost = false;
     this.problem = "";
     this.looks = null;                 // the filters and effects
     this.stills = {};                  // camera id -> object URL of its last small picture
-    this.unsent = null;                // choices waiting while the last ones are being sent
+    this.unsent = [];                  // choices waiting while one is being sent: { feed or screen, … }
     this.sending = null;
     this.listeners = new Set();
+  }
+
+  /** What the view shows: the chosen feed, and what all feeds share. */
+  get state() { return this.hub && { ...this.hub, ...this.hub.feeds[this.feed - 1] }; }
+
+  chooseFeed(feed) {
+    this.feed = feed;
+    localStorage.setItem(FEED_KEY, String(feed));
+    this.notify();
   }
 
   start() {
     this.running = true;
     this.show = followShow(state => { this.hubLost = false; this.take(state); }, { onLost: () => { this.hubLost = true; this.notify(); } });
     this.refreshStills();
-    this.countdown = setInterval(() => { if (this.state && this.state.next) this.notify(); }, 500);
+    this.countdown = setInterval(() => { if (this.hub && this.hub.feeds.some(feed => feed.next)) this.notify(); }, 500);
     loadLooks().then(looks => { this.looks = looks; this.notify(); })
       .catch(() => { this.problem = "The filters didn't load. Reload the page to try again."; this.notify(); });
   }
@@ -45,25 +61,32 @@ export class ShowStore {
 
   /** The hub's news, with the choices it hasn't had yet on top. */
   take(state) {
-    if (this.state && state.version < this.state.version && state.now < this.state.now) return;      // overtaken by a newer answer
-    const { camera, ...settings } = { ...this.sending, ...this.unsent };
-    this.state = { ...state, ...settings };
+    if (this.hub && state.version < this.hub.version && state.now < this.hub.now) return;      // overtaken by a newer answer
+    this.hub = [this.sending, ...this.unsent].filter(Boolean).reduce(withChoice, state);
     this.notify();
   }
 
+  /** A choice for all feeds (black, dissolve, look) or for the one the view works on. */
   change(choice) {
+    const shared = Object.keys(choice).every(key => SHARED.includes(key));
+    this.queue({ ...choice, ...(shared ? {} : { feed: this.feed }) });
+  }
+
+  putScreen(screen, feed) { this.queue({ screen, feed }); }
+
+  queue(choice) {
     this.problem = "";
-    this.unsent = { ...this.unsent, ...choice };
-    const { camera, ...settings } = choice;
-    this.state = { ...this.state, ...settings, ...(camera ? { auto: false } : {}) };
+    this.hub = withChoice(this.hub, choice);
+    const last = this.unsent.at(-1);
+    if (last && last.feed === choice.feed && last.screen === choice.screen) Object.assign(last, choice);
+    else this.unsent.push({ ...choice });
     this.notify();
     if (!this.sending) this.send();
   }
 
   /** One request at a time: a slider being dragged sends its latest value, not every one. */
   async send() {
-    this.sending = this.unsent;
-    this.unsent = null;
+    this.sending = this.unsent.shift();
     let state = null;
     try {
       const response = await fetch("/api/show", { method: "POST", body: JSON.stringify(this.sending), signal: AbortSignal.timeout(8000) });
@@ -75,7 +98,7 @@ export class ShowStore {
     }
     this.sending = null;
     if (state) this.take(state); else this.notify();
-    if (this.unsent) this.send();
+    if (this.unsent.length) this.send();
   }
 
   pick(camera) { this.change({ camera }); }

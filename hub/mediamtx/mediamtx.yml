@@ -1,5 +1,5 @@
 # Managed by Ansible. The hub's live server (hub/hubd/relay.py): takes the phones' video in and
-# passes every camera's on to the show's screens. It only repackages the H.264, nothing is
+# passes every camera's on to the show's screens, or those of a take that plays. It only repackages the H.264, nothing is
 # decoded or encoded here.
 #
 # WebRTC both ways, and only from this machine (authInternalUsers): a phone or a screen sends
@@ -16,7 +16,11 @@ webrtcICEServers2: []
 webrtcTrackGatherTimeout: 10s
 srt: false
 
-rtsp: false
+# Only for a take that plays on the screens: ffmpeg reads the files and sends them in here
+# (hub/hubd/playback.py), from this machine.
+rtsp: true
+rtspAddress: 127.0.0.1:8554
+rtspTransports: [tcp]
 rtmp: false
 hls: false
 # On by default in v1.21; hangs the shutdown under systemd (see node/mediamtx/mediamtx.yml.j2).

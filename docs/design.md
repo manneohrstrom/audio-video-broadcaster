@@ -50,9 +50,11 @@ The render puts frames onto an exact 30 fps grid, locked to the mix. That happen
 ## LIVE and the show
 
 - **The Pis stream** RTSP over TCP at about 5 Mbps from MediaMTX; phones send WebRTC, up to 8 Mbps. A MediaMTX on the hub passes it on untouched.
-- **The hub decides** which camera is on, when it changes and the look (`hub/hubd/show.py`). You steer it from the show view, usually on a phone, or leave it to the auto-cut. No page has to stay open.
+- **Five feeds** (user, 2026-12-31). Each cuts by itself, with its own cameras and shot lengths, or is fixed to one camera. Every screen is on one feed. The look, black, and cut or dissolve are the same for all.
+- **The hub decides** which camera each feed is on, when it changes and the look (`hub/hubd/show.py`, `feed.py`). You steer it from the show view, usually on a phone, or leave it to the auto-cut. No page has to stay open.
 - **Screens** (`/screen`, any browser, any number) fetch one camera at a time and apply the look themselves. The hub fetches each Pi's stream once, however many screens show it.
-- **Screens take turns at a change**, about a second apart, so that only one at a time needs two streams.
+- **Screens take turns at a change**, about a second apart, so that only one at a time needs two streams. The auto-cuts of different feeds avoid each other's changes for the same reason. A straight cut needs the second stream too: a new camera takes up to a second to give a picture.
+- **A take can play instead of LIVE** (user, 2026-12-31; `hub/hubd/playback.py`). The recordings are H.264 a browser can show, so the hub sends them on without re-encoding, through the same MediaMTX. Every camera follows one clock. No sound, as in LIVE. REC and LIVE stop it.
 - **LIVE looks the same as a take.** Every picture setting goes to both.
 - **LIVE can be saved as a take** (on by default). Each Pi records its own stream, each phone makes its own full-quality recording. **LIVE has priority:** nothing that goes wrong with the recording, a full card included, may stop or degrade it. A phone sends its recording only after LIVE, because uploading beside the stream ruined the picture. There's no camera sync here; the clocks line the cameras up.
 

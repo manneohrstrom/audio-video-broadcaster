@@ -117,6 +117,7 @@ The grey patch of the old calibration card, red over blue; higher is warmer (202
 - **20 minutes, saved as a take** (4 Pis, 4 phones, 2026-12-27): about 36,000 frames per camera, 0 to 51 dropped, Pis at 55 °C at most. All cameras saw the claps within about a frame of each other.
 - **A camera's first picture** through the hub takes 0.4 to 1.0 s, so a change by hand comes 1.2 s after the press.
 - **MediaMTX** uses about 1 % of the hub's CPU, because nothing is re-encoded.
+- **A take's recordings as live streams** (2026-12-31, from the drive, watched on one Mac on 5 GHz Wi-Fi at −65 dBm): one and two at 16 Mbps were perfect, three lost some packets, five broke up. Two screens in full quality lost up to 24 % for a moment around a cut, when a third stream was on its way. Five 540p copies at 2 Mbps each were perfect. The hub used about 26 MB for each camera and little CPU.
 - **Screens differ in how they like the look drawn** (2026-12-28 and 12-29). A Fire TV stick flickers black unless the video plays outside the page; a Samsung TV freezes if it does. `show/js/device.js` chooses.
 
 ## Power and heat

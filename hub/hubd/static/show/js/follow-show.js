@@ -6,16 +6,18 @@ const RETRY_MS = 1000;
 
 /**
  * @param {(state: any) => void} onState
- * @param {{ screen?: string, onLost?: () => void }} options screen: this screen's id, so the hub can count them
+ * @param {{ screen?: string, device?: string, feed?: () => number | null, onLost?: () => void }} options screen: this screen's id;
+ *   device: what it is, for the show view; feed: the one it was on, for a hub that doesn't know it
  * @returns {{ clock: HubClock, stop: () => void }} clock: the hub's, for `next.at`
  */
-export function followShow(onState, { screen = "", onLost = () => {} } = {}) {
+export function followShow(onState, { screen = "", device = "", feed = () => null, onLost = () => {} } = {}) {
   const clock = new HubClock();
   const stopping = new AbortController();
   let version = "";
   const ask = async () => {
     try {
-      const response = await fetch(`/api/show?after=${version}&screen=${screen}`, { signal: AbortSignal.any([stopping.signal, AbortSignal.timeout(20000)]) });
+      const asked = new URLSearchParams({ after: version, screen, device, feed: String(feed() || "") });
+      const response = await fetch(`/api/show?${asked}`, { signal: AbortSignal.any([stopping.signal, AbortSignal.timeout(20000)]) });
       if (!response.ok) throw new Error(String(response.status));
       const state = await response.json();
       if (stopping.signal.aborted) return;

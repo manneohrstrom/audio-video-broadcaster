@@ -14,7 +14,7 @@ import { Chip } from "shared/chip.js";
 import { Download, DriveChip, ListenKey } from "./Chip.js";
 import { SongHistory } from "./SongHistory.js";
 import { TakeMoment } from "./TakeMoment.js";
-import { newSong, renameSong } from "../api.js";
+import { newSong, playOnScreens, renameSong } from "../api.js";
 import { clockAhead, fmtBytes, fmtDur, fmtEta, takeStart } from "../format.js";
 import { STEPS, PREP_STEPS, camerasOf, allCamerasOf, isPhone, notIngested, labelOf, prepOf, prepUnfinished, readyForEdits } from "../takes.js";
 import { EditableName, takeName } from "../names.js";
@@ -161,6 +161,22 @@ function Problems({ recorded }) {
     ? html`<p class="note bad">⚠ ${recorded.problems.join(" · ")}</p>` : null;
 }
 
+/** Plays the take on the screens in the room, as if it were LIVE. Without the drive: its light copies. */
+function OnScreensKey({ id, driveOk, light, rigFree, playing, say, go }) {
+  const possible = rigFree && (driveOk || light);
+  const play = async () => {
+    try {
+      await playOnScreens(id, driveOk ? "full" : "light");
+      go("show");
+    } catch (error) {
+      say(`Can't play it on the screens: ${error.message}`, true);
+    }
+  };
+  return html`<button class="key small" disabled=${!possible || playing} onClick=${play}
+    title=${possible ? "Play this take on the screens in the room, as if it were live" : rigFree ? "STUDIO drive not in the hub" : "Not while recording or live"}>
+    <${Icon} name="projector" size=${14} />${playing ? "playing on the screens" : "play on the screens"}</button>`;
+}
+
 /** A take that's still only on the cameras: what was done in the session, at a glance. */
 function WaitingTake({ id, take, queued, names, ...rest }) {
   const cameras = camerasOf(take);
@@ -246,14 +262,16 @@ function TakeCard({ id, take, paused, driveOk, names, quiet, ...rest }) {
       ${playable.length > 0 && html`<div class="plays">${playable.map(c => html`
         <button class="key small" disabled=${!driveOk || take.drive_absent} title=${driveOk ? "" : "STUDIO drive not in the hub"}
                 onClick=${() => rest.openDialog({ kind: "player", take: id, camera: c, cameras: playable,
-                                                  labels: Object.fromEntries(playable.map(p => [p, label(p)])) })}>▶ ${label(c)}</button>`)}</div>`}
+                                                  labels: Object.fromEntries(playable.map(p => [p, label(p)])) })}>▶ ${label(c)}</button>`)}
+        <${OnScreensKey} id=${id} driveOk=${driveOk && !take.drive_absent} light=${withPreview.length > 0} rigFree=${rest.rigFree}
+                         playing=${rest.playingTake === id} say=${rest.say} go=${rest.go} /></div>`}
       <${HubMic} id=${id} take=${take} activity=${rest.activity} names=${names} />
       <${Songs} id=${id} take=${take} names=${names} driveOk=${driveOk} canEdit=${playable.length > 0 || !!take.complete} ...${rest} />
       ${(take.complete || !cameras.some(([, v]) => v.step)) && html`<${TakeFoot} id=${id} take=${take} openDialog=${rest.openDialog} />`}
     </article>`;
 }
 
-export function Archive({ ingest, status: rig, act, say, refreshIngest, openDialog }) {
+export function Archive({ ingest, status: rig, act, say, refreshIngest, openDialog, go }) {
   if (!ingest) return html`<p class="empty">Rewinding the tapes…</p>`;
   const status = ingest.status || "–";
   const paused = /^paused/.test(status);
@@ -264,7 +282,8 @@ export function Archive({ ingest, status: rig, act, say, refreshIngest, openDial
   const ejected = ingest.drive === "ejected" && /^no .* drive/.test(status);
   const driveOk = !/^no .* drive|needs repair/.test(status) && ingest.drive !== "ejected";
   const driveView = ingest.drive_view || {};
-  const shared = { say, refresh: refreshIngest, openDialog, names: rig && rig.names, quiet: !!rig && rig.state === "idle" && !rig.live, activity: { ...ingest.activity, audioError: ingest.audio_error } };
+  const shared = { say, refresh: refreshIngest, openDialog, names: rig && rig.names, quiet: !!rig && rig.state === "idle" && !rig.live && !rig.playback,
+                   rigFree: !!rig && rig.state === "idle" && !rig.live, playingTake: rig && rig.playback && rig.playback.take, go, activity: { ...ingest.activity, audioError: ingest.audio_error } };
   return html`
     <section class="archive" aria-label="Archive">
       <div class="archive-bar">

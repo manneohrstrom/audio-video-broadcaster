@@ -13,6 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import hubd  # noqa: E402
 from working_mic import WorkingMic  # noqa: E402
+import feed  # noqa: E402
 import relay  # noqa: E402
 import show  # noqa: E402
 from test_hubd import FakeRig  # noqa: E402
@@ -22,43 +23,54 @@ class ShowTest(unittest.TestCase):
     def setUp(self):
         self.now = 1000.0
         self.on_air = {"cam1": True, "cam2": True, "cam3": True, "phone-aaaa": False}
-        self.bytes = 0
+        self.bytes = {}
         self.flowing = self.connected = True
         self.path = os.path.join(tempfile.mkdtemp(), "show.json")
         self.show = self.new()
+        self.first = self.show.feeds[0]
 
     def new(self):
         return show.Show(self.path, self.listed, self.received, clock=lambda: self.now, rng=random.Random(1))
+
+    def state(self, shown=None):
+        """The show's state, with the first feed's in it."""
+        state = (shown or self.show).state()
+        return dict(state, **state["feeds"][0])
+
+    def change(self, wanted):
+        self.show.change(wanted)
+        return self.state()
 
     def listed(self):
         return [{"id": c, "name": {"cam1": "Piano"}.get(c), "on_air": on is True, "starting": on == "starting"}
                 for c, on in self.on_air.items()]
 
     def received(self, camera):
-        self.bytes += 1000 if self.flowing else 0
-        return self.bytes if self.connected else None
+        if self.flowing or camera != "cam1":
+            self.bytes[camera] = self.bytes.get(camera, 0) + 1000
+        return self.bytes.get(camera) if self.connected else None
 
     def go(self, seconds):
         """Every camera that was on, with when it came on."""
-        seen = [(self.now, self.show.program)]
+        seen = [(self.now, self.first.program)]
         for _ in range(round(seconds / show.TICK_S)):
             self.now += show.TICK_S
             self.show.tick()
-            if self.show.program != seen[-1][1]:
-                seen.append((self.now, self.show.program))
+            if self.first.program != seen[-1][1]:
+                seen.append((self.now, self.first.program))
         return seen
 
     def test_the_first_camera_comes_on_by_itself(self):
         self.go(1)
-        state = self.show.state()
+        state = self.state()
         self.assertEqual(state["program"], "cam1")
         self.assertEqual([(c["id"], c["name"]) for c in state["cameras"]],
                          [("cam1", "Piano"), ("cam2", "cam2"), ("cam3", "cam3")])
 
     def test_auto_cut_says_the_next_camera_ahead_and_keeps_to_the_lengths(self):
-        self.show.change({"shortest": 5, "longest": 9})
+        self.change({"shortest": 5, "longest": 9})
         self.go(1)
-        planned = self.show.state()["next"]
+        planned = self.state()["next"]
         seen = self.go(300)
         self.assertEqual(seen[1][1], planned["camera"])
         self.assertAlmostEqual(seen[1][0], planned["at"], delta=show.TICK_S)
@@ -68,85 +80,85 @@ class ShowTest(unittest.TestCase):
 
     def test_by_hand(self):
         self.go(1)
-        state = self.show.change({"camera": "cam3"})
+        state = self.change({"camera": "cam3"})
         self.assertEqual((state["program"], state["auto"], state["next"]["camera"]), ("cam1", False, "cam3"))
-        self.assertAlmostEqual(state["next"]["at"] - self.now, show.LEAD_S)
+        self.assertAlmostEqual(state["next"]["at"] - self.now, feed.LEAD_S)
         self.assertEqual([c for _, c in self.go(100)], ["cam1", "cam3"])       # and it stays
         with self.assertRaises(ValueError):
-            self.show.change({"camera": "phone-aaaa"})                         # not on air
+            self.change({"camera": "phone-aaaa"})                         # not on air
 
     def test_black_doesnt_cancel_a_camera_picked_by_hand(self):
         self.go(1)
-        self.show.change({"camera": "cam2"})
-        self.show.change({"black": True})
+        self.change({"camera": "cam2"})
+        self.change({"black": True})
         self.go(2)
-        self.assertEqual(self.show.program, "cam2")
+        self.assertEqual(self.first.program, "cam2")
 
     def test_auto_cut_waits_while_black(self):
         self.go(1)
-        self.assertIsNone(self.show.change({"black": True})["next"])
+        self.assertIsNone(self.change({"black": True})["next"])
         self.assertEqual(len(self.go(60)), 1)
-        self.assertIsNotNone(self.show.change({"black": False})["next"])
+        self.assertIsNotNone(self.change({"black": False})["next"])
 
     def test_left_out_cameras_are_only_shown_by_hand(self):
-        self.show.change({"left_out": ["cam2"], "shortest": 2, "longest": 3})
+        self.change({"left_out": ["cam2"], "shortest": 2, "longest": 3})
         self.assertNotIn("cam2", {c for _, c in self.go(120)})
-        self.show.change({"camera": "cam2"})
+        self.change({"camera": "cam2"})
         self.go(2)
-        self.assertEqual(self.show.program, "cam2")
+        self.assertEqual(self.first.program, "cam2")
 
     def test_leaving_out_the_next_camera_picks_another_for_the_same_moment(self):
         self.go(1)
-        planned = self.show.state()["next"]
-        changed = self.show.change({"left_out": [planned["camera"]]})["next"]
+        planned = self.state()["next"]
+        changed = self.change({"left_out": [planned["camera"]]})["next"]
         self.assertNotEqual(changed["camera"], planned["camera"])
         self.assertEqual(changed["at"], planned["at"])
 
     def test_a_camera_that_goes_off_air_is_replaced(self):
         self.go(1)
-        self.show.change({"camera": "cam1"})
+        self.change({"camera": "cam1"})
         self.on_air["cam1"] = False
         seen = self.go(8)
         self.assertEqual(len(seen), 2)
-        self.assertLess(seen[1][0] - seen[0][0], show.LOST_FOR_S + show.LEAD_S + 2)
-        self.assertIn("Piano lost its picture", self.show.state()["message"])
+        self.assertLess(seen[1][0] - seen[0][0], feed.LOST_FOR_S + feed.LEAD_S + 2)
+        self.assertIn("Piano lost its picture", self.state()["message"])
 
     def test_a_camera_that_stops_sending_is_replaced(self):
         self.go(1)
-        self.show.change({"auto": False})
+        self.change({"auto": False})
         self.go(20)
-        self.assertEqual(self.show.program, "cam1")
+        self.assertEqual(self.first.program, "cam1")
         self.flowing = False
         self.now += 1
         self.show.tick()
         for _ in range(40):
             self.now += show.TICK_S
             self.show.tick()
-            if self.show.program != "cam1":
+            if self.first.program != "cam1":
                 break
-        self.assertNotEqual(self.show.program, "cam1")
+        self.assertNotEqual(self.first.program, "cam1")
 
     def test_a_camera_that_cant_be_fetched_is_replaced_and_later_used_again(self):
         self.go(1)
-        self.show.change({"auto": False})
+        self.change({"auto": False})
         self.connected = False
         self.go(1)
         self.show.failed("cam1")
-        self.go(show.LOST_FOR_S + show.LEAD_S + 0.5)
-        self.assertNotEqual(self.show.program, "cam1")
+        self.go(feed.LOST_FOR_S + feed.LEAD_S + 0.5)
+        self.assertNotEqual(self.first.program, "cam1")
         self.connected = True
         self.go(show.FAILED_FOR_S)
-        self.assertIn("cam1", self.show.taking_part())
+        self.assertIn("cam1", self.first.taking_part())
 
     def test_the_only_camera_stays_on_whatever_happens(self):
         self.on_air = {"cam1": True}
         self.go(1)
         self.show.failed("cam1")
         self.go(4)
-        self.assertEqual(self.show.program, "cam1")
+        self.assertEqual(self.first.program, "cam1")
         self.on_air["cam2"] = True                                             # a second one: the auto-cut starts
         self.go(8)
-        self.assertIsNotNone(self.show.state()["next"])
+        self.assertIsNotNone(self.state()["next"])
 
     def test_the_pis_restart_their_streams_when_live_starts(self):
         self.go(1)
@@ -157,69 +169,154 @@ class ShowTest(unittest.TestCase):
         self.go(2)
         self.on_air["cam1"] = True
         self.go(1)
-        state = self.show.state()
+        state = self.state()
         self.assertEqual((state["program"], state["message"], len(state["cameras"])), ("cam1", "", 3))
 
     def test_a_stream_that_never_comes_back_is_replaced(self):
         self.go(1)
-        self.show.change({"auto": False})
+        self.change({"auto": False})
         self.on_air["cam1"] = "starting"
-        self.go(show.RESTART_FOR_S + 3)
-        self.assertNotEqual(self.show.program, "cam1")
+        self.go(feed.RESTART_FOR_S + 3)
+        self.assertNotEqual(self.first.program, "cam1")
 
     def test_live_ends(self):
         self.go(1)
-        self.show.change({"black": True})
+        self.change({"black": True})
         self.on_air = {camera: False for camera in self.on_air}
         self.go(6)
-        state = self.show.state()
+        state = self.state()
         self.assertEqual((state["program"], state["next"], state["cameras"], state["black"], state["live"]),
                          (None, None, [], False, False))
 
+    def test_a_take_ends_whose_phone_isnt_here_any_more(self):
+        self.on_air = {"cam1": True, "phone-bbbb": True}
+        self.go(1)
+        self.on_air = {"cam1": False}
+        self.go(6)
+        self.assertEqual((self.state()["program"], self.state()["live"]), (None, False))
+
     def test_settings_survive_a_restart(self):
         look = {"filter": "golden", "strength": 0.5, "effects": {"grain": 0.3}}
-        self.show.change({"look": look, "dissolve": True, "auto": False})
-        state = self.new().state()
+        self.change({"look": look, "dissolve": True, "auto": False})
+        state = self.state(self.new())
         self.assertEqual((state["look"], state["dissolve"], state["auto"]), (look, True, False))
 
     def test_bad_choices(self):
         for bad in ({"auto": 1}, {"shortest": 0}, {"longest": True}, {"nonsense": 1}, {"left_out": [1]},
                     {"look": {"filter": "x"}}, {"look": {"filter": "x", "strength": 2, "effects": {}}}):
             with self.assertRaises(ValueError):
-                self.show.change(bad)
+                self.change(bad)
 
     def test_a_page_hears_at_once_and_screens_are_counted(self):
         self.go(1)
-        version = self.show.state()["version"]
+        self.show.wait(None, "screen-a", timeout=0, device="Mac")
+        version = self.state()["version"]
         heard = []
         waiting = threading.Thread(target=lambda: heard.append(self.show.wait(version, "screen-a", timeout=5)))
         waiting.start()
-        self.show.change({"black": True})
+        self.change({"black": True})
         waiting.join(2)
         self.assertTrue(heard and heard[0]["black"])
         self.go(1)
-        self.assertEqual(self.show.state()["screens"], 1)
+        self.assertEqual(self.state()["screens"], [{"id": "screen-a", "feed": 1, "device": "Mac"}])
         self.go(show.SCREEN_SEEN_S + 1)
-        self.assertEqual(self.show.state()["screens"], 0)
+        self.assertEqual(self.state()["screens"], [])
 
     def test_screens_take_turns(self):
-        self.show.change({"shortest": 5, "longest": 9})
+        self.change({"shortest": 5, "longest": 9})
         self.go(1)
         delays = [self.show.wait(None, "screen-%d" % i, timeout=0)["delay"] for i in range(3)]
         delays = [self.show.wait(None, "screen-%d" % i, timeout=0)["delay"] for i in range(3)]
-        self.assertEqual(delays, [0, show.TURN_S, 2 * show.TURN_S])
+        self.assertEqual(delays, [0, feed.TURN_S, 2 * feed.TURN_S])
         self.assertNotIn("delay", self.show.wait(None, timeout=0))          # the control page has no turn
-        planned = self.show.state()["next"]
+        planned = self.state()["next"]
         self.go(planned["at"] - self.now + 1)
         # what was announced, not when the hub got to it
-        self.assertEqual(self.show.state()["since"], planned["at"])
+        self.assertEqual(self.state()["since"], planned["at"])
 
     def test_turns_are_shared_when_there_are_more_screens_than_time(self):
-        delays = [show.turn_delay(i, 10, 5, 1.2) for i in range(10)]
+        delays = [feed.turn_delay(i, 10, 5, 1.2) for i in range(10)]
         self.assertEqual(delays, sorted(delays))
         self.assertLessEqual(delays[-1] + 1.2, 5)                             # everyone is done before the next cut
         self.assertEqual(max(delays.count(delay) for delay in delays), 3)     # 4 turns: three at a time, not ten
-        self.assertEqual([show.turn_delay(i, 2, 1, 1.2) for i in range(2)], [0, 0])
+        self.assertEqual([feed.turn_delay(i, 2, 1, 1.2) for i in range(2)], [0, 0])
+
+    def test_every_feed_has_its_own_cutting(self):
+        self.go(1)
+        self.show.change({"feed": 2, "camera": "cam3"})
+        self.show.change({"feed": 3, "left_out": ["cam1"], "shortest": 2, "longest": 3})
+        on = {number: set() for number in (1, 2, 3)}
+        self.go(5)
+        for _ in range(60):
+            self.go(1)
+            for number in on:
+                on[number].add(self.show.feeds[number - 1].program)
+        self.assertEqual((on[1], on[2], on[3]), ({"cam1", "cam2", "cam3"}, {"cam3"}, {"cam2", "cam3"}))
+        for bad in ({"feed": 0}, {"feed": 6}, {"feed": True}, {"feed": "2"}, {"feed": 2, "camera": "cam9"}):
+            with self.assertRaises(ValueError):
+                self.show.change(bad)
+
+    def test_a_screen_follows_the_feed_it_is_put_on(self):
+        self.go(1)
+        self.show.change({"feed": 2, "camera": "cam3"})
+        self.go(2)
+        self.assertEqual(self.show.wait(None, "tv", timeout=0)["program"], self.first.program)
+        self.show.change({"screen": "tv", "feed": 2})
+        shown = self.show.wait(None, "tv", timeout=0)
+        self.assertEqual((shown["feed"], shown["program"], shown["delay"]), (2, "cam3", 0))
+        self.assertEqual(self.new().wait(None, "tv", timeout=0, feed=2)["feed"], 2)     # hubd restarted: the screen says so
+        self.assertEqual(self.show.wait(None, "odd", timeout=0, feed=9)["feed"], 1)
+        with self.assertRaises(ValueError):
+            self.show.change({"screen": "gone", "feed": 2})
+
+    def test_a_fixed_camera_is_remembered_and_comes_back(self):
+        self.go(1)
+        self.show.change({"feed": 2, "camera": "cam3"})
+        self.show = self.new()
+        second = self.show.feeds[1]
+        self.on_air["cam3"] = False                                            # the last one up when LIVE starts
+        self.go(2)
+        self.assertEqual(second.program, "cam1")
+        self.on_air["cam3"] = True
+        self.go(feed.RETURN_AFTER_S + feed.LEAD_S + 2)
+        self.assertEqual(second.program, "cam3")
+        self.on_air["cam3"] = False                                            # and when it drops out later
+        self.go(8)
+        self.assertNotEqual(second.program, "cam3")
+        self.on_air["cam3"] = True
+        self.go(8)
+        self.assertEqual((second.program, second.settings["auto"]), ("cam3", False))
+        self.connected = False
+        self.show.failed("cam3")                                               # on air, but it can't be fetched
+        self.go(60)
+        self.assertNotEqual(second.program, "cam3")
+
+    def test_turning_the_auto_cut_off_stays_on_the_camera_showing(self):
+        self.go(1)
+        self.assertEqual(self.change({"auto": False})["camera"], "cam1")
+        self.assertIsNone(self.change({"auto": True})["camera"])
+
+    def test_feeds_keep_out_of_each_others_way(self):
+        for number in (1, 2, 3):
+            self.show.wait(None, "screen-%d" % number, timeout=0, feed=number)
+            self.show.change({"feed": number, "shortest": 10, "longest": 30})
+        together = 0
+        for _ in range(400):
+            self.go(1)
+            for number in (1, 2, 3):
+                self.show.saw("screen-%d" % number)
+            spans = sorted(one.changing(one.next["at"]) for one in self.show.feeds[:3] if one.next)
+            together += any(end > start for (_, end), (start, _) in zip(spans, spans[1:]))
+        self.assertEqual(together, 0)
+
+    def test_settings_from_before_there_were_feeds(self):
+        with open(self.path, "w") as f:
+            json.dump({"auto": True, "black": False, "dissolve": True, "shortest": 11, "longest": 12, "left_out": ["cam2"],
+                       "look": {"filter": "punch", "strength": 1, "effects": {}}}, f)
+        state = self.new().state()
+        self.assertEqual((state["dissolve"], state["look"]["filter"]), (True, "punch"))
+        self.assertEqual([one["shortest"] for one in state["feeds"]], [11, 8, 8, 8, 8])
+        self.assertEqual(state["feeds"][0]["left_out"], ["cam2"])
 
 
 class RelayTest(unittest.TestCase):
@@ -296,7 +393,7 @@ class RelayTest(unittest.TestCase):
     def test_over_http(self):
         hub = hubd.Hub(self.cfg, nodes=FakeRig(self.cfg["nodes"]), sleep=lambda s: None, mic=WorkingMic())
         hub.relay.resolve = self.resolve
-        hub.live_stills.grab = lambda url: b"\xff\xd8 " + url.encode()
+        hub.live_stills.grab = lambda source: b"\xff\xd8 " + source[-1].encode()
         base = self.serve(hubd.ThreadingHTTPServer(("127.0.0.1", 0), type("H", (hubd.Handler,), {"hub": hub})))
 
         def ask(path, body=None):
@@ -328,7 +425,7 @@ class StillsTest(unittest.TestCase):
     def test_not_taken_more_often_than_every_few_seconds(self):
         now, taken = [0.0], []
         stills = relay.Stills({"nodes": ["cam1"], "pi_stream_url": "rtsp://%s"}, None, clock=lambda: now[0],
-                              grab=lambda url: taken.append(url) or (b"one" if len(taken) == 1 else None))
+                              grab=lambda source: taken.append(source) or (b"one" if len(taken) == 1 else None))
         self.assertEqual([stills.get("cam1"), stills.get("cam1")], [b"one", b"one"])
         self.assertEqual(len(taken), 1)
         now[0] = 5.0

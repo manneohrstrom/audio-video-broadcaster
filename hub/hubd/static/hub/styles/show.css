@@ -6,11 +6,19 @@
 .link { border: 0; background: none; padding: 0; font: inherit; color: var(--color-text); text-decoration: underline; cursor: pointer; }
 @media (hover: none) { .show-view kbd { display: none; } }
 
+.show-feeds { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.show-feeds button { display: grid; gap: 2px; padding: 9px 11px; border: 0; border-radius: var(--radius-panel); font: inherit; font-size: 13px; text-align: left; background: var(--color-panel); box-shadow: var(--panel-depth); color: var(--color-text); cursor: pointer; }
+.show-feeds span, .show-feeds small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-muted); }
+.show-feeds .unwatched b { color: var(--color-text-muted); }
+.show-feeds button[aria-pressed="true"] { background: var(--color-cream); }
+.show-feeds button[aria-pressed="true"] :is(b, span, small) { color: var(--color-well); }
+
 .show-buttons { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 44%), 1fr)); gap: 14px 12px; }
 .show-camera button { position: relative; display: block; width: 100%; aspect-ratio: 16 / 9; padding: 0; border: 0; border-radius: var(--radius-panel); overflow: hidden; cursor: pointer; background: var(--color-raised); box-shadow: var(--panel-depth); -webkit-tap-highlight-color: transparent; }
 .show-camera img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .show-camera b { position: absolute; inset: auto 0 0; padding: 26px 12px 9px; text-align: left; font-size: 18px; font-weight: 600; background: linear-gradient(transparent, rgba(0, 0, 0, 0.8)); color: #f4eee0; }
 .show-camera b small { margin-left: 8px; font-weight: 400; font-size: 13px; }
+.show-camera b .elsewhere { float: right; }
 .show-camera kbd { position: absolute; left: 9px; top: 9px; }
 .show-camera .when { position: absolute; right: 9px; top: 9px; padding: 4px 9px; border-radius: var(--radius-small); background: #f2c230; color: #1c1500; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .show-camera.on button { box-shadow: 0 0 0 4px var(--color-playhead); }
@@ -26,6 +34,11 @@
 .show-slider { display: grid; grid-template-columns: 104px minmax(0, 1fr) 40px; align-items: center; gap: 10px; font-size: 14px; }
 .show-slider output { text-align: right; font-variant-numeric: tabular-nums; color: var(--color-text-muted); }
 
+.show-view h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.show-screen, .show-playing-keys { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.show-screen .segmented { display: flex; flex-wrap: nowrap; }
+.show-playing progress { width: 100%; accent-color: var(--color-accent); }
+
 .look-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
 .look-head .fold { border: 0; background: none; padding: 4px 0; font: inherit; font-weight: 600; color: inherit; text-align: left; cursor: pointer; }
 .look-head small { margin-left: 6px; font-weight: 400; color: var(--color-text-muted); }
@@ -39,3 +52,4 @@
 .look-filters button[aria-pressed="true"] canvas { box-shadow: 0 0 0 3px var(--color-accent); }
 
 @media (max-width: 860px) { .show-view { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 560px) { .show-feeds { grid-template-columns: repeat(5, minmax(108px, 1fr)); overflow-x: auto; padding-bottom: 4px; } }

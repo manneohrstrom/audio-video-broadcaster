@@ -47,7 +47,8 @@ The routes are all in `hubd/hubd.py`. None need a login. A request is answered o
 | `GET /api/takes`, `GET /api/ingest` | Take log; ingest, drive, audio, render and upload status |
 | `POST /api/rec`, `POST /api/stop` | Start and stop a synced take |
 | `POST /api/live`, `POST /api/live/record-too` | Live mode on or off (`{"on": true}`); whether the next live session is saved too |
-| `/api/show`, `/api/show/screen`, `/api/live/watch/<camera>` | The show: its state and buttons, a screen reporting in, a camera's picture for a screen |
+| `/api/show`, `/api/show/screen`, `/api/live/watch/<camera>` | The show: its feeds, screens and buttons, a screen reporting in, a camera's picture for a screen |
+| `POST /api/playback` | Play a take on the screens (`{"take", "quality": "full" or "light"}`), or `{"stop": true}` |
 | `GET /api/snap/camN.jpg` | A still from a camera, with its settings |
 | `POST /api/camera/camN/settings` | Change a camera's focus, gain or colour gains |
 | `POST /api/picture` | The Pis' picture: the same gain and colour gains (`{"gain", "awb_gains": [red, blue]}`) for every Pi; idle or LIVE only |

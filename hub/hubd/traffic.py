@@ -26,14 +26,16 @@ MEGABIT = 1e6 / 8
 class Traffic:
     """Reads the counters every few seconds and keeps the speeds between two readings."""
 
-    def __init__(self, live_server, cameras, wifi_sent=lambda camera: None, port=PORT, clock=time.monotonic):
+    def __init__(self, live_server, cameras, wifi_sent=lambda camera: None, port=PORT, clock=time.monotonic,
+                 playing=lambda: False):
         """Where the counters come from.
 
         live_server(what): MediaMTX's API answer (relay.Relay.api with GET).
 
-        cameras(): show_cameras(). wifi_sent(camera): a Pi's {"bytes", "time_ns"} from its status,
+        cameras(): hubd's live_cameras(). playing(): is a take playing on the screens? wifi_sent(camera): a Pi's {"bytes", "time_ns"} from its status,
         or None.
         """
+        self.playing = playing
         self.wifi_sent, self.wifi = wifi_sent, {}       # camera -> (its last reading, the rate up to it)
         self.pieces = collections.deque()               # (when, phone, bytes) of the last PIECES_OVER_S
         self.live_server, self.list_cameras, self.port, self.clock = live_server, cameras, port, clock
@@ -62,7 +64,7 @@ class Traffic:
                     ("port", "tx"): read_number(self.port + "/statistics/tx_bytes")}
         paths, sessions = [], []
         listed = self.list_cameras()
-        if any(camera["on_air"] or camera["starting"] for camera in listed):
+        if self.playing() or any(camera["on_air"] or camera["starting"] for camera in listed):
             paths = [path for path in items(self.live_server("paths/list?itemsPerPage=100")) if path.get("ready")]
             sessions = items(self.live_server("webrtcsessions/list?itemsPerPage=500"))
         for path in paths:

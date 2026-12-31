@@ -34,6 +34,7 @@ import live_record  # noqa: E402
 import names  # noqa: E402
 import notify  # noqa: E402
 import phones  # noqa: E402
+import playback  # noqa: E402
 import relay  # noqa: E402
 import request_guard  # noqa: E402
 import sharpness  # noqa: E402
@@ -43,7 +44,7 @@ import traffic  # noqa: E402
 import editor_projects  # noqa: E402
 import health_history  # noqa: E402
 
-VERSION = "0.98.3"
+VERSION = "0.99.0"
 LOOK_TABLE_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")         # a colour table's file name
 YOUTUBE_CHANNEL_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")   # a channel login's file name
 SHOT_LINGER_S = 1.5         # the camera icon stays on this long after a still
@@ -474,10 +475,14 @@ class Hub:
         self.tags = camera_tags.CameraTags(os.path.join(cfg["state_dir"], "camera_tags.json"))
         self.budget = budget.limits(None, 0, {}, {})
         self.relay = relay.Relay(cfg)
-        self.live_stills = relay.Stills(cfg, self.phones)
-        self.show = show.Show(os.path.join(cfg["state_dir"], "show.json"), self.show_cameras, self.relay.received)
-        self.traffic = traffic.Traffic(lambda what: self.relay.api("GET", what), self.show_cameras,
-                                       wifi_sent=lambda n: (self.status.get(n) or {}).get("wifi_sent"))
+        self.playback = playback.Playback(self.relay, self.take_folder, os.path.join(cfg["state_dir"], "proxies"),
+                                          self.wait_for_drive, self.drive_mounted, self.touch_lease, clock=clock)
+        self.live_stills = relay.Stills(cfg, self.phones, playing=self.playback.still)
+        self.show = show.Show(os.path.join(cfg["state_dir"], "show.json"), self.show_cameras, self.video_received,
+                              lead=lambda: self.playback.lead() or show.LEAD_S)
+        self.traffic = traffic.Traffic(lambda what: self.relay.api("GET", what), self.live_cameras,
+                                       wifi_sent=lambda n: (self.status.get(n) or {}).get("wifi_sent"),
+                                       playing=lambda: self.playback.status() is not None)
         self.sharpness_lock = threading.Lock()   # one at a time: OpenCV on a full-HD still uses ~50 MB
         self.snaps_in_flight = 0            # camera snapshots running (REC waits for them)
         # The camera icon on the page: the hub starts every still itself, so it says when a
@@ -687,7 +692,8 @@ class Hub:
                     "lamp": self.lamp.status(),
                     "scratch": self.scratch.status(), "names": self.names.all(),
                     "camera_tags": dict(self.tags.vocabulary(), cameras=self.tags.current()),
-                    "last_take": self.last_take(), "traffic": self.traffic.snapshot()}
+                    "last_take": self.last_take(), "traffic": self.traffic.snapshot(),
+                    "playback": self.playback.status()}
 
     # -- phones
     def phone_poll(self, body):
@@ -702,7 +708,15 @@ class Hub:
         return answer
 
     def show_cameras(self):
-        """The cameras for the show: the Pis, then the phones that are connected.
+        """The cameras for the show: those of the take that plays, or the live ones."""
+        playing = self.playback.cameras()
+        if playing is None:
+            return self.live_cameras()
+        names_given = self.names.all()["cameras"]
+        return [dict(camera, name=names_given.get(camera["id"])) for camera in playing]
+
+    def live_cameras(self):
+        """The Pis, then the phones that are connected.
 
         "starting": a Pi whose stream (re)starts, as every Pi's does when LIVE starts and it gets
         its picture settings (push_live).
@@ -718,12 +732,31 @@ class Hub:
     def watch_live(self, camera, offer):
         """A screen's WebRTC offer for a camera (relay.py); the show hears when it can't be had."""
         try:
-            answer = self.relay.watch(camera, offer)
+            answer = (self.playback if self.playback.status() else self.relay).watch(camera, offer)
         except relay.LiveError:
             self.show.failed(camera)
             raise
         self.show.fetched(camera)
         return answer
+
+    def video_received(self, camera):
+        """Bytes of video from this camera so far, live or from the take that plays; None while nobody watches."""
+        return (self.playback if self.playback.status() else self.relay).received(camera)
+
+    def play(self, take_id, quality):
+        """Play a take on the screens (playback.py), from its beginning. REC and LIVE come first."""
+        if self.rig_busy():
+            raise Refused(["not while a take or live session is running"])
+        if take_id in self.deletes_asked():
+            raise Refused(["the take is being deleted"])
+        try:
+            playing = self.playback.start(take_id, quality)
+        except playback.PlaybackError as error:
+            raise Refused([str(error)]) from None
+        if self.rig_busy():                            # REC or LIVE was pressed meanwhile
+            self.playback.stop()
+            raise Refused(["not while a take or live session is running"])
+        return {"playback": playing}
 
     # -- take log
     def read_log(self):
@@ -1120,6 +1153,7 @@ class Hub:
         """The REC key: start a take, or record what is on air when LIVE is on and the switch is too."""
         if not self.op_lock.acquire(blocking=False):
             raise Refused(["another operation is in progress"])
+        self.playback.stop()
         try:
             if names is None and self.record_too.on and self.is_live():
                 return self._rec_live()
@@ -1556,6 +1590,8 @@ class Hub:
         """
         if self.rig_busy():
             return ["not while a take or live session is running"]
+        if (self.playback.status() or {}).get("take") == take_id:
+            return ["it's playing on the screens: stop it first"]
         st = self.read_ingest_file()
         take = (st.get("takes") or {}).get(take_id)
         if take is None:
@@ -1858,6 +1894,7 @@ class Hub:
         """Switch LIVE on or off, for all cameras or the named ones."""
         if not self.op_lock.acquire(blocking=False):
             raise Refused(["another operation is in progress"])
+        self.playback.stop()
         try:
             with self.lock:
                 on_air_take = self.take if self.state == "recording" and (self.take or {}).get("on_air") else None
@@ -2137,8 +2174,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/show":                    # answers when it's news to the page (show.py)
             asked = urllib.parse.parse_qs(query)
             version = asked.get("after", [""])[0]
+            feed = asked.get("feed", [""])[0]
             return self._send(200, h.show.wait(int(version) if version.isdigit() else None,
-                                               asked.get("screen", [""])[0][:40]))
+                                               asked.get("screen", [""])[0][:40],
+                                               feed=int(feed) if feed.isdigit() else None,
+                                               device=asked.get("device", [""])[0][:40]))
         m = self.P_SHOW_STILL.match(path)
         if m:
             jpeg = h.live_stills.get(m.group(1))
@@ -2353,6 +2393,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, h.set_camera_settings(m.group(1), b))
             if self.path == "/api/show":
                 return self._send(200, h.show.change(b))
+            if self.path == "/api/playback":       # {"take", "quality"}: play it on the screens; {"stop": true}
+                if b.get("stop") is True:
+                    h.playback.stop()
+                    return self._send(200, {"playback": None})
+                if not audio.TAKE.match(str(b.get("take"))):
+                    raise ValueError("bad take")
+                return self._send(200, h.play(b["take"], b.get("quality", "full")))
             if self.path == "/api/show/screen":    # what a screen gets and shows (traffic.py)
                 return self._send(200, h.traffic.report(b) or {})
             if self.path == "/api/picture":        # {"gain", "awb_gains"}: the same for every Pi
@@ -2436,6 +2483,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/ingest/start":
                 return self._send(200, h.ingest_command("start"))
             if self.path == "/api/drive/eject":
+                h.playback.stop()                  # it reads the drive
                 return self._send(200, h.ingest_command("eject"))
             if self.path == "/api/lamp/preview":       # {"look": "recording", "seconds": 5}
                 return self._send(200, h.lamp.preview(b.get("look"), b.get("seconds", 5)))

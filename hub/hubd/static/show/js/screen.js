@@ -1,5 +1,5 @@
-// A screen for the audience (/screen): follows the show the hub decides. Any number of
-// computers can have it open. It fetches one camera at a time from the hub, and the next one
+// A screen for the audience (/screen): follows one of the show's feeds, which the hub decides. Any
+// number of computers can have it open. It fetches one camera at a time from the hub, and the next one
 // just before its turn at a change; the look is applied here.
 import { CameraStream } from "./camera-stream.js";
 import { ProgramPainter } from "./program-painter.js";
@@ -7,8 +7,9 @@ import { followShow } from "./follow-show.js";
 import { camerasNeeded, programAt } from "./program.js";
 import { loadLooks, lookToPaint } from "./looks.js";
 import { keepAwake } from "./keep-awake.js";
-import { drawsWithoutVideos } from "./device.js";
+import { deviceName, drawsWithoutVideos } from "./device.js";
 import { reportEvery } from "./report.js";
+import { rememberFeed, rememberedFeed } from "./screen-feed.js";
 
 const LOOKS_RETRY_MS = 3000;
 const VIDEOS_OUT = drawsWithoutVideos(navigator.userAgent);      // with a look: the <video>s out of the page (device.js)
@@ -20,7 +21,11 @@ const holder = document.getElementById("videos");
 const painter = new ProgramPainter(/** @type {HTMLCanvasElement} */ (document.getElementById("picture")),
                                    id => cameras.has(id) ? cameras.get(id).video : undefined, { light: VIDEOS_OUT });
 const screenId = Math.random().toString(36).slice(2, 10);
-const { clock } = followShow(news => { state = news; }, { screen: screenId });
+let feed = rememberedFeed();
+const { clock } = followShow(news => {
+  state = news;
+  if (news.feed !== feed) rememberFeed(feed = news.feed);
+}, { screen: screenId, device: deviceName(navigator.userAgent), feed: () => feed });
 
 function addVideo(stream) {
   const video = Object.assign(document.createElement("video"), { muted: true, autoplay: true, playsInline: true, srcObject: stream });

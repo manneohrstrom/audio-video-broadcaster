@@ -1,4 +1,4 @@
-// The editor's filters and effects, on every screen. The filter tiles show the last small
+// The editor's filters and effects, the same on every feed. The filter tiles show the last small
 // picture of the camera that's on through each filter.
 import { useEffect, useRef, useState } from "preact/hooks";
 import { html } from "shared/html.js";

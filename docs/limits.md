@@ -21,6 +21,7 @@ Built, but with no recorded test on the real rig:
 - moving the drive to a freshly installed hub;
 - LIVE with a gain above 16, and LIVE much longer than 20 minutes;
 - a really full card or phone;
+- five feeds in LIVE with all four Pis on screens and the session being saved (30 Mbps over the Pis' Wi-Fi, the most it has carried), and a take played on real TVs;
 - the popped-out editor video on two monitors;
 - a render since the audio became part of the edit (2026-12-31);
 - a fresh install on blank cards, more than four Pi cameras, and 60 Hz mains.

@@ -12,6 +12,7 @@ Nothing is decoded or encoded.
 MediaMTX can't look up .local names, so hubd gives it each Pi's address through its API, which
 only this machine can use.
 """
+import collections
 import json
 import re
 import socket
@@ -88,10 +89,33 @@ class Relay:
             self.api("POST", "config/paths/%s/%s" % ("replace" if path else "add", camera),
                      {"source": source, "rtspTransport": "tcp", "sourceOnDemand": True})
 
+    def start_on_demand(self, path, command):
+        """Make sure MediaMTX has this path, and runs the command while someone watches it (playback.py)."""
+        with self.lock:
+            if not self.api("GET", "config/paths/get/" + path):
+                self.api("POST", "config/paths/add/" + path,
+                         {"source": "publisher", "runOnDemand": command, "runOnDemandStartTimeout": "10s",
+                          "runOnDemandCloseAfter": "4s"})
+
+    def remove_paths(self, beginning):
+        """Take away every path whose name begins with this, and end what plays on it."""
+        with self.lock:
+            try:
+                listed = self.api("GET", "config/paths/list?itemsPerPage=1000") or {}
+                for path in listed.get("items") or []:
+                    if path["name"].startswith(beginning):
+                        self.api("DELETE", "config/paths/delete/" + path["name"])
+            except LiveError:
+                pass                                   # it isn't running: then nothing plays either
+
     def received(self, camera):
         """Bytes MediaMTX has had from this camera so far; None while nobody watches it."""
+        return self.received_on(camera)
+
+    def received_on(self, path):
+        """Bytes MediaMTX has had on this path so far; None while nobody watches it."""
         try:
-            path = self.api("GET", "paths/get/" + camera)
+            path = self.api("GET", "paths/get/" + path)
         except LiveError:
             return None
         return path["bytesReceived"] if path and path.get("ready") else None
@@ -125,31 +149,32 @@ class Stills:
     At most one every few seconds per camera, whatever the number of pages asking.
     """
 
-    def __init__(self, cfg, phones, max_age_s=4.0, grab=None, clock=time.monotonic):
+    def __init__(self, cfg, phones, max_age_s=4.0, grab=None, clock=time.monotonic, playing=lambda camera: None):
+        """playing(camera): what to make a picture of while a take plays (playback.Playback.still), or None."""
         self.cfg, self.phones, self.max_age_s, self.clock = cfg, phones, max_age_s, clock
-        self.grab = grab or grab_frame
-        self.locks = {camera: threading.Lock() for camera in cfg["nodes"]}
+        self.grab, self.playing = grab or grab_frame, playing
+        self.locks = collections.defaultdict(threading.Lock)
         self.kept = {}                                 # camera -> (jpeg, when)
 
     def get(self, camera):
         """A JPEG, or None when there isn't one (yet)."""
-        if camera not in self.locks:
+        source = self.playing(camera)
+        if source is None and camera not in self.cfg["nodes"]:
             self.phones.want_snaps()                   # the phone sends a new one with its next poll
             snap = self.phones.get_snap(camera)
             return snap and snap[0]
         with self.locks[camera]:
             jpeg, taken = self.kept.get(camera, (None, None))
             if taken is None or self.clock() - taken >= self.max_age_s:
-                jpeg = self.grab(self.cfg["pi_stream_url"] % camera) or jpeg
+                jpeg = self.grab(source or ["-rtsp_transport", "tcp", "-i", self.cfg["pi_stream_url"] % camera]) or jpeg
                 self.kept[camera] = (jpeg, self.clock())
             return jpeg
 
 
-def grab_frame(url):
-    """One small JPEG from the stream, or None."""
+def grab_frame(source):
+    """One small JPEG, or None. source: ffmpeg's options for its input."""
     try:
-        done = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-rtsp_transport", "tcp", "-i", url, "-frames:v",
-                               "1",
+        done = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", *source, "-frames:v", "1",
                                "-vf", "scale=%d:-2" % STILL_WIDTH, "-q:v", "5", "-f", "image2", "-c:v", "mjpeg", "-"],
                               capture_output=True, timeout=8)
     except (OSError, subprocess.TimeoutExpired):

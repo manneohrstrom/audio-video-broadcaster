@@ -1,5 +1,5 @@
 # LIVE's video through the hub (hub/mediamtx/mediamtx.yml). Always running: it does nothing
-# until a phone goes live or a screen shows a camera.
+# until a phone goes live or a screen shows a camera, live or of a take that plays.
 [Unit]
 Description=MediaMTX: the live video for the show's screens
 After=network-online.target
@@ -11,8 +11,9 @@ ExecStart=/opt/mediamtx/mediamtx /etc/mediamtx/mediamtx.yml
 Restart=on-failure
 RestartSec=2
 TimeoutStopSec=10
-# The hub has 1 GB: live video must never push out a render or hubd.
-MemoryMax=200M
+# The hub has 1 GB: live video must never push out a render or hubd. A take that plays has an
+# ffmpeg in here for each camera on a screen, about 26 MB each (2026-12-31).
+MemoryMax=400M
 
 [Install]
 WantedBy=multi-user.target
