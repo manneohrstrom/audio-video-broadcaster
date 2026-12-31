@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import hubd  # noqa: E402
@@ -14,7 +15,7 @@ from test_hubd import FakeRig  # noqa: E402
 from working_mic import WorkingMic  # noqa: E402
 
 TAKE = "20261207-204906"
-SPANS = {"cam1": (0.0, 100.0), "cam2": (0.0, 100.0), "phone-aaaa": (30.0, 60.0)}
+SPANS = {"cam1": (0.0, 100.0), "cam2": (0.03, 102.5), "phone-aaaa": (30.0, 60.0)}
 
 
 class FakeRelay:
@@ -71,10 +72,12 @@ class PlaybackTest(unittest.TestCase):
         self.assertEqual(self.playback.status(), {"take": TAKE, "quality": "full", "length_s": 100.0, "position_s": 40.0, "cameras": 3})
         self.now += 20
         self.assertEqual(self.on_air(), ["cam1", "cam2"])                      # it had left the take
-        self.now += 41
-        self.assertEqual(self.on_air(), [])                                    # the end
-        self.now += playback.BREAK_S
-        self.assertEqual(self.on_air(), ["cam1", "cam2"])                      # and once more
+        self.now += 39.9
+        self.assertEqual(self.on_air(), ["cam1", "cam2"])                      # to the very end
+        self.now += 0.1 + 100 * 7
+        self.assertEqual((self.on_air(), self.playback.status()["position_s"]), (["cam1", "cam2"], 0.0))
+        self.now += 35
+        self.assertEqual(self.on_air(), ["cam1", "cam2", "phone-aaaa"])        # and round again
 
     def test_every_camera_follows_the_same_clock(self):
         self.playback.start(TAKE)
@@ -83,20 +86,18 @@ class PlaybackTest(unittest.TestCase):
         self.now += 25
         self.playback.watch("cam2", b"an offer")
         first, second = self.relay.paths.values()
-        self.assertTrue(first.endswith("cam1.mov 1003.000"), first)
-        self.assertTrue(second.endswith("cam2.mov 1003.000"), second)
+        self.assertTrue(first.endswith("cam1.mov 1003.000 100.000"), first)
+        self.assertTrue(second.endswith("cam2.mov 1003.000 100.000"), second)
         self.assertEqual(self.playback.received("cam1"), 7)
         with self.assertRaises(ValueError):
             self.playback.watch("cam9", b"an offer")
 
-    def test_a_new_round_has_new_paths_and_stop_takes_them_away(self):
+    def test_a_stream_goes_on_from_round_to_round_and_stop_ends_it(self):
         self.playback.start(TAKE)
         self.playback.watch("cam1", b"an offer")
-        self.now += playback.LEAD_IN_S + 100 + playback.BREAK_S
+        self.now += playback.LEAD_IN_S + 100 * 3
         self.playback.watch("cam1", b"an offer")
-        self.assertEqual(len(set(self.relay.offers)), 2)
-        self.assertEqual(len(self.relay.paths), 1)
-        self.assertTrue(next(iter(self.relay.paths.values())).endswith(" 1114.000"))
+        self.assertEqual((len(set(self.relay.offers)), len(self.relay.paths)), (1, 1))
         self.playback.stop()
         self.assertEqual((self.relay.paths, self.playback.status()), ({}, None))
 
@@ -194,11 +195,25 @@ class FeedTest(unittest.TestCase):
         self.assertAlmostEqual(at, 9, delta=0.05)
         self.assertAlmostEqual(playback_feed.next_keyframe(playback_feed.keyframes(self.file, -3), -3), 5, delta=0.05)
         self.assertIsNone(playback_feed.next_keyframe(times, 99))
-        command = playback_feed.ffmpeg_command(self.file, at, "-")
-        command = [part for part in command[:command.index("-f")] if part != "-re"] + ["-copyts", "-f", "framecrc", "-"]
-        sent = [line for line in subprocess.run(command, capture_output=True, text=True, check=True).stdout.splitlines()
-                if not line.startswith("#")]
-        self.assertEqual(len(sent), 120)                                       # the last 4 of its 8 s, from the keyframe on
+
+    def test_near_the_end_it_starts_with_the_next_round(self):
+        for since, wanted in ((7.5, (9, 9)), (12 * 4 + 5.5, (7, 12 * 4 + 7)), (12 * 4 + 11.5, (5, 12 * 5 + 5))):
+            at, shown = playback_feed.where_to_start(self.file, since, 12)
+            self.assertAlmostEqual(at, wanted[0], delta=0.05)
+            self.assertAlmostEqual(shown, wanted[1], delta=0.05)
+
+    def test_it_loops_without_a_break(self):
+        command = playback_feed.ffmpeg_command("-")
+        command = [part for part in command[:command.index("-c")] if part != "-re"] + ["-c", "copy", "-f", "framecrc", "-"]
+        with mock.patch.object(playback_feed, "LOOPS_FOR_S", 2 * 12):
+            rounds = playback_feed.loop_list(self.file, 9.0, 12)
+        sent = subprocess.run(command, input=rounds, capture_output=True, text=True, check=True).stdout
+        tick = float(next(line for line in sent.splitlines() if line.startswith("#tb 0")).split("/")[1])
+        times = [int(line.split(",")[2]) / tick for line in sent.splitlines() if not line.startswith("#")]
+        steps = [round(after - before, 2) for before, after in zip(times, times[1:])]
+        self.assertAlmostEqual(times[90] - times[0], 3 + 5, delta=0.05)        # this file has no picture for its first 5 s
+        self.assertAlmostEqual(times[90 + 210] - times[90], 12, delta=0.05)    # every round is as long as it was told
+        self.assertEqual(sorted(steps)[-2:], [5.03, 5.03])
 
 
 if __name__ == "__main__":

@@ -18,7 +18,7 @@ export function Playing({ playback, names, say, refreshStatus }) {
   return html`
     <section class="panel show-playing" aria-label="Playing">
       <h2>playing ${takeName(names, take) || take}</h2>
-      <p class="note"><progress max=${length} value=${at}></progress> ${fmtDur(at)} of ${fmtDur(length)} · starts again at the end</p>
+      <p class="note"><progress max=${length} value=${at}></progress> ${fmtDur(at)} of ${fmtDur(length)} · loops until you stop it</p>
       <div class="show-playing-keys">
         <div class="segmented" role="group" aria-label="How it is sent">${QUALITIES.map(([id, label, tip]) => html`
           <button key=${id} title=${tip} aria-pressed=${String(quality === id)} onClick=${() => quality !== id && ask(() => playOnScreens(take, id), "Can't change it")}>${label}</button>`)}</div>

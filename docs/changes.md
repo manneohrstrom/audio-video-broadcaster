@@ -10,7 +10,7 @@ The detailed session log up to 2026-12-31, and the plans and test reports from b
 
 ### 2026-12-31
 - **Five feeds in the show:** each on auto-cut or fixed to one camera, and every screen on one of them. They were all the same before. The first feed took over the old settings. Not yet tried in a real LIVE.
-- **A take can play on the screens** as if it were LIVE, from the archive, in full quality from the drive or light from the preview copies. Tried on the hub with a real take and two screens on a Mac; not yet on the TVs, nor with five screens in full quality.
+- **A take can play on the screens** as if it were LIVE, from the archive, in full quality from the drive or light from the preview copies. It loops without a break until it's stopped. Tried on the hub with a real take and two screens on a Mac; not yet on the TVs, nor with five screens in full quality.
 - **Docs reshaped** by topic: how things are now, measurements, limits, and this list. Phases, plans and "1.0" are gone.
 - **The code tidied:** every public function and class has a docstring, lines are at most 120 long, and each major folder has a README. What the code does hasn't changed, apart from the next point.
 - **Leftovers removed:** the test programs from building the rig (`hub/spike/`, `node/spike/`), the clap check (it assumed files of exactly 30 fps, which ingest no longer makes), and the quick mix, which had had no button since November. Not yet run on the hub.

@@ -3,11 +3,12 @@
 The take's cameras take the place of the live ones: the show cuts between them, fixes a feed to
 one and applies the look, without knowing the difference. Nothing is decoded or encoded: the
 recordings are H.264 that a browser can show, so the hub only reads the files and sends them on.
-There is no sound, as in LIVE. A take starts again when it has ended, until it is stopped.
+There is no sound, as in LIVE. A take loops without a break until it is stopped (user, 2026-12-31).
 
 Every camera has a path of its own on the hub's MediaMTX, which starts playback_feed.py when the
 first screen asks for it and ends it a few seconds after the last one leaves. All of them follow
-one clock, zero_at, so every camera is at the same moment of the take.
+one clock: they start at zero_at and loop after the same length, so they are all at the same
+moment of the take, however often it has gone round.
 
 "Full" plays the recordings on the STUDIO drive (about 16 Mbit/s for each screen), "light" the
 editor's 540p copies on the hub's SD card (about 2 Mbit/s, and no drive needed).
@@ -27,8 +28,9 @@ FEEDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "playback_feed
 CAMERA_FILE = re.compile(r"^((?:cam\d+|phone-[a-z0-9]{4,8})(?:-part\d+)?)\.(mov|mp4)$")
 PATHS = "take-"                 # what the names of its MediaMTX paths begin with
 LEAD_IN_S = 3.0                 # the screens connect before the take's first picture
-BREAK_S = 8.0                   # between two rounds: long enough for the show to end and start afresh
-TAIL_S = 4.0                    # a camera isn't cut to in its last seconds
+TOGETHER_S = 10.0               # cameras that stop within this of the last one count as recorded to the end
+AT_ONCE_S = 1.0                 # and one that starts within this, as there from the beginning
+TAIL_S = 4.0                    # a camera that left the take half way isn't cut to in its last seconds
 # How long before a change a screen connects: a picture can only start at a keyframe, 2 s apart in
 # the Pis' recordings and 0.5 s in the light copies.
 LEAD_S = {"full": 3.5, "light": 2.0}
@@ -53,7 +55,6 @@ class Playback:
         self.starting = threading.Lock()
         self.lock = threading.RLock()
         self.now_playing = None         # {"take", "quality", "files": {camera: {"path", "start_s", "end_s"}}, "length_s", "started_at"}
-        self.paths_of = None            # the round whose paths MediaMTX has
         self.leased_at = self.drive_seen_at = 0.0
 
     # -- start and stop
@@ -67,7 +68,7 @@ class Playback:
             raise PlaybackError("bad quality")
         with self.starting:
             files = self.find_files(take_id, quality)
-            length_s = max(file["end_s"] for file in files.values())
+            length_s = loop_length([file["end_s"] for file in files.values()])
             with self.lock:
                 now = self.clock()
                 same = self.now_playing and self.now_playing["take"] == take_id
@@ -109,11 +110,13 @@ class Playback:
     # -- where it is
 
     def position(self):
-        """(the round, seconds into the take); before 0 in the lead-in. Call with something playing."""
-        playing = self.now_playing
-        whole = LEAD_IN_S + playing["length_s"] + BREAK_S
-        since = max(0.0, self.clock() - playing["started_at"])
-        return int(since // whole), since % whole - LEAD_IN_S
+        """Seconds into the take; below 0 in the lead-in, before the first round. Call with something playing."""
+        since = self.clock() - self.zero_at()
+        return since % self.now_playing["length_s"] if since >= 0 else since
+
+    def zero_at(self):
+        """When the first round's second 0 was, or will be."""
+        return self.now_playing["started_at"] + LEAD_IN_S
 
     def status(self):
         """For the pages; None when nothing plays."""
@@ -122,7 +125,7 @@ class Playback:
                 return None
             playing = self.now_playing
             return {"take": playing["take"], "quality": playing["quality"], "length_s": round(playing["length_s"], 1),
-                    "position_s": round(min(max(self.position()[1], 0.0), playing["length_s"]), 1),
+                    "position_s": round(max(self.position(), 0.0), 1),
                     "cameras": len(playing["files"])}
 
     def lead(self):
@@ -138,9 +141,8 @@ class Playback:
         with self.lock:
             if not self.now_playing or not self.drive_is_there():
                 return None
-            _, at = self.position()
-            return [{"id": camera, "starting": False,
-                     "on_air": file["start_s"] - LEAD_IN_S <= at < file["end_s"] - TAIL_S}
+            at, length_s = self.position(), self.now_playing["length_s"]
+            return [{"id": camera, "starting": False, "on_air": has_picture(file, at, length_s)}
                     for camera, file in self.now_playing["files"].items()]
 
     def drive_is_there(self):
@@ -160,8 +162,8 @@ class Playback:
     # -- its video
 
     def path_name(self, camera):
-        """The camera's MediaMTX path in this round. Another round or take never gets the same one."""
-        return "%s%d-%d-%s" % (PATHS, self.now_playing["started_at"] * 1000, self.position()[0], camera)
+        """The camera's MediaMTX path. Another take never gets the same one."""
+        return "%s%d-%s" % (PATHS, self.now_playing["started_at"] * 1000, camera)
 
     def watch(self, camera, offer):
         """Connect a screen to a camera of the take: its WebRTC offer in, MediaMTX's answer out."""
@@ -169,12 +171,9 @@ class Playback:
             file = self.now_playing and self.now_playing["files"].get(camera)
             if not file:
                 raise ValueError("unknown camera")
-            path, (number, at) = self.path_name(camera), self.position()
-            if self.paths_of != number:
-                self.forget_paths()
-                self.paths_of = number
-            zero_at = self.clock() - at
-            self.relay.start_on_demand(path, shlex.join([sys.executable, FEEDER, file["path"], "%.3f" % zero_at]))
+            path = self.path_name(camera)
+            self.relay.start_on_demand(path, shlex.join([sys.executable, FEEDER, file["path"], "%.3f" % self.zero_at(),
+                                                         "%.3f" % self.now_playing["length_s"]]))
         return self.relay.exchange(path + "/whep", offer, WATCH_TIMEOUT_S, camera)
 
     def received(self, camera):
@@ -185,7 +184,6 @@ class Playback:
 
     def forget_paths(self):
         """Take the paths away from MediaMTX, which also ends whatever still plays on them."""
-        self.paths_of = None
         self.relay.remove_paths(PATHS)
 
     def still(self, camera):
@@ -198,8 +196,19 @@ class Playback:
             if not file:
                 return None
             light = os.path.join(self.proxies_dir, self.now_playing["take"], camera + ".mp4")
-            at = min(max(self.position()[1], file["start_s"]), file["end_s"] - 1)
+            at = min(max(self.position(), file["start_s"]), file["end_s"] - 1)
             return ["-seek_timestamp", "1", "-ss", "%.3f" % at, "-i", light if os.path.isfile(light) else file["path"]]
+
+
+def loop_length(ends):
+    """How long one round is: until the first camera stops of those that were recorded to the end."""
+    return min(end for end in ends if end >= max(ends) - TOGETHER_S)
+
+
+def has_picture(file, at, length_s):
+    """Has this camera a picture at this moment of the take, and for a while after it?"""
+    started = file["start_s"] <= AT_ONCE_S or at >= file["start_s"]
+    return started and (file["end_s"] >= length_s or at < file["end_s"] - TAIL_S)
 
 
 def probe_file(path, ffprobe="ffprobe"):
