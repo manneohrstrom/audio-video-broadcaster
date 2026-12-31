@@ -3,7 +3,7 @@
 // player (media/video-player.js); until a camera's frame is decoded, its strip thumbnail
 // stands in, enlarged. In the Story step a 9:16 frame on top shows the story's slice
 // (story.js): drag it for the camera that's showing; the slice is copied every frame into
-// the Story panel's preview. In the Title step, paused on the YouTube thumbnail's frame, the
+// the Story panel's preview. In the Video step, paused on the YouTube thumbnail's frame, the
 // thumbnail shows: the frame darkened, the title twice the size (hub/ingest/video_thumbnail.py).
 import { useEffect, useRef } from "preact/hooks";
 import { html } from "./html.js";
@@ -326,11 +326,11 @@ function thumbnailText(store) {
   return titleText(store.title) || (store.project.song.name || "").trim().toUpperCase();
 }
 
-/** The thumbnail on top while paused on its frame in the Title step (and nowhere else); its
+/** The thumbnail on top while paused on its frame in the Video step (and nowhere else); its
  *  layers sit above the border and logo, as the render darkens the whole frame. */
 function showThumbnail(store, skimCamera, seconds, dim, title) {
   const thumbnail = store.thumbnail;
-  const on = !!thumbnail && store.step === "title" && !skimCamera && !store.isPlaying
+  const on = !!thumbnail && store.step === "video" && !skimCamera && !store.isPlaying
     && Math.abs(seconds - thumbnail.atSeconds) < 0.5 / 30;
   const dimOpacity = on ? String(thumbnail.darken) : "0";
   if (dim.style.opacity !== dimOpacity) dim.style.opacity = dimOpacity;

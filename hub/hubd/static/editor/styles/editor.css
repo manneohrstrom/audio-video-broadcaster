@@ -13,7 +13,9 @@
 
 /* -- header: the instrument's top strip */
 .editor-header {
-  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: var(--space-4);
+  /* The steps and what every step has come right after the name, and only the step's own keys
+     (.step-keys) are on the right: so nothing moves when the step changes */
+  display: grid; grid-template-columns: minmax(0, max-content) auto minmax(auto, 1fr); align-items: center; gap: var(--space-4);
   padding-block: 10px; border-bottom: 1px solid var(--color-line);
 }
 .song-title { display: flex; align-items: baseline; gap: 10px; min-width: 0; white-space: nowrap; overflow: hidden; }
@@ -40,8 +42,9 @@
   color: var(--color-text-muted); font-size: var(--font-size-small);
 }
 .preview-notice.done::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--color-good); box-shadow: 0 0 6px var(--color-good); }
-.header-actions { display: flex; gap: var(--space-2); justify-content: flex-end; align-items: center; }
-.save-state { color: var(--color-text-muted); font-size: var(--font-size-small); display: inline-flex; align-items: center; gap: 6px; }
+.header-actions, .step-keys { display: flex; gap: var(--space-2); align-items: center; }
+.step-keys { margin-left: auto; }
+.save-state { color: var(--color-text-muted); font-size: var(--font-size-small); display: inline-flex; align-items: center; gap: 6px; min-width: 88px; white-space: nowrap; }
 .save-state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--color-good); box-shadow: 0 0 6px var(--color-good); }
 .save-state.error { color: var(--color-problem); }
 .save-state.error::before { background: var(--color-problem); box-shadow: 0 0 6px var(--color-problem); }
@@ -57,6 +60,8 @@
 .button:hover:not(:disabled), .round-key:hover:not(:disabled) { background: #46413b; }
 .button:active:not(:disabled), .round-key:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 0 0 var(--color-raised-edge); }
 .button:disabled, .round-key:disabled { opacity: 0.35; cursor: default; }
+.button.older-audio svg { color: var(--color-signal); }        /* the edit isn't using the newest audio */
+.button.play-part { min-width: 128px; justify-content: center; }        /* the same width for "Stop" */
 .button.small { padding: 4px 11px; font-size: var(--font-size-small); }
 .button.primary { background: var(--color-cream); color: var(--color-well); font-weight: 600; box-shadow: 0 2px 0 #9d9584, inset 0 1px 0 rgba(255, 255, 255, 0.5); }
 .button.primary:hover:not(:disabled) { background: #f0e9da; }
@@ -366,7 +371,7 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px va
 .title-time { font: 500 15px var(--font-numbers); min-width: 4.5em; }
 .title-duration { grid-template-columns: 84px 1fr 48px; }
 
-/* "Make video": upload to YouTube (only when the hub is signed in) */
+/* "Generate video": upload to YouTube (only when the hub is signed in) */
 .make-video .youtube-choice { display: inline-flex; align-items: center; gap: 6px; color: var(--color-text-muted); font-size: var(--font-size-small); cursor: pointer; }
 .make-video .youtube-choice select { background: var(--color-raised); color: var(--color-text); border: 0; border-radius: var(--radius-key); padding: 2px 8px; font: inherit; box-shadow: var(--key-depth); }
 

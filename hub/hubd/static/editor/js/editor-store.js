@@ -42,7 +42,7 @@ export class EditorStore {
     // today's state when it was open here before, or null. Nothing can be changed meanwhile.
     this.viewing = project.checkpoint ? { checkpoint: project.checkpoint, previous: null } : null;
 
-    this.step = "cut";                       // "cut" | "look" | "title" | "story"
+    this.step = "cut";                       // "cut" | "look" | "video" (title, border, thumbnail) | "story"
     this.looks = null;                       // looks.json, loaded by the page
     this.comparing = false;                  // held down on the video: show without the look
 

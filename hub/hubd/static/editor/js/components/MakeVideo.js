@@ -1,10 +1,10 @@
-// "Make video" in the editor's header: saves the edit and asks the hub to render it as this
+// "Generate video" in the editor's header, in the Video step only (user, 2026-12-31): saves the edit and asks the hub to render it as this
 // song's next video (video 1, 2, 3, …, each with the edit's audio;
 // hub-ingest's edit_render.py: full-quality originals, YouTube settings). The hub makes a
 // checkpoint of the edit and renders that, so the button can be pressed again at once for the
 // next clip while the first ones wait in the queue (user, 2026-12-31). With a YouTube channel
 // chosen for the song (kept with its edit) the finished video goes there as a private video.
-// In the Story step it is "Make story" (kind "story"): the Instagram story, 9:16, from the
+// In the Story step it is "Generate story video" (kind "story"): the Instagram story, 9:16, from the
 // story's start to its end (hub/ingest/story_render.py), never uploaded.
 // Finished videos are watched and found on the hub page, not here (user, 2026-12-31).
 import { useEffect, useState } from "preact/hooks";
@@ -108,7 +108,7 @@ export function MakeVideo({ store, kind = "edit" }) {
               title=${isStory
                 ? `Render a new Instagram story (9:16) from the full-quality cameras: it shows on the hub page to download`
                 : `Render a new video version from the full-quality cameras, ready for YouTube`}>
-        <${Icon} name=${isStory ? "phone" : "clapper"} size=${16} />Make ${what}
+        <${Icon} name=${isStory ? "phone" : "clapper"} size=${16} />${isStory ? "Generate story video" : "Generate video"}
       </button>
     </div>`;
 }

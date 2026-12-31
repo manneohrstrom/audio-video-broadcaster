@@ -1,4 +1,4 @@
-// Step 3, the title (docs/editor-plan.md section 5b): first where the video starts and ends
+// Step 3, the video (docs/editor-plan.md section 5b): first where the video starts and ends
 // (user, 2026-11-21: the clap and the count-in stay in the edit but not in the video), then
 // the title sequence that opens the video (user, 2026-11-21): "Brockley Live" from black,
 // the song's title in its colour, then the video with a strip along the bottom for "Names stay
@@ -6,6 +6,7 @@
 // video by hub/ingest/title_render.py. Then the YouTube thumbnail (user, 2026-12-01): a frame
 // of the video with the title on it (hub/ingest/video_thumbnail.py).
 import { html } from "./html.js";
+import { PlayButton } from "./PlayButton.js";
 import { formatSeconds } from "../time-format.js";
 import { MAX_CHARACTERS, MAX_LINES, CREAM, DETAILS_IN, VIDEO_IN, BRAND_AFTER_SEQUENCE_SECONDS, LOGO_WITHOUT_TITLE_SECONDS,
          THUMBNAIL_DEFAULT_DARKEN, THUMBNAIL_MAX_DARKEN } from "../title/title-layout.js";
@@ -17,13 +18,18 @@ const MAX_SECONDS = 20;            // the slider; the hub accepts 1-60
 export function TitlePanel({ store, transport }) {
   const title = store.title;
   const set = changes => store.setTitle(changes);
-  // Watch it from the top: the video's start.
-  const preview = () => { transport.seek(store.inSeconds); if (!store.isPlaying) transport.play(); };
   const extraColour = store.branding && !COLOURS.some(([value]) => value === store.brandingColour)
     ? [[store.brandingColour, "The border's colour"]] : [];
 
   return html`
-    <section class="look-panel title-panel" aria-label="Title" data-edit>
+    <section class="look-panel title-panel" aria-label="Video" data-edit>
+      <div class="look-section">
+        <span class="row-title">Video</span>
+        <p class="look-hint">The whole video from its start to its end, as it will look.</p>
+        <div class="strength-actions">
+          <${PlayButton} store=${store} transport=${transport} step="video" label="Play the video" />
+        </div>
+      </div>
       <${StartAndEnd} store=${store} />
       <div class="look-section">
         <label class="title-switch">
@@ -68,9 +74,6 @@ export function TitlePanel({ store, transport }) {
           <output>${title.duration_s.toFixed(1)} s</output>
         </div>
         <p class="look-hint">The strip comes in at ${DETAILS_IN} s into the video.</p>
-        <div class="strength-actions">
-          <button class="button small" onClick=${preview}>Play the opening</button>
-        </div>
       </fieldset>
       <${BorderAndLogo} store=${store} />
       <${Thumbnail} store=${store} transport=${transport} />

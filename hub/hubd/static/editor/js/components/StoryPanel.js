@@ -2,11 +2,12 @@
 // its look, from the story's own start to its end; no title sequence, no border and logo.
 // The slice is placed per camera: drag on the video (VideoWindow) for the camera that's
 // showing, or use the sliders here. The preview at the top is the story as it will look
-// (VideoWindow draws it every frame into store.storyPreviewCanvas). "Make story" is in the
+// (VideoWindow draws it every frame into store.storyPreviewCanvas). "Generate story video" is in the
 // header; the stories show on the hub page with the song's videos, ready to download.
 // At each cut the two slices dissolve with the slice staying put (the default), or (chosen per
 // cut under "Cuts") the slice glides to the next camera's place (story.js).
 import { html } from "./html.js";
+import { PlayButton } from "./PlayButton.js";
 import { formatSeconds } from "../time-format.js";
 import { CENTRE, INSTAGRAM_CLIP_SECONDS, cutsInStory, sliceLeftShare } from "../story.js";
 
@@ -15,7 +16,6 @@ const PREVIEW_HEIGHT = 480;
 const PLACES = [[0, "Left"], [CENTRE, "Middle"], [1, "Right"]];
 
 export function StoryPanel({ store, transport }) {
-  const playStory = () => { transport.seek(store.storyInSeconds); if (!store.isPlaying) transport.play(); };
   return html`
     <section class="look-panel story-panel" aria-label="Story">
       <div class="look-section story-top">
@@ -28,7 +28,7 @@ export function StoryPanel({ store, transport }) {
             dissolve, or the slice glides across: choose under Cuts.</p>
           <p class="look-hint">The slice is a third of the frame's width, so the story is that part scaled up.</p>
           <div class="strength-actions">
-            <button class="button small" onClick=${playStory}>Play the story</button>
+            <${PlayButton} store=${store} transport=${transport} step="story" label="Play the story" />
           </div>
         </div>
       </div>

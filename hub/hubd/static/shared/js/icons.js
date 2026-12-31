@@ -51,6 +51,7 @@ const PATHS = {
   download: () => html`<path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5" /><path d="M5 19.5h14" />`,
   projector: () => html`<rect x="3" y="8" width="18" height="9" rx="2" /><circle cx="15.5" cy="12.5" r="2.5" /><path d="M6 11.5h4M6 20l1-3m11 3-1-3M12 5V3m4 2.5L17.5 4M8 5.5 6.5 4" />`,
   upload: () => html`<path d="M12 15V4m-4.5 4.5L12 4l4.5 4.5" /><path d="M5 19.5h14" />`,
+  warning: () => html`<path d="M12 4 2.8 20h18.4z" /><path d="M12 10v4.5M12 17.2v.1" />`,
   trash: () => html`<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13" /><path d="M10 11v5.5M14 11v5.5" />`,
   eject: () => html`<path d="M5 14 12 6l7 8z" /><path d="M5 18.5h14" />`,
   note: () => html`<path d="M9 17V5l10-2v12" /><circle cx="6.5" cy="17" r="2.5" /><circle cx="16.5" cy="15" r="2.5" />`,

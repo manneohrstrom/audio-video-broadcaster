@@ -13,8 +13,8 @@ export function checkpointName(checkpoint) {
 
 const WHY = {
   manual: "saved by you",
-  video: "Make video",
-  story: "Make story",
+  video: "Generate video",
+  story: "Generate story video",
   before_restore: "kept before restoring an older one",
   before_smart_cut: "kept before a smart cut",
   before_new_audio: "kept before the audio was replaced",

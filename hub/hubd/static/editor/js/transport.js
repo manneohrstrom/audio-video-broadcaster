@@ -9,10 +9,13 @@ export class Transport {
   constructor(store) {
     this.store = store;
     this.player = new BouncePlayer(store.project.bounce.url, store.bounceOffsetSeconds);
+    this.endSeconds = null;              // play(end): where this playback stops by itself
   }
 
-  async play() {
+  /** endSeconds: () => where to stop by itself (asked every frame: the end can be moved meanwhile). */
+  async play(endSeconds = null) {
     const store = this.store;
+    this.endSeconds = endSeconds;
     if (store.playheadSeconds >= store.songSeconds - 0.05) store.playheadSeconds = 0;
     store.isPlaying = true;
     store.notify();
@@ -42,6 +45,7 @@ export class Transport {
     const wasPlaying = store.isPlaying;
     if (wasPlaying) this.player.pause(store.playheadSeconds);
     store.playheadSeconds = Math.max(0, Math.min(store.songSeconds, seconds));
+    if (this.endSeconds && store.playheadSeconds >= this.endSeconds()) this.endSeconds = null;    // moved past it: play on
     if (wasPlaying) this.player.play(store.playheadSeconds);
     store.notify();
   }
@@ -56,9 +60,10 @@ export class Transport {
     this.followBounce();
     if (!store.isPlaying || !this.player.isPlaying) return;
     store.playheadSeconds = this.player.currentSongSeconds(store.playheadSeconds);
-    if (store.playheadSeconds >= store.songSeconds) {
+    const end = Math.min(store.songSeconds, this.endSeconds ? this.endSeconds() : Infinity);
+    if (store.playheadSeconds >= end) {
       this.pause();
-      store.playheadSeconds = store.songSeconds;
+      store.playheadSeconds = end;
     }
     const visibleSeconds = store.timelineWidth / store.pixelsPerSecond;
     if (!store.fitWholeSong && store.playheadSeconds > store.viewStartSeconds + visibleSeconds * 0.92) {

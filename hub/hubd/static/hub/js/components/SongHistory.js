@@ -24,7 +24,7 @@ const videoFileName = (takeLabel, song, video) => `${takeLabel} - ${song.name} -
 const editorLink = (take, song, checkpoint = null) =>
   `/editor/?take=${encodeURIComponent(take)}&song=${encodeURIComponent(song)}${checkpoint ? `&checkpoint=${checkpoint.id}` : ""}`;
 
-/** A video render's progress (the editor's "Make video"): Render → Check → Write (→ YouTube). */
+/** A video render's progress (the editor's "Generate video"): Render → Check → Write (→ YouTube). */
 function RenderChips({ render }) {
   const error = render.error || "";
   const failed = render.status !== "error" ? null

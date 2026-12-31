@@ -35,7 +35,7 @@
 
   /* Meaning */
   --color-cream: #e4dccb;          /* a light keycap: the main key of a group */
-  --color-signal: #ff6a13;         /* the one action that makes something: Make video, Save sync */
+  --color-signal: #ff6a13;         /* the one action that makes something: Generate video, Save sync */
   --color-accent: #f2c230;         /* selection and focus: the calculator's equals key */
   --color-playhead: #e8322b;       /* the red eye: the playhead, playing */
   --color-good: #62a05a;           /* saved, synced */

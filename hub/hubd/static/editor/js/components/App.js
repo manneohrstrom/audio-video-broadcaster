@@ -127,7 +127,8 @@ function Editor({ project }) {
         <nav class="steps" aria-label="Steps">
           <button aria-current=${store.step === "cut" ? "step" : null} onClick=${() => store.setStep("cut")}><${Icon} name="scissors" />Cut</button>
           <button aria-current=${store.step === "look" ? "step" : null} onClick=${() => store.setStep("look")}><${Icon} name="eye" />Look</button>
-          <button aria-current=${store.step === "title" ? "step" : null} onClick=${() => store.setStep("title")}><${Icon} name="title" />Title</button>
+          <button aria-current=${store.step === "video" ? "step" : null} onClick=${() => store.setStep("video")}
+                  title="The video: its title, border and thumbnail, and making it"><${Icon} name="clapper" />Video</button>
           <button aria-current=${store.step === "story" ? "step" : null} onClick=${() => store.setStep("story")}
                   title="An Instagram story: a 9:16 slice of the video"><${Icon} name="phone" />Story</button>
         </nav>
@@ -138,11 +139,14 @@ function Editor({ project }) {
           <button class="round-key" disabled=${!store.history.canUndo} onClick=${() => store.undo()} aria-label="Undo" title=${`Undo${store.history.canUndo ? ": " + store.history.undoLabel : ""} (⌘Z)`}><${Icon} name="undo" /></button>
           <button class="round-key" disabled=${!store.history.canRedo} onClick=${() => store.redo()} aria-label="Redo" title=${`Redo${store.history.canRedo ? ": " + store.history.redoLabel : ""} (⇧⌘Z)`}><${Icon} name="redo" /></button>
           <${Checkpoints} key="checkpoints" store=${store} transport=${transport} thumbnailsByCamera=${thumbnailsByCamera} />
-          ${project.newer_audio && html`<button class="button" onClick=${() => updateAudio(store, transport)}
-                  title=${`This edit has older audio. Use ${project.newer_audio} instead: your cuts, look and titles stay, and the edit as it is now stays as a checkpoint`}>Update with latest audio</button>`}
-          <button class="button" onClick=${() => { transport.pause(); store.openSync(); }}
-                  title=${`Move the audio against the video. It sits ${positionText(store)}`}><${Icon} name="tuningFork" size=${16} />Sync</button>
-          ${store.step === "story" ? html`<${MakeVideo} key="story" store=${store} kind="story" />` : html`<${MakeVideo} key="video" store=${store} />`}`}
+          <div class="step-keys">
+            ${store.step === "cut" && project.newer_audio && html`<button class="button older-audio" onClick=${() => updateAudio(store, transport)}
+                    title=${`This edit has older audio. Use ${project.newer_audio} instead: your cuts, look and titles stay, and the edit as it is now stays as a checkpoint`}><${Icon} name="warning" size=${17} />Update with latest audio</button>`}
+            ${store.step === "cut" && html`<button class="button" onClick=${() => { transport.pause(); store.openSync(); }}
+                    title=${`Move the audio against the video. It sits ${positionText(store)}`}><${Icon} name="tuningFork" size=${16} />Sync audio</button>`}
+            ${store.step === "video" && html`<${MakeVideo} key="video" store=${store} />`}
+            ${store.step === "story" && html`<${MakeVideo} key="story" store=${store} kind="story" />`}
+          </div>`}
         </div>
         <${PreviewNotice} store=${store} project=${project} />
       </header>`}
@@ -153,7 +157,7 @@ function Editor({ project }) {
             <${TransportBar} store=${store} transport=${transport} popup=${popup} showZoom=${!cutLayout} />
           </div>
           ${store.step === "look" && !store.syncMode && html`<${LookPanel} store=${store} />`}
-          ${store.step === "title" && !store.syncMode && html`<${TitlePanel} store=${store} transport=${transport} />`}
+          ${store.step === "video" && !store.syncMode && html`<${TitlePanel} store=${store} transport=${transport} />`}
           ${store.step === "story" && !store.syncMode && html`<${StoryPanel} store=${store} transport=${transport} />`}
         </div>
         ${cutLayout && html`<${Splitter} orientation="vertical" onResize=${setVideoWidth} />`}

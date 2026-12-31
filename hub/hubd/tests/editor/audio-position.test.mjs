@@ -35,7 +35,7 @@ test("the range is where the audio and the Pi cameras overlap", () => {
 test("saving Sync moves the audio, keeps the cuts on the same pictures, and is undone like a cut", () => {
   const store = open();
   store.playheadSeconds = 12;
-  store.setStep("title");
+  store.setStep("video");
   store.openSync();
   assert.equal(store.songSeconds, 100);
   assert.deepEqual(store.cuts.map(cut => cut.cameraId), ["cam2"]);      // the camera that was on
@@ -43,7 +43,7 @@ test("saving Sync moves the audio, keeps the cuts on the same pictures, and is u
   store.undo();                                                          // nothing to undo in here
   store.moveBounceBy(25);                                                // now starts 20 s into the video
   store.closeSync(true);
-  assert.equal(store.step, "title");
+  assert.equal(store.step, "video");
   assert.equal(store.songSeconds, 65);
   assert.deepEqual(cutsOnTheVideo(store), [[20, "cam2"], [30, "cam1"]]);
   assert.deepEqual([store.inSeconds, store.outSeconds], [0, 30]);        // 20..50 s of the video
