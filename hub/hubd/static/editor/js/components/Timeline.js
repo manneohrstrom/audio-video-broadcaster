@@ -5,6 +5,8 @@ import { html } from "./html.js";
 import { layoutLanes, TimelineDrawing, readColours } from "../timeline/timeline-drawing.js";
 import { attachTimelinePointer } from "../timeline/timeline-pointer.js";
 import { everyFrame } from "../frame-loop.js";
+import { Icon } from "shared/icons.js";
+import { positionText } from "./SyncBar.js";
 
 export function Timeline({ store, transport, thumbnailsByCamera, waveform, compact = false }) {
   const canvasRef = useRef(null);
@@ -46,7 +48,7 @@ export function Timeline({ store, transport, thumbnailsByCamera, waveform, compa
           const style = { top: `${lane.top}px`, height: `${lane.height}px` };
           if (lane.type === "program") return html`<div class="lane-label" style=${style}><div><strong>Video</strong><small>what's showing</small></div></div>`;
           if (lane.type === "music") return html`<div class="lane-label" style=${style} title="What the smart cut heard: hover a section or a mark"><div><strong>Music</strong><small>as Gemini heard it</small></div></div>`;
-          if (lane.type === "waveform") return html`<div class="lane-label" style=${style}><div><strong>Audio</strong><small>${store.syncMode ? "drag to move it" : store.project.bounce.file_name}</small></div></div>`;
+          if (lane.type === "waveform") return html`<${AudioLabel} store=${store} transport=${transport} style=${style} />`;
           if (lane.type !== "camera") return null;
           const camera = lane.camera;
           return html`
@@ -65,4 +67,17 @@ export function Timeline({ store, transport, thumbnailsByCamera, waveform, compa
                 aria-label="Cameras over the song. Hover to look; drag on a camera to use it for that stretch; drag a shot to slide it."></canvas>
       </div>
     </section>`;
+}
+
+/** The audio track's name: a triangle when a newer file was uploaded, and the pencil that opens Sync (user, 2026-12-31). */
+function AudioLabel({ store, transport, style }) {
+  const { newer_audio: newer, bounce } = store.project;
+  return html`
+    <div class="lane-label audio" style=${style}>
+      <div><strong>Audio${newer && html`<span class="older-audio" role="img" aria-label="Older audio"
+          title=${`This edit has older audio: ${newer} is newer. "Update with latest audio" in the Cut step uses it`}><${Icon} name="warning" size=${14} /></span>`}</strong>
+        <small>${store.syncMode ? "drag to move it" : bounce.file_name}</small></div>
+      ${!store.syncMode && !store.viewing && html`<button class="lane-edit" aria-label="Sync audio" onClick=${() => { transport.pause(); store.openSync(); }}
+          title=${`Sync audio: move it against the video. It sits ${positionText(store)}`}><${Icon} name="pencil" size=${15} /></button>`}
+    </div>`;
 }

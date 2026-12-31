@@ -24,7 +24,7 @@ import { TitlePanel } from "./TitlePanel.js";
 import { StoryPanel } from "./StoryPanel.js";
 import { MakeVideo } from "./MakeVideo.js";
 import { Checkpoints, ViewingBar } from "./Checkpoints.js";
-import { SyncBar, positionText } from "./SyncBar.js";
+import { SyncBar } from "./SyncBar.js";
 import { PreviewNotice } from "./PreviewNotice.js";
 import { withLookTables } from "../look/look-tables.js";
 import { Icon } from "shared/icons.js";
@@ -142,8 +142,6 @@ function Editor({ project }) {
           <div class="step-keys">
             ${store.step === "cut" && project.newer_audio && html`<button class="button older-audio" onClick=${() => updateAudio(store, transport)}
                     title=${`This edit has older audio. Use ${project.newer_audio} instead: your cuts, look and titles stay, and the edit as it is now stays as a checkpoint`}><${Icon} name="warning" size=${17} />Update with latest audio</button>`}
-            ${store.step === "cut" && html`<button class="button" onClick=${() => { transport.pause(); store.openSync(); }}
-                    title=${`Move the audio against the video. It sits ${positionText(store)}`}><${Icon} name="tuningFork" size=${16} />Sync audio</button>`}
             ${store.step === "video" && html`<${MakeVideo} key="video" store=${store} />`}
             ${store.step === "story" && html`<${MakeVideo} key="story" store=${store} kind="story" />`}
           </div>`}
@@ -164,6 +162,7 @@ function Editor({ project }) {
         ${cutLayout && html`<div class="beside-splitter">
           <div class="timeline-tools"><${AiCutBar} store=${store} /><${MoveBar} store=${store} /><${ZoomSlider} store=${store} /></div>
           ${timeline}
+          <${DissolveSlider} store=${store} />
         </div>`}
       </div>
       ${store.syncMode && html`<${Splitter} onResize=${setVideoHeight} />`}
@@ -176,27 +175,24 @@ function Editor({ project }) {
           <kbd>,</kbd><kbd>.</kbd> 10 ms · <kbd>⇧</kbd><kbd>,</kbd><kbd>.</kbd> 1 frame ·
           <kbd>1</kbd>–<kbd>${store.cameras.length}</kbd> camera · <kbd>space</kbd> play
         </span>
-        <${ModelPlate} />
       </footer>` : html`
       <footer class="editor-footer">
-        <label for="dissolve">Dissolve
-          <input id="dissolve" type="range" min="0" max="0.8" step="0.05" value=${store.dissolveSeconds}
-                 onInput=${event => store.setDissolve(Number(event.target.value))} />
-          <output>${store.dissolveSeconds.toFixed(2)} s</output>
-        </label>
         <span class="shortcuts">
           drag on a camera to use it there · drag a shot to slide it · <kbd>space</kbd> play ·
           <kbd>1</kbd>–<kbd>${store.cameras.length}</kbd> camera from the playhead · <kbd>←</kbd><kbd>→</kbd> frame ·
           <kbd>⌫</kbd> remove cut · <kbd>I</kbd><kbd>O</kbd> ${store.step === "story" ? "story" : "video"} start / end · <kbd>⌘Z</kbd> undo
         </span>
-        <${ModelPlate} />
       </footer>`}
       ${store.toast && html`<div class="toast" role="status">${store.toast}</div>`}
     </div>`;
 }
 
-/** The little plate on the instrument's corner, as on the back of a 1970s radio. */
-function ModelPlate() {
-  return html`<span class="model-plate" title="Studio Multicam editor · made at home, not on Jupiter">
-    <span class="grille" aria-hidden="true"></span>SM-1 <small>multicam</small></span>`;
+/** How long the dissolve at every cut is: in the Cut step only, right under the tracks (user, 2026-12-31). */
+function DissolveSlider({ store }) {
+  return html`
+    <label class="dissolve" for="dissolve" title="How long one camera takes to dissolve into the next, at every cut"><span>Dissolve</span>
+      <input id="dissolve" type="range" min="0" max="0.8" step="0.05" value=${store.dissolveSeconds}
+             onInput=${event => store.setDissolve(Number(event.target.value))} />
+      <output>${store.dissolveSeconds.toFixed(2)} s</output>
+    </label>`;
 }
