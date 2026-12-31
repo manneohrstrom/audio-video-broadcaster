@@ -210,10 +210,23 @@ code { font-size: 13px; color: var(--color-text-muted); }
 .archive-status b { color: var(--color-text); font-weight: 600; }
 .archive-keys { display: flex; gap: 8px; flex-wrap: wrap; }
 .take { display: grid; gap: 8px; padding: 14px 16px; border-radius: var(--radius-panel); background: var(--color-panel); box-shadow: var(--panel-depth); }
+.take { position: relative; isolation: isolate; }
+/* A moment from the take behind its card (TakeMoment.js): faint, and faded out below, since a
+   card can be much taller than a picture. On a light theme it's lightened instead of darkened. */
+.take-moment { position: absolute; inset: 0; z-index: -1; overflow: hidden; border-radius: inherit; pointer-events: none; }
+.take-moment canvas {
+  position: absolute; top: 0; left: 0; width: 100%; height: auto; min-height: min(100%, 420px); object-fit: cover;
+  opacity: 0; transition: opacity 2.5s ease; filter: var(--moment-filter, brightness(0.55));
+  mask-image: linear-gradient(#000 45%, transparent);
+}
+.take-moment canvas.shown { opacity: var(--moment-strength, 0.45); }
+[data-theme="sixties"], [data-theme="eighties"], [data-theme="budapest"] { --moment-strength: 0.17; --moment-filter: brightness(1.5) saturate(0.8); }
+.take .song { background: color-mix(in srgb, var(--color-well) 82%, transparent); }
 .take > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
-.take > header .led { align-self: center; }
-.take h3 { margin: 0; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.take > header small { color: var(--color-text-muted); }
+/* The take's name in the theme's display face; no made-up bold for the faces that have one weight. */
+.take h3 { flex: 1 1 240px; min-width: 0; margin: 0; font-family: var(--font-display); font-size: clamp(26px, 3.2vw, 38px); font-weight: 700; font-synthesis: none; line-height: 1.1; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.take > header .take-facts { order: 1; flex-basis: 100%; display: grid; grid-template-columns: auto 1fr; gap: 4px; align-items: start; color: var(--color-text-muted); }
+.take-light { display: grid; place-items: center; width: 22px; height: 20px; margin-left: -6px; }
 .take-state { margin-left: auto; font-size: 13px; color: var(--color-text-muted); }
 .take.absent { opacity: 0.5; }
 .take.absent .key { pointer-events: none; }

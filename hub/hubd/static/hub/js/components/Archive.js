@@ -13,14 +13,20 @@ import { SendingBar } from "./Sending.js";
 import { Chip } from "shared/chip.js";
 import { Download, DriveChip, ListenKey } from "./Chip.js";
 import { SongHistory } from "./SongHistory.js";
+import { TakeMoment } from "./TakeMoment.js";
 import { newSong, renameSong } from "../api.js";
 import { clockAhead, fmtBytes, fmtDur, fmtEta, takeStart } from "../format.js";
 import { STEPS, PREP_STEPS, camerasOf, allCamerasOf, isPhone, notIngested, labelOf, prepOf, prepUnfinished, readyForEdits } from "../takes.js";
 import { EditableName, takeName } from "../names.js";
 
 /** The take's heading: its name (click the pencil to change it), the id in brackets once named. */
-function TakeTitle({ id, names, say }) {
-  return html`<h3><${EditableName} kind="takes" id=${id} given=${takeName(names, id)} fallback=${id} say=${say} /></h3>`;
+/** The take's name, big, and under it its light (the tooltip says what the colour means) and the
+ * plain facts: its id (when it has a name), when, how long, how much. */
+function TakeTitle({ id, names, say, led, meaning, facts }) {
+  const name = takeName(names, id);
+  return html`<h3><${EditableName} kind="takes" id=${id} given=${name} fallback=${id} say=${say} showId=${false} /></h3>
+    <small class="take-facts"><span class="take-light" role="img" aria-label=${meaning} title=${meaning}><i class=${"led " + led}></i></span>
+      <span>${[name && id, ...facts].filter(Boolean).join(" · ")}</span></small>`;
 }
 
 /** A phone's files are already on the hub: its "pull" takes them in from where they were
@@ -165,8 +171,9 @@ function WaitingTake({ id, take, queued, names, ...rest }) {
   const dropped = rows.reduce((sum, [, v]) => sum + (v.dropped || 0), 0);
   return html`
     <article class="take waiting">
-      <header><i class="led amber" aria-hidden="true"></i><${TakeTitle} id=${id} names=${names} say=${rest.say} />
-        <small>${[takeStart(id), length ? fmtDur(length) : "", rows.length + (rows.length === 1 ? " camera" : " cameras")].filter(Boolean).join(" · ")}</small>
+      <header><${TakeTitle} id=${id} names=${names} say=${rest.say}
+                 led="amber" meaning=${queued ? "Amber: waiting for its turn to be copied to the drive" : "Amber: still on the cameras, not copied to the drive yet"}
+                 facts=${[takeStart(id), length ? fmtDur(length) : "", rows.length + (rows.length === 1 ? " camera" : " cameras")]} />
         <span class="take-state warn">${queued ? "queued for ingest" : "on the cameras · not ingested yet"}</span></header>
       <p class="note">${rows.map(([c, v], i) => html`${i ? " · " : ""}${labelOf(take, c, names)}${v.uploading ? v.lost ? ": not on the hub" : ": still on the phone" : v.frames != null ? ": " + v.frames + " frames" : ""}${v.dropped ? html` <span class="bad">(${v.dropped} dropped)</span>` : ""}<${RoughNote} camera=${take[c]} />`)}
         ${!dropped && html` · <span class="good">no dropped frames</span>`}</p>
@@ -188,7 +195,7 @@ function TakeFoot({ id, take, openDialog }) {
             onClick=${() => openDialog({ kind: "delete-take", take: id })}><${Icon} name="trash" size=${14} />delete take</button></div>`;
 }
 
-function TakeCard({ id, take, paused, driveOk, names, ...rest }) {
+function TakeCard({ id, take, paused, driveOk, names, quiet, ...rest }) {
   const activity = rest.activity;
   const label = camera => labelOf(take, camera, names);
   const cameras = allCamerasOf(take);
@@ -208,16 +215,24 @@ function TakeCard({ id, take, paused, driveOk, names, ...rest }) {
   const size = [onDrive ? fmtBytes(onDrive) + " on drive" : "", toPull ? fmtBytes(toPull) + " from cameras" : ""].filter(Boolean).join(" + ");
   const tone = take.drive_absent || take.deleting ? "absent" : allDone ? "done" : failed ? "error" : active ? "active" : "";
   const led = { done: "green", error: "red", active: "blue", absent: "off" }[tone] || "amber";
+  const meaning = {
+    done: "Green: all done. Every camera's video is on the drive and checked, and the take is ready to edit",
+    error: "Red: something failed and needs attention. The message below says what",
+    active: "Blue: being worked on right now",
+    absent: take.deleting ? "Off: this take is being deleted" : "Off: the drive with this take isn't plugged in",
+  }[tone] || (ingested ? "Amber: on the drive, and waiting to be made ready for the editor" : "Amber: waiting for its turn to be copied to the drive");
   const state = take.deleting ? html`<span class="take-state"><${Chip} state="running" name="Deleting" /></span>`
     : take.drive_absent ? html`<span class="take-state">drive not plugged in</span>`
     : allDone ? null : failed ? html`<span class="take-state bad">needs attention</span>`
     : active ? html`<span class="take-state">${etas.length ? fmtEta(Math.max(...etas)) + " left" : "working"}</span>`
     : ingested ? html`<span class="take-state">getting it ready for the editor</span>` : html`<span class="take-state">queued</span>`;
+  const withPreview = cameras.filter(([c]) => (preps[c].proxy || {}).state === "done").map(([c]) => c);
   const playable = cameras.filter(([, v]) => (v.done || []).includes("written")).map(([c]) => c);
   return html`
     <article class=${"take " + tone}>
-      <header><i class=${"led " + led} aria-hidden="true"></i><${TakeTitle} id=${id} names=${names} say=${rest.say} />
-        <small>${[takeStart(id), length ? fmtDur(length) + " of video" : "", size].filter(Boolean).join(" · ")}</small>${state}</header>
+      <${TakeMoment} id=${id} cameras=${withPreview} quiet=${quiet} />
+      <header><${TakeTitle} id=${id} names=${names} say=${rest.say} led=${led} meaning=${meaning}
+                 facts=${[takeStart(id), length ? fmtDur(length) + " of video" : "", size]} />${state}</header>
       ${allDone
         ? html`<p class="note">${cameras.map(([c, v], i) => html`${i ? " · " : ""}${label(c)}: ${v.frames_out != null ? v.frames_out + " frames" : "done"}${v.repeated > 0 ? ` (${v.repeated} repeated)` : v.repeated < 0 ? ` (${-v.repeated} skipped to fit 30 fps)` : ""}${v.dropped ? `, ${v.dropped} dropped on camera` : ""}<${RoughNote} camera=${v} />`)}</p>`
         : cameras.map(([c, v]) => html`
@@ -249,7 +264,7 @@ export function Archive({ ingest, status: rig, act, say, refreshIngest, openDial
   const ejected = ingest.drive === "ejected" && /^no .* drive/.test(status);
   const driveOk = !/^no .* drive|needs repair/.test(status) && ingest.drive !== "ejected";
   const driveView = ingest.drive_view || {};
-  const shared = { say, refresh: refreshIngest, openDialog, names: rig && rig.names, activity: { ...ingest.activity, audioError: ingest.audio_error } };
+  const shared = { say, refresh: refreshIngest, openDialog, names: rig && rig.names, quiet: !!rig && rig.state === "idle" && !rig.live, activity: { ...ingest.activity, audioError: ingest.audio_error } };
   return html`
     <section class="archive" aria-label="Archive">
       <div class="archive-bar">
