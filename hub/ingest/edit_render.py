@@ -35,6 +35,7 @@ import subprocess
 import numpy as np
 
 import camera_move
+import last_words
 import look_render
 import render
 import title_render
@@ -353,8 +354,7 @@ def why_stopped(process):
     """
     if process.returncode == -signal.SIGKILL:
         return "out of memory (the look needs more than the hub has for a render)"
-    message = process.stderr.read().decode(errors="replace")[-300:].strip()
-    return "exit %s: %s" % (process.returncode, message or "no message")
+    return "exit %s: %s" % (process.returncode, process.last_words.text() or "no message")
 
 
 class EditRenderer:
@@ -439,6 +439,7 @@ class EditRenderer:
                 pass
             os.nice(19)
         process = subprocess.Popen(command, stderr=subprocess.PIPE, preexec_fn=lower_priority, **kwargs)
+        process.last_words = last_words.LastWords(process.stderr)
         self.processes.append(process)
         return process
 
@@ -538,7 +539,7 @@ class EditRenderer:
             encoder.stdin.close()
             code = encoder.wait()
             if code:
-                raise RuntimeError("encoder failed: %s" % encoder.stderr.read().decode(errors="replace")[-300:])
+                raise RuntimeError("encoder failed: %s" % encoder.last_words.text())
             self.progress(self.total_frames, self.total_frames)
         except BaseException:
             for process in self.processes:
@@ -563,5 +564,5 @@ class EditRenderer:
             return
         shot.process.stdout.close()
         shot.process.wait()
-        shot.process.stderr.close()
+        shot.process.last_words.close()
         shot.process = None

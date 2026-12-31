@@ -176,12 +176,12 @@ class AiCut:
         """The edit's audio exactly as it goes to Gemini (mono MP3), made now if needed: its path."""
         version = self.editor.project(take_id, song_id)["version"]
         bounce_path, _ = self.editor.bounce_files(take_id, song_id, version)
-        return self.small_bounce(bounce_path)
+        return self.small_bounce(take_id, song_id, bounce_path)
 
     def run_audio(self, take_id, song_id, run_id):
         """The file a run sent to Gemini: its path (kept until the bounce changes)."""
         run = self.run_document(take_id, song_id, run_id)
-        path = os.path.join(self.folder, "audio", run.get("audio_file") or "")
+        path = os.path.join(self.audio_dir(take_id, song_id), run.get("audio_file") or "")
         if not run.get("audio_file") or not os.path.exists(path):
             raise ValueError("this run's audio file isn't kept any more")
         return path
@@ -208,6 +208,10 @@ class AiCut:
     def runs_dir(self, take_id, song_id):
         """The folder with this song's runs."""
         return os.path.join(self.folder, "runs", take_id, song_id)
+
+    def audio_dir(self, take_id, song_id):
+        """The folder with this song's audio as Gemini gets it (hub-ingest deletes it with the song or take)."""
+        return os.path.join(self.folder, "audio", take_id, song_id)
 
     def runs(self, take_id, song_id):
         """The song's runs, newest first, as summaries (no prompts or raw answers)."""
@@ -309,7 +313,7 @@ class AiCut:
     def _steps(self, run, found):
         settings, project = found["settings"], found["project"]
         self._step(run, "audio")
-        small = self.small_bounce(found["bounce_path"])
+        small = self.small_bounce(run["take"], run["song"], found["bounce_path"])
         run["audio_file"] = os.path.basename(small)
         self._step(run, "upload")
         uri = self.uploaded(small)
@@ -376,11 +380,11 @@ class AiCut:
 
     # ---------------------------------------------------------------- the bounce for Gemini
 
-    def small_bounce(self, bounce_path):
+    def small_bounce(self, take_id, song_id, bounce_path):
         """The bounce as mono MP3 (64 kbit/s, 22 kHz) for the upload, made once per bounce file."""
         stat = os.stat(bounce_path)
         name = hashlib.sha1(("%s|%d|%d" % (bounce_path, stat.st_size, stat.st_mtime)).encode()).hexdigest()[:16]
-        out = os.path.join(self.folder, "audio", name + ".mp3")
+        out = os.path.join(self.audio_dir(take_id, song_id), name + ".mp3")
         if not os.path.exists(out):
             os.makedirs(os.path.dirname(out), exist_ok=True)
             temporary = out + ".tmp.mp3"

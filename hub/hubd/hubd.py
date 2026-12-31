@@ -43,7 +43,7 @@ import traffic  # noqa: E402
 import editor_projects  # noqa: E402
 import health_history  # noqa: E402
 
-VERSION = "0.98.2"
+VERSION = "0.98.3"
 LOOK_TABLE_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")         # a colour table's file name
 YOUTUBE_CHANNEL_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")   # a channel login's file name
 SHOT_LINGER_S = 1.5         # the camera icon stays on this long after a still
@@ -453,6 +453,7 @@ class Hub:
         self.gen = 0                        # bumped on every state change (see poll_once)
         self.take = None
         self.message = None
+        self.mic_said = None                # the take whose failed mic has been said (check_mic)
         self.pool = ThreadPoolExecutor(max_workers=max(4, 2 * len(cfg["nodes"])))
         os.makedirs(cfg["state_dir"], exist_ok=True)
         self.log_path = os.path.join(cfg["state_dir"], "takes.json")
@@ -632,8 +633,8 @@ class Hub:
         """Look at the cameras, the hub and what is on air, over and over, until stop is set."""
         while not stop.is_set():
             t = time.monotonic()
-            for part in (self.poll_once, self.check_health, self.keep_live, self.check_on_air, self.check_budget,
-                         self.retry_log):
+            for part in (self.poll_once, self.check_health, self.check_mic, self.keep_live, self.check_on_air,
+                         self.check_budget, self.retry_log):
                 self._poll_part(part)
             stop.wait(max(0.1, self.cfg["poll_s"] - (time.monotonic() - t)))
 
@@ -653,6 +654,20 @@ class Hub:
         with self.lock:
             statuses = dict(self.status)
         self.history.maybe_record(dict(self.health, **self.traffic.totals()), statuses)
+
+    def check_mic(self):
+        """Every poll: say once per take when the hub mic fails in the middle of it."""
+        with self.lock:
+            take_id = (self.take or {}).get("take_id") if self.state == "recording" or self.is_live() else None
+        if not take_id or take_id == self.mic_said:
+            return
+        mic = self.scratch.status()
+        if mic["state"] != "error":
+            return
+        with self.lock:
+            self.mic_said = take_id
+            self.message = "The hub mic has stopped recording (%s). The cameras go on." % mic["error"]
+        log("take %s: %s" % (take_id, self.message))
 
     def snapshot(self):
         """The whole rig's state for the hub page (/api/status)."""

@@ -221,6 +221,18 @@ class HubTest(unittest.TestCase):
         self.assertEqual(self.hub.read_log()[-1]["scratch"]["samples"], 4800)
         self.assertNotIn("command", self.hub.read_log()[-1]["scratch"])
 
+    def test_a_mic_that_fails_in_the_take_is_said_once(self):
+        self.hub.rec()
+        self.hub.check_mic()
+        self.assertIsNone(self.hub.snapshot()["message"])
+        self.hub.scratch.status = lambda: {"state": "error", "error": "No space left"}
+        self.hub.check_mic()
+        self.assertIn("The hub mic has stopped recording (No space left)", self.hub.message)
+        self.assertEqual(self.hub.state, "recording")
+        self.hub.message = None
+        self.hub.check_mic()
+        self.assertIsNone(self.hub.message)
+
     def test_rec_needs_a_hub_mic_that_records(self):
         mic = self.hub.scratch
         mic.device = lambda: None

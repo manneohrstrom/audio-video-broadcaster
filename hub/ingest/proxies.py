@@ -22,6 +22,8 @@ import subprocess
 import threading
 import time
 
+import last_words
+
 WIDTH, HEIGHT = 960, 540
 KEYFRAME_EVERY_FRAMES = 15          # 0.5 s at 30 fps
 QUALITY_CRF = "28"
@@ -84,6 +86,7 @@ def make_proxy(source, destination, should_pause=lambda: False, should_stop=lamb
                                stderr=subprocess.PIPE, preexec_fn=lower_priority)
     reader = threading.Thread(target=read_progress, args=(process.stdout, frames, progress), daemon=True)
     reader.start()
+    errors = last_words.LastWords(process.stderr)
     paused = False
     try:
         while process.poll() is None:
@@ -97,9 +100,8 @@ def make_proxy(source, destination, should_pause=lambda: False, should_stop=lamb
             elif not wanted and paused:
                 process.send_signal(signal.SIGCONT)
                 paused = False
-        error = process.stderr.read().decode(errors="replace")[-300:]
         if process.returncode:
-            raise RuntimeError("proxy encode failed: %s" % error)
+            raise RuntimeError("proxy encode failed: %s" % errors.text())
     except BaseException:
         if process.poll() is None:
             if paused:
@@ -112,7 +114,7 @@ def make_proxy(source, destination, should_pause=lambda: False, should_stop=lamb
     finally:
         reader.join(timeout=5)
         process.stdout.close()
-        process.stderr.close()
+        errors.close()
 
     checking()
     original, proxy = frame_times(source, ffprobe), frame_times(part, ffprobe)

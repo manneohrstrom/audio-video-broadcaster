@@ -2,7 +2,9 @@
 import os
 import sys
 import tempfile
+import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import scratch  # noqa: E402
@@ -78,6 +80,41 @@ class StopTest(unittest.TestCase):
     def test_arecord_dying_by_itself_is_a_problem(self):
         meta = self.run_take(FakeArecord(), crash=True)
         self.assertTrue(any("arecord stopped" in p for p in meta["problems"]))
+
+    def recording(self):
+        """(the mic, its arecord) in the middle of a take."""
+        proc = FakeArecord()
+        s = scratch.Scratch({}, tempfile.mkdtemp(), lambda m: None, popen=lambda *a, **k: proc,
+                            find_device=lambda: "hw:9,0", run=lambda *a, **k: R())
+        return s, proc
+
+    def test_arecord_dying_shows_at_once(self):
+        s, proc = self.recording()
+        s.start("20261116-000000")
+        self.assertEqual(s.status()["state"], "recording")
+        proc.terminate()
+        s.thread.join(5)
+        self.assertEqual(s.status()["state"], "error")
+        self.assertIn("arecord stopped", s.status()["error"])
+        s.stop()
+
+    def test_a_full_card_shows_at_once(self):
+        s, proc = self.recording()
+        with mock.patch.object(scratch, "wav_header", side_effect=OSError(28, "No space left on device")):
+            s.start("20261116-000000")
+            s.thread.join(5)
+        self.assertEqual(s.status()["state"], "error")
+        self.assertIn("No space left", s.status()["error"])
+        self.assertTrue(any("can't be written" in p for p in s.stop()["problems"]))
+
+    def test_a_silent_line_from_the_mic_shows(self):
+        s, proc = self.recording()
+        s.start("20261116-000000")
+        time.sleep(0.1)
+        s.heard_at -= 60
+        self.assertEqual(s.status()["state"], "error")
+        self.assertIn("no sound from the mic", s.status()["error"])
+        self.assertTrue(any("no sound from the mic" in p for p in s.stop()["problems"]))
 
 
 if __name__ == "__main__":

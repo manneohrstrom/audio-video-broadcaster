@@ -6,8 +6,10 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -875,6 +877,74 @@ class EditRenderYouTubeTest(RenderFixture, Base):
         self.ing.run_renders()
         self.assertEqual(self.edit_beside(1)["bounce_start_ns"], 1234567890)
 
+    def render_folder(self):
+        return os.path.join(self.ing.work, "renders", TAKE)
+
+    def test_rec_during_the_copy_doesnt_cost_the_render(self):
+        self.queue_edit(False, checkpoint=self.checkpoint("20261231-100001", "Clip"))
+        self.ing.handle_commands()
+        renders, copies = [], []
+        run, copy = ingest.edit_render.EditRenderer.run, self.ing.copy_verified
+        ingest.edit_render.EditRenderer.run = lambda r, out: (renders.append(out), run(r, out))
+
+        def rec_comes(src, dst):
+            copies.append(os.path.basename(dst))
+            if dst.endswith(".mp4") and len(renders) == 1 and copies.count("song-video1.mp4") == 1:
+                raise ingest.Paused()
+            return copy(src, dst)
+        self.ing.copy_verified = rec_comes
+        with self.assertRaises(ingest.Paused):
+            self.ing.run_renders()
+        self.ing.save()
+        again = ingest.Ingest(self.ing.cfg, runner=self.ing.runner, drive=self.ing.drive, http=self.ing.http)
+        again.copy_verified = rec_comes                      # hub-ingest restarted meanwhile
+        again.rig_busy = lambda: False
+        again.run_renders()
+        self.assertEqual(len(renders), 1)
+        job = list(again.state["renders"].values())[0]
+        self.assertEqual((job["status"], job["video_number"]), ("done", 1))
+        self.assertNotIn("made", job)
+        self.assertEqual(self.edit_beside(1)["title"]["text"], "Clip")
+        self.assertEqual(os.listdir(self.render_folder()), [f for f in os.listdir(self.render_folder())
+                                                            if not f.startswith("song-")])
+
+    def test_another_file_in_its_place_isnt_taken_for_the_finished_video(self):
+        tmp, beside = os.path.join(self.tmp, "a.mp4"), os.path.join(self.tmp, "a.json")
+        for path in (tmp, beside):
+            with open(path, "w") as f:
+                f.write("one")
+        found = os.stat(tmp)
+        job = {"made": {"bytes": found.st_size, "mtime_ns": found.st_mtime_ns}}
+        self.assertTrue(self.ing.still_made(job, tmp, beside))
+        self.assertFalse(self.ing.still_made({}, tmp, beside))
+        os.utime(tmp, ns=(1, 1))
+        self.assertFalse(self.ing.still_made(job, tmp, beside))
+
+    def test_no_render_starts_without_room_for_it(self):
+        for where, change in (("the STUDIO drive", lambda: setattr(self.ing.drive, "free_gb", lambda: 0.4)),
+                              ("the hub", lambda: setattr(self.ing, "need_space", self.no_room_on_the_hub))):
+            self.queue_edit(False, checkpoint=self.checkpoint("20261231-100001", "Clip"))
+            self.ing.handle_commands()
+            change()
+            with mock.patch.object(ingest.edit_render.EditRenderer, "run") as run:
+                self.ing.run_renders()
+            run.assert_not_called()
+            job = list(self.ing.state["renders"].values())[0]
+            self.assertEqual(job["status"], "error")
+            self.assertIn("not enough space on " + where, job["error"])
+
+    @staticmethod
+    def no_room_on_the_hub(where, free, need):
+        ingest.Ingest.need_space(where, 1e6 if where == "the hub" else free, need)
+
+    def test_a_failed_render_leaves_no_big_files_on_the_hub(self):
+        self.queue_edit(False, checkpoint=self.checkpoint("20261231-100001", "Clip"))
+        self.ing.handle_commands()
+        self.ing.copy_verified = mock.Mock(side_effect=RuntimeError("did not verify"))
+        self.ing.run_renders()
+        self.assertEqual(list(self.ing.state["renders"].values())[0]["status"], "error")
+        self.assertEqual([f for f in os.listdir(self.render_folder()) if f.startswith("song-")], [])
+
     def test_a_request_goes_between_two_videos_of_a_long_queue(self):
         for n in (1, 2):
             self.queue_edit(False, checkpoint=self.checkpoint("20261231-10000%d" % n, "Clip"), order=n)
@@ -1481,7 +1551,9 @@ class FakeSyncProc:
     def wait(self):
         return -9
 
-    def communicate(self):
+    def communicate(self, timeout=None):
+        if self.poll() is None:
+            raise subprocess.TimeoutExpired("helper", timeout)
         return self.out, ""
 
 
@@ -1504,6 +1576,19 @@ class SyncJobTest(Base):
         self.assertEqual((job["status"], job["anchor"], job["confidence"]), ("synced", "hub mic: music", "high"))
         self.assertEqual(cmds[0][:3], ["nice", "-n", "19"])
         self.assertTrue(cmds[0][4].endswith("audiosync.py"))
+
+    def test_a_helper_with_more_to_say_than_a_pipe_holds(self):
+        self.queue()
+        says = "import sys; sys.stderr.write('x' * 300000); print('y' * 300000); print('{\"anchor\": \"a\"}')"
+
+        def popen(cmd, **kw):
+            process = subprocess.Popen([sys.executable, "-c", says], **kw)
+            self.addCleanup(process.kill)
+            return process
+        waiting = threading.Thread(target=self.ing.run_syncs, kwargs={"popen": popen, "poll": 0.05}, daemon=True)
+        waiting.start()
+        waiting.join(10)
+        self.assertEqual(self.ing.state["syncs"]["%s/track-1/v1" % TAKE]["status"], "synced")
 
     def test_needs_sync(self):
         self.queue()
@@ -1707,7 +1792,7 @@ class AnalysisStepTest(Base):
             commands.append(command)
             process = FakeSyncProc("")
             process.returncode = 1
-            process.communicate = lambda: ("", "too short to find a tempo")
+            process.communicate = lambda timeout=None: ("", "too short to find a tempo")
             return process
         self.ing.run_beat_analyses(self.ing.beats_pending(), popen=popen, poll=0)
         self.assertEqual(commands[0][:3], ["nice", "-n", "19"])
@@ -1791,6 +1876,10 @@ class RemovedTakesTest(Base):
     def test_delete_take_from_the_hub_page_removes_the_folder_and_the_hubs_copies(self):
         self.ingest_one()
         self.look()                                              # notes the drive the take is on
+        hidden = [os.path.join(self.ing.work, "renders", TAKE), os.path.join(self.tmp, "hubd", "ai_cut", "runs", TAKE),
+                  os.path.join(self.tmp, "hubd", "ai_cut", "audio", TAKE)]
+        for folder in hidden:
+            os.makedirs(os.path.join(folder, "track-1"))
         spool = self.ing.cfg["youtube_spool_dir"] = os.path.join(self.tmp, "uploads")
         os.makedirs(spool)
         for key, status in (("%s_track-1_video1" % TAKE, "done"), ("20261231-000000_track-1_video1", "done")):
@@ -1808,6 +1897,7 @@ class RemovedTakesTest(Base):
         self.assertEqual(self.ing.state["removed_takes"][TAKE]["why"], "deleted on the hub page")
         for folder in ("thumbs", "proxies", "hubd/edits", "audio"):
             self.assertFalse(os.path.exists(os.path.join(self.tmp, folder, TAKE)))
+        self.assertEqual([folder for folder in hidden if os.path.exists(folder)], [])
         self.assertEqual(os.listdir(spool), ["20261231-000000_track-1_video1.json"])   # other takes' stay
         self.assertEqual(self.ing.pending(), {})                 # the camera copy is verified: never pulled again
 
@@ -1827,6 +1917,8 @@ class RemovedTakesTest(Base):
                     os.path.join(hub, "checkpoints", TAKE, song, "20261231-100000.json"),
                     os.path.join(hub, "waveforms", TAKE, song + "-v1.json"),
                     os.path.join(hub, "ai_cut", "runs", TAKE, song, "20261231-100000.json"),
+                    os.path.join(hub, "ai_cut", "audio", TAKE, song, "small.mp3"),
+                    os.path.join(self.ing.work, "renders", TAKE, song + "-video.tmp.mp4"),
                     os.path.join(spool, "%s_%s_video1.json" % (TAKE, song))]
         others = [os.path.join(drive, "audio", "scratch", "scratch.wav"),
                   os.path.join(audio_dir, "scratch", "scratch.wav")]

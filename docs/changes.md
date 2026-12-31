@@ -17,6 +17,14 @@ The detailed session log up to 2026-12-31, and the plans and test reports from b
   - STOP always frees the rig and the cameras. What a full card has no room for is kept and written later, and the page says so.
   - A damaged list of takes is put aside, not overwritten. The list, names, camera roles and camera settings survive a power cut.
   - Tested with made-up failures only, not yet on the rig.
+- **More fixes, found the same way:**
+  - The page says so when the hub mic fails in the middle of a take. The cameras go on.
+  - A helper program with a lot to say can't hang the queue any more.
+  - REC or LIVE while a finished video is copied to the drive only costs the copy, not the render.
+  - A render that has no room on the hub or the drive fails at once and says so. A failed one leaves no video behind on the hub.
+  - A YouTube upload whose file is gone fails alone; the others go on.
+  - Deleting a take or an edit also deletes its render files and the smart cut's audio and runs from the hub.
+  - Tested with made-up failures only, not yet on the rig.
 - **Edits.** A take's songs are called edits, each independent, in a block of its own with one table in time order. They can be deleted one by one.
 - **Checkpoints:** states of the whole edit to go back to, also made by every video. Undo covers every change, and several videos can wait in the queue. Before this, a change made while a render waited ended up in the video.
 - **Editing before the mix:** a new edit starts with the hub microphone's recording. REC therefore refuses without a microphone that records.

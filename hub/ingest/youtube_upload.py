@@ -32,6 +32,7 @@ A record (<key>.json next to <key>.mp4) is the upload's whole state:
             YouTube can refuse it (a channel not allowed custom thumbnails yet): then the
             video is still done, with thumbnail_error.
 """
+import contextlib
 import http.client
 import json
 import os
@@ -407,7 +408,8 @@ class Uploader:
                   url="https://youtu.be/" + video_id, studio_url="https://studio.youtube.com/video/%s/edit" % video_id,
                   finished_at=self.clock(), session_uri=None, retry_at=None, attempts=0,
                   note="setting the thumbnail" if with_thumbnail else None)
-        os.remove(path)                                # the drive keeps the master
+        with contextlib.suppress(OSError):             # YouTube has it: never a reason to send it again
+            os.remove(path)                            # the drive keeps the master
         return self.set_thumbnail(record) if with_thumbnail else "done"
 
     def set_thumbnail(self, record):
@@ -435,7 +437,8 @@ class Uploader:
             outcome = {"thumbnail": "error", "thumbnail_error": str(problem).replace(
                 "YouTube refused the video", "YouTube refused the thumbnail")[-500:]}
         self.save(record, status="done", note=None, retry_at=None, attempts=0, **outcome)
-        os.remove(path)
+        with contextlib.suppress(OSError):
+            os.remove(path)
         return "done"
 
     # -- the service
@@ -456,7 +459,13 @@ class Uploader:
             if record.get("video_id") and record.get("thumbnail") == "waiting":     # the video is up already
                 return self.set_thumbnail(record)
             return self.upload(record)
-        except Retry as problem:
+        except FileNotFoundError:
+            self.save(record, status="error", session_uri=None,
+                      error="the hub's copy of the video is gone, so it can't be uploaded. "
+                            "The video itself is on the STUDIO drive.")
+            return "error"
+        except (Retry, OSError, ValueError, KeyError, TypeError) as problem:
+            # Whatever it is, this one waits its turn again and the others go on.
             attempts = (record.get("attempts") or 0) + 1
             wait = RETRY_BACKOFF_S[min(attempts, len(RETRY_BACKOFF_S)) - 1]
             self.save(record, status="retrying", attempts=attempts, retry_at=self.clock() + wait,

@@ -18,6 +18,7 @@ mid-take) is finished on the next start.
 
 No mic plugged in, or arecord failing, never affects REC: it is logged and shown.
 """
+import contextlib
 import json
 import os
 import re
@@ -25,6 +26,8 @@ import struct
 import subprocess
 import threading
 import time
+
+SILENT_S = 5             # no sound data from the mic for this long: it has failed
 
 DEFAULT_SCRATCH = {"enabled": True, "device": None, "rate": 48000, "channels": 1, "block_ms": 100,
                    # Mixer controls set (amixer sset) before every recording, e.g. {"Mic": 6,
@@ -89,6 +92,7 @@ class Scratch:
         self.take_id = self.error = None
         self.samples = 0
         self.started_ns = None
+        self.heard_at = 0.0                   # when the last sound came in (monotonic)
         self.recover()
 
     def device(self):
@@ -117,10 +121,13 @@ class Scratch:
         with self.lock:
             rec = self.thread is not None
             dev = self.device() if self.cfg["enabled"] else None
-            st = ("off" if not self.cfg["enabled"] else "recording" if rec else
-                  "error" if self.error else "ready" if dev else "no mic")
+            error = self.error
+            if rec and not error and not self.stopping and time.monotonic() - self.heard_at > SILENT_S:
+                error = "no sound from the mic for %d s" % (time.monotonic() - self.heard_at)
+            st = ("off" if not self.cfg["enabled"] else "error" if error else "recording" if rec else
+                  "ready" if dev else "no mic")
             return {"state": st, "device": dev, "take_id": self.take_id if rec else None,
-                    "seconds": round(self.samples / self.cfg["rate"], 1) if rec else None, "error": self.error}
+                    "seconds": round(self.samples / self.cfg["rate"], 1) if rec else None, "error": error}
 
     def start(self, take_id):
         """Start recording for a take.
@@ -150,6 +157,7 @@ class Scratch:
                 self.proc = self.popen(cmd, stdout=subprocess.PIPE, stderr=self.errlog)
                 self.take_id, self.error, self.samples, self.stopping = take_id, None, 0, False
                 self.started_ns = self.clock_ns()
+                self.heard_at = time.monotonic()
                 self.meta = {"take_id": take_id, "device": dev, "rate": r, "channels": c, "format": "S16_LE",
                              "started_ns": self.started_ns, "command": cmd, "mixer": dict(self.cfg.get("mixer") or {}),
                              "problems": list(mixer_problems)}
@@ -164,6 +172,20 @@ class Scratch:
             self.log("scratch: %s" % self.error)
 
     def _run(self, d):
+        """The recording's thread: the mic's sound into the files until arecord ends."""
+        try:
+            self._record(d)
+        except OSError as e:                  # a full or failing card
+            with self.lock:
+                self.error = "the hub mic's recording can't be written: %s" % e
+                self.meta["problems"].append(self.error)
+            self.log("scratch: %s" % self.error)
+            with contextlib.suppress(OSError):
+                self.proc.terminate()
+        code = self.proc.wait()
+        self._note_problems(d, code)
+
+    def _record(self, d):
         r, c = self.cfg["rate"], self.cfg["channels"]
         block = r * self.cfg["block_ms"] // 1000 * 2 * c
         wav, tsv = os.path.join(d, "scratch.wav.part"), os.path.join(d, "scratch.times.tsv.part")
@@ -175,6 +197,7 @@ class Scratch:
                 t = self.clock_ns()
                 if not b:
                     break
+                self.heard_at = time.monotonic()
                 ft.write("%d\t%d\n" % (n, t))
                 fw.write(b)
                 n += len(b) // (2 * c)
@@ -182,7 +205,9 @@ class Scratch:
                 if n % (r * 10) < r * self.cfg["block_ms"] // 1000:      # about every 10 s
                     fw.flush()
                     ft.flush()
-        code = self.proc.wait()
+
+    def _note_problems(self, d, code):
+        """What went wrong, from arecord's exit code and its messages, into the recording's notes."""
         self.errlog.close()
         try:
             with open(os.path.join(d, "arecord.log"), "rb") as f:
@@ -191,7 +216,7 @@ class Scratch:
             err = ""
         with self.lock:
             # arecord exits with 1 when it's stopped with SIGTERM: only a stop we didn't ask for is a problem
-            if code not in (0, -15, 143) and self.take_id and not self.stopping:
+            if code not in (0, -15, 143) and self.take_id and not self.stopping and not self.error:
                 self.error = "arecord stopped (code %s): %s" % (code, err[-200:])
                 self.meta["problems"].append(self.error)
                 self.log("scratch: %s" % self.error)
@@ -204,6 +229,7 @@ class Scratch:
             proc, thread, take = self.proc, self.thread, self.take_id
         if thread is None:
             return None
+        silent_s = time.monotonic() - self.heard_at
         self.stopping = True
         try:
             proc.terminate()
@@ -217,6 +243,8 @@ class Scratch:
         with self.lock:
             meta = self.meta
             meta["stopped_ns"] = self.clock_ns()
+            if silent_s > SILENT_S and not self.error:
+                meta["problems"].append("no sound from the mic for the last %d s" % silent_s)
             self.proc = self.thread = None
             self.take_id = None
         try:

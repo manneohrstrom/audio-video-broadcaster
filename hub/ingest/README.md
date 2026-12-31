@@ -11,6 +11,7 @@ Ansible copies the modules by name: **a new one must be added to `deploy/roles/h
 | `ingest.py` | The `hub-ingest` service: the queue, the drive, and every step from the cameras to the drive |
 | `phone_join.py` | A phone's uploaded pieces joined into one recording, lined up with the Pis |
 | `drive_records.py` | The drive as the record of every take |
+| `last_words.py` | Reads what a helper program says while it runs, so that it can't get stuck |
 | `thumbnails.py`, `proxies.py` | Timeline thumbnails and 540p copies for the editor, kept on the hub's SD card |
 | `forecast.py` | The archive's "all done by" |
 | `notices.py` | What the notifications say |

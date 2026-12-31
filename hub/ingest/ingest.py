@@ -55,7 +55,7 @@ import checkpoint_files  # noqa: E402
 import notify  # noqa: E402
 import notices  # noqa: E402
 
-VERSION = "0.56.1"
+VERSION = "0.57.0"
 FPS = 30
 TIMESCALE = 90000            # mov track and movie timescale for rewrapped (real-timing) files
 TIME_TOLERANCE_MS = 1.0      # rewrap verify: each frame's time against the manifest (spike E1)
@@ -163,6 +163,8 @@ DEFAULT_CONFIG = {
 }
 TAKE_RE = re.compile(r"^\d{8}-\d{6}$")
 AUDIO_RETRY_S = 60                             # after a copy to the drive that failed
+RENDER_BYTES_PER_S = 15e6                      # a finished video at most: about 9 GB for 11 minutes, and some room
+RENDER_SPARE_BYTES = 1e9                       # left free on the hub and the drive after a render
 SONG_RE = re.compile(r"^[a-z0-9-]+$")        # a song's id, its folder's name
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -1418,7 +1420,10 @@ class Ingest:
         folders = [os.path.join(self.cfg["thumbs_dir"], take_id), os.path.join(self.cfg["proxies_dir"], take_id),
                    os.path.join(hubd_state, "waveforms", take_id), os.path.join(hubd_state, "edits", take_id),
                    os.path.join(hubd_state, checkpoint_files.FOLDER, take_id),
-                   os.path.join(self.cfg["audio_dir"], take_id), os.path.join(self.work, take_id)]
+                   os.path.join(self.cfg["audio_dir"], take_id), os.path.join(self.work, take_id),
+                   os.path.join(self.work, "renders", take_id),
+                   os.path.join(hubd_state, "ai_cut", "runs", take_id),
+                   os.path.join(hubd_state, "ai_cut", "audio", take_id)]
         if self.cfg.get("phones_dir"):
             folders.append(os.path.join(self.cfg["phones_dir"], take_id))   # left only if ingest stopped half way
         for folder in folders:
@@ -1538,12 +1543,15 @@ class Ingest:
         hubd_state = self.cfg["hubd_state_dir"]
         for folder in (os.path.join(self.cfg["audio_dir"], take_id, song),
                        os.path.join(hubd_state, checkpoint_files.FOLDER, take_id, song),
-                       os.path.join(hubd_state, "ai_cut", "runs", take_id, song)):
+                       os.path.join(hubd_state, "ai_cut", "runs", take_id, song),
+                       os.path.join(hubd_state, "ai_cut", "audio", take_id, song)):
             shutil.rmtree(folder, ignore_errors=True)
         waveforms = os.path.join(hubd_state, "waveforms", take_id)
         files = [os.path.join(hubd_state, "edits", take_id, song + ".json")]
         files += [os.path.join(waveforms, name) for name in (os.listdir(waveforms) if os.path.isdir(waveforms) else [])
                   if re.fullmatch(re.escape(song) + r"-v\d+\.json", name)]
+        files += [os.path.join(self.work, "renders", take_id, "%s-%s%s" % (song, kind, end))
+                  for kind in ("video", "story") for end in (".tmp.mp4", ".json", ".thumbnail.jpg")]
         for path in files:
             with contextlib.suppress(OSError):
                 os.remove(path)
@@ -1992,6 +2000,20 @@ class Ingest:
                         out.append((key, bounce, os.path.join(version_dir, "beats.json")))
         return out
 
+    def output_unless_busy(self, process, poll):
+        """Wait for a helper: its (output, errors), or None when the rig got busy and it was killed.
+
+        Reads while waiting: a helper with more to say than a pipe holds would never end otherwise.
+        """
+        while True:
+            try:
+                return process.communicate(timeout=poll)
+            except subprocess.TimeoutExpired:
+                if self.rig_busy():
+                    process.kill()
+                    process.wait()
+                    return None
+
     def run_beat_analyses(self, pending, popen=subprocess.Popen, poll=0.5):
         """Analyse each pending bounce, one at a time; stops when the rig gets busy.
 
@@ -2006,13 +2028,10 @@ class Ingest:
             self.doing("beats", take=take_id, song=song, version=version, index=index + 1, count=len(pending))
             command = ["nice", "-n", "19", sys.executable, os.path.join(HERE, "beats.py"), bounce, out_path]
             process = popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-            while process.poll() is None:
-                time.sleep(poll)
-                if self.rig_busy():
-                    process.kill()
-                    process.wait()
-                    return                        # tried again when the rig is quiet
-            _, error = process.communicate()
+            ended = self.output_unless_busy(process, poll)
+            if ended is None:
+                return                            # tried again when the rig is quiet
+            _, error = ended
             if process.returncode != 0:
                 self.state.setdefault("beats_failed", {})[key] = failure(error or "beats.py failed")
             self.save(step=None)
@@ -2125,15 +2144,12 @@ class Ingest:
                    os.path.join(self.cfg["audio_dir"], job["take"]), job["song"], str(job["version"]),
                    json.dumps(self.cfg.get("sync") or {})]
             p = popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-            while p.poll() is None:
-                time.sleep(poll)
-                if self.rig_busy():
-                    p.kill()
-                    p.wait()
-                    job.update(status="queued", note="waits: a take or live session started")
-                    self.save()
-                    return
-            out, err = p.communicate()
+            ended = self.output_unless_busy(p, poll)
+            if ended is None:
+                job.update(status="queued", note="waits: a take or live session started")
+                self.save()
+                return
+            out, err = ended
             try:
                 res = json.loads(out.strip().splitlines()[-1])
             except (ValueError, IndexError):
@@ -2283,6 +2299,54 @@ class Ingest:
         os.makedirs(out_dir, exist_ok=True)
         base = "%s-%s" % (job["song"], "story" if is_story else "video")
         tmp = os.path.join(out_dir, base + ".tmp.mp4")
+        edit_copy = os.path.join(out_dir, base + ".json")
+        thumbnail = os.path.join(out_dir, base + ".thumbnail.jpg")
+        try:
+            if not self.still_made(job, tmp, edit_copy):
+                for old in (tmp, edit_copy, thumbnail):
+                    with contextlib.suppress(FileNotFoundError):
+                        os.remove(old)
+                self.make_video(job, edit, bounce, looks, tmp, edit_copy, thumbnail)
+            self.deliver_video(job, tmp, edit_copy, thumbnail)
+        except (Paused, render.Aborted):
+            raise                             # goes on later: with what is made, when it's all made
+        except Exception:
+            for leftover in (tmp, edit_copy, thumbnail):        # gigabytes, and nothing uses them again
+                with contextlib.suppress(OSError):
+                    os.remove(leftover)
+            raise
+
+    @staticmethod
+    def still_made(job, tmp, edit_copy):
+        """Is this job's video finished already, only not on the drive yet?
+
+        (REC or LIVE came during the copy, or hub-ingest was restarted)
+        """
+        made = job.get("made")
+        try:
+            found = os.stat(tmp)
+        except OSError:
+            return False
+        return bool(made) and made == {"bytes": found.st_size, "mtime_ns": found.st_mtime_ns} \
+            and os.path.exists(edit_copy)
+
+    @staticmethod
+    def need_space(where, free, need):
+        """Raise when a video of `need` bytes doesn't fit."""
+        if free is not None and free < need:
+            raise RuntimeError("not enough space on %s: %.1f GB free, this video needs about %.1f GB"
+                               % (where, free / 1e9, need / 1e9))
+
+    def drive_free_bytes(self):
+        """Free space on the mounted drive, or None when it can't be read."""
+        free = self.drive.free_gb()
+        return None if free is None else free * 1e9
+
+    def make_video(self, job, edit, bounce, looks, tmp, edit_copy, thumbnail):
+        """Render the job's video into tmp and check it; its edit and thumbnail go beside it."""
+        is_story = job.get("kind") == "story"
+        out_dir = os.path.dirname(tmp)
+        job.pop("made", None)
         job.update(status="rendering", progress=0.0, error=None, status_note=None, started=self.clock())
         self.save(current_render=job["take"])
         started = time.monotonic()
@@ -2327,6 +2391,9 @@ class Ingest:
                                       downbeats_s=downbeats_s, fonts_dir=self.cfg["fonts_dir"])
             job.update(frames=renderer.total_frames, shots=len(renderer.shots),
                        length_s=round(renderer.total_frames / render.FPS, 1))
+            need = renderer.total_frames / render.FPS * RENDER_BYTES_PER_S + RENDER_SPARE_BYTES
+            self.need_space("the hub", shutil.disk_usage(out_dir).free, need)
+            self.need_space("the %s drive" % self.cfg["drive_label"], self.drive_free_bytes(), need)
             renderer.run(tmp)
         job.update(status="checking", progress=1.0, eta_s=None)
         self.save()
@@ -2342,23 +2409,37 @@ class Ingest:
         job["checked"] = info
         if problems:
             raise RuntimeError("render check failed: " + "; ".join(problems))
-        thumbnail = None
         if not is_story and edit.get("thumbnail"):
             # The YouTube thumbnail (video_thumbnail.py): a frame of this video with the title on it.
             # A problem with it never costs the video: it's noted and the video goes on without one.
             try:
-                thumbnail = video_thumbnail.make(tmp, edit, job.get("song_name") or job["song"],
-                                                 renderer.total_frames / render.FPS, self.cfg["fonts_dir"],
-                                                 os.path.join(out_dir, base + ".thumbnail.jpg"))
+                video_thumbnail.make(tmp, edit, job.get("song_name") or job["song"],
+                                     renderer.total_frames / render.FPS, self.cfg["fonts_dir"], thumbnail)
             except Exception as e:  # noqa: BLE001
                 job["thumbnail_error"] = "couldn't make the thumbnail: %s" % e
-        job["status"] = "writing"
-        self.save()
         edit["rendered_at"] = self.clock()
-        edit_copy = os.path.join(out_dir, base + ".json")
         with open(edit_copy, "w") as f:
             json.dump(edit, f, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
+        with open(tmp, "rb+") as f:
+            os.fsync(f.fileno())
+        found = os.stat(tmp)
+        job.update(made={"bytes": found.st_size, "mtime_ns": found.st_mtime_ns},
+                   render_s=round(time.monotonic() - started))
+
+    def deliver_video(self, job, tmp, edit_copy, thumbnail):
+        """The finished video to the drive, on to YouTube when asked for, and into the lists."""
+        is_story = job.get("kind") == "story"
+        base = "%s-%s" % (job["song"], "story" if is_story else "video")
+        with open(edit_copy) as f:
+            edit = json.load(f)
+        if not os.path.exists(thumbnail):
+            thumbnail = None
+        job.update(status="writing", progress=1.0, eta_s=None, status_note=None)
+        self.save(current_render=job["take"])
         with self.writing():
+            self.need_space("the %s drive" % self.cfg["drive_label"], self.drive_free_bytes(), os.path.getsize(tmp))
             # Video versions per song: <song>-video1.mp4, -video2.mp4, ... (never replaced),
             # each with its edit (.json, which names the bounce version inside); stories the same
             # way, -story1.mp4, -story2.mp4, ..., numbered on their own.
@@ -2369,13 +2450,16 @@ class Ingest:
                 number += 1
             name = "%s%d" % (base, number)
             mp4 = os.path.join(destination_dir, name + ".mp4")
-            self.copy_verified(tmp, mp4)
+            # The video last: with it there the number is taken, and a copy cut off by REC starts
+            # over under the same number.
             self.copy_verified(edit_copy, os.path.join(destination_dir, name + ".json"))
             thumbnail_file = None
             if thumbnail:
                 thumbnail_file = os.path.join(destination_dir, name + "-thumbnail.jpg")
                 self.copy_verified(thumbnail, thumbnail_file)
+            self.copy_verified(tmp, mp4)
             size = os.path.getsize(mp4)
+        job.pop("made", None)
         os.remove(edit_copy)
         upload = None
         if job.get("youtube") and not is_story:
@@ -2395,7 +2479,7 @@ class Ingest:
             if leftover and os.path.exists(leftover):
                 os.remove(leftover)
         job.update(status="done", path=mp4, file=os.path.relpath(mp4, self.take_folder(job["take"])),
-                   finished=self.clock(), bytes=size, render_s=round(time.monotonic() - started), video_number=number,
+                   finished=self.clock(), bytes=size, video_number=number,
                    upload=upload)
         videos = self.state.setdefault("videos", {}).setdefault(job["take"], {}).setdefault(job["song"], [])
         videos.append({"number": number, "file": job["file"], "bounce_version": job["version"],

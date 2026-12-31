@@ -122,6 +122,8 @@ Like named versions in Google Docs: one straight line of states of the whole edi
 - **1080p30 H.264, CRF 16, sound at 384 kbps.** The file on the drive is the master, so it's kept at high quality, around 9 GB for 11 minutes. That's on purpose.
 - A video is numbered, never replaced, and its edit is saved beside it.
 - It pauses for takes and LIVE.
+- It starts only with room for the video on the hub and the drive (about 1 GB a minute, and 1 GB to spare).
+- REC or LIVE while the finished video is copied to the drive stops only the copy, which is done again afterwards.
 - **It's slow, and the look decides how slow.** Two full songs took 8 and 12 seconds per second of video. The light leak is the slowest effect.
 
 ## Beats and movement

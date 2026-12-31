@@ -127,6 +127,38 @@ class UploaderTest(unittest.TestCase):
                                      {"take": "20261117-201741", "song": "track-1", "video_number": 2},
                                      clock=lambda: self.now[0])
 
+    def second_video(self):
+        path = os.path.join(self.folder, "second.mp4")
+        with open(path, "wb") as f:
+            f.write(self.video)
+        self.now[0] += 1
+        return yt.spool_video(self.spool, path, "20261117-201741_track-2_video1", self.record["metadata"],
+                              {"take": "20261117-201741", "song": "track-2", "video_number": 1},
+                              clock=lambda: self.now[0])
+
+    def test_a_missing_video_doesnt_hold_up_the_others(self):
+        second = self.second_video()
+        os.remove(os.path.join(self.spool, self.record["key"] + ".mp4"))
+        self.assertEqual(self.uploader.run_once(), "error")
+        first = yt.read_record(self.spool, self.record["key"])
+        self.assertEqual(first["status"], "error")
+        self.assertIn("is gone", first["error"])
+        self.assertEqual(self.uploader.run_once(), "done")
+        self.assertEqual(yt.read_record(self.spool, second["key"])["status"], "done")
+
+    def test_an_unexpected_problem_lets_the_others_go_first(self):
+        second = self.second_video()
+        upload = self.uploader.upload
+
+        def odd(record):
+            if record["key"] == self.record["key"]:
+                raise ValueError("odd answer")
+            return upload(record)
+        self.uploader.upload = odd
+        self.assertEqual(self.uploader.run_once(), "retrying")
+        self.assertEqual(self.uploader.run_once(), "done")
+        self.assertEqual(yt.read_record(self.spool, second["key"])["status"], "done")
+
     def sign_in(self, channel, name, refresh_token):
         path = os.path.join(self.channels, channel + ".json")
         with open(path, "w") as f:

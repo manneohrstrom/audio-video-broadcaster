@@ -326,8 +326,8 @@ class RunTest(unittest.TestCase):
                                spawn=lambda fn: fn())
         self.ai.small_bounce = self.small_bounce                       # no ffmpeg in the test
 
-    def small_bounce(self, path):
-        small = os.path.join(self.tmp, "ai_cut", "audio", "small.mp3")
+    def small_bounce(self, take_id, song_id, path):
+        small = os.path.join(self.ai.audio_dir(take_id, song_id), "small.mp3")
         os.makedirs(os.path.dirname(small), exist_ok=True)
         shutil.copy(path, small)
         return small
@@ -346,7 +346,8 @@ class RunTest(unittest.TestCase):
         self.assertEqual(self.ai.runs("20261127-192905", "track-1")[0]["cuts"], 2)
         # Everything to look into it by hand: the config with the schema as sent, the audio file.
         self.assertEqual(run["editing"]["config"]["responseJsonSchema"]["required"], ["cuts", "summary"])
-        self.assertTrue(self.ai.run_audio("20261127-192905", "track-1", run["id"]).endswith("/ai_cut/audio/small.mp3"))
+        sent = self.ai.run_audio("20261127-192905", "track-1", run["id"])
+        self.assertTrue(sent.endswith("/audio/20261127-192905/track-1/small.mp3"))
         preview = self.ai.preview("20261127-192905", "track-1")
         self.assertEqual(preview["configs"]["listen"]["responseMimeType"], "application/json")
         self.assertIn("There is video from 0:00.0 to 2:00.0", preview["prompts"]["edit"])
