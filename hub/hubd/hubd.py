@@ -491,13 +491,14 @@ class Hub:
         self.live_stills = relay.Stills(cfg, self.phones, playing=self.playback.still)
         self.show = show.Show(os.path.join(cfg["state_dir"], "show.json"), self.show_cameras, self.video_received,
                               lead=lambda: self.playback.lead() or show.LEAD_S, sound=self.playback.sound_now)
+        self.page_seen_at = float("-inf")   # when somebody's hub page last asked for the status
         self.screens_wifi = screens_wifi.ScreensWifi(
             cfg["screens_wifi"], os.path.join(cfg["state_dir"], "screens_wifi", "password"),
-            wanted=lambda: self.traffic.anybody() or self.phones.anybody(), log=log)
+            wanted=lambda: time.monotonic() - self.page_seen_at < 10, log=log)
         self.traffic = traffic.Traffic(lambda what: self.relay.api("GET", what), self.live_cameras,
                                        wifi_sent=lambda n: (self.status.get(n) or {}).get("wifi_sent"),
                                        playing=lambda: self.playback.status() is not None,
-                                       screens_wifi=self.screens_wifi)
+                                       screens_wifi=self.screens_wifi, uploading=self.is_uploading)
         self.sharpness_lock = threading.Lock()   # one at a time: OpenCV on a full-HD still uses ~50 MB
         self.snaps_in_flight = 0            # camera snapshots running (REC waits for them)
         # The camera icon on the page: the hub starts every still itself, so it says when a
@@ -1510,6 +1511,15 @@ class Hub:
                                else self.youtube_upload("%s_%s_video%s" % (take, song["id"], v.get("number"))))
                           for v in song.get("videos") or []]
 
+    def is_uploading(self):
+        """Is hub-upload sending a video to YouTube now?"""
+        try:
+            names_there = os.listdir(self.cfg["youtube_spool_dir"])
+        except OSError:
+            return False
+        return any((self.youtube_upload(name[:-len(".json")]) or {}).get("status") == "uploading"
+                   for name in names_there if name.endswith(".json"))
+
     # -- playback from the STUDIO drive (read-only mount, managed by hub-ingest)
     def touch_lease(self):
         """Ask hub-ingest to keep the drive mounted read-only (see Ingest.viewing)."""
@@ -2037,6 +2047,10 @@ class Handler(BaseHTTPRequestHandler):
     QUIET = ("/api/status", "/api/time", "/api/phone/poll", "/api/phone/chunk", "/api/phone/log",
              "/api/snap/", "/api/phone/snap/", "/api/show/screen")
 
+    def from_the_network(self):
+        """Does somebody else ask, not a program on the hub itself?"""
+        return self.client_address[0] not in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+
     def parse_request(self):
         """Every method passes the request guard before its do_ method runs."""
         if not super().parse_request():
@@ -2109,13 +2123,14 @@ class Handler(BaseHTTPRequestHandler):
         return self._serve_file(path, "audio/wav", head)
 
     # The sound of a take that plays on the screens (playback_sound.py): they ask for one piece at a time.
-    MEDIA_PLAYBACK = re.compile(r"^/media-playback/([0-9a-f.pcm-]{1,60})$")
+    MEDIA_PLAYBACK = re.compile(r"^/media-playback/([0-9a-f.pcm-]{1,60})(?:\?screen=([\w-]{1,40}))?$")
 
     def _media_playback(self):
-        path = self.hub.take_sound.path(self.MEDIA_PLAYBACK.match(self.path).group(1))
+        name, screen = self.MEDIA_PLAYBACK.match(self.path).groups()
+        path = self.hub.take_sound.path(name)
         if not path:
             return self._send(404, {"error": "no such sound"})
-        return self._serve_file(path, "application/octet-stream")
+        return self._serve_file(path, "application/octet-stream", whose=("sound", screen))
 
     def _media(self, head=False):
         """Serve a take's .mov from the drive, with Range support (seeking)."""
@@ -2128,8 +2143,13 @@ class Handler(BaseHTTPRequestHandler):
         content_type = "image/jpeg" if rel.endswith(".jpg") else "video/mp4"
         return self._serve_file(path, content_type, head, keep_drive_alive=True)
 
-    def _serve_file(self, path, content_type, head=False, keep_drive_alive=False):
-        """Send a file with HTTP Range support (seeking in players and WebCodecs readers)."""
+    def _serve_file(self, path, content_type, head=False, keep_drive_alive=False, whose=None):
+        """Send a file with HTTP Range support (seeking in players and WebCodecs readers).
+
+        whose: for the signal map (Traffic.count); None: somebody watching a take.
+        """
+        whose = whose or ("archive", self.client_address[0])
+        counts = self.from_the_network()
         size = os.path.getsize(path)
         start, end, code = 0, size - 1, 200
         m = re.match(r"bytes=(\d*)-(\d*)$", (self.headers.get("Range") or "").strip())
@@ -2166,6 +2186,8 @@ class Handler(BaseHTTPRequestHandler):
                     if not b:
                         break
                     self.wfile.write(b)
+                    if counts:
+                        self.hub.traffic.count(whose, len(b))
                     left -= len(b)
                     if keep_drive_alive and time.monotonic() - touched > 30:   # long reads keep the mount alive
                         self.hub.touch_lease()
@@ -2261,6 +2283,8 @@ class Handler(BaseHTTPRequestHandler):
             if self.path.split("?")[0] in ("/" + app, "/" + app + "/") or self.path.startswith("/" + app + "/"):
                 return self._app_static(app)
         if self.path.split("?")[0] == "/api/status":
+            if self.from_the_network():                 # not the hub's own services, which ask too
+                h.page_seen_at = time.monotonic()
             return self._send(200, h.snapshot())
         if self.path == "/api/history":                 # sparklines: the last hour, one point per 10 s
             return self._send(200, h.history.as_dict())
@@ -2354,7 +2378,8 @@ class Handler(BaseHTTPRequestHandler):
             take, song, v, off = m.groups()
             try:
                 n = int(self.headers.get("Content-Length") or 0)
-                return self._send(200, self.hub.audio.put(take, song, int(v), int(off), self.rfile.read, n))
+                read = self.hub.traffic.counting(("audio", self.client_address[0]), self.rfile.read)
+                return self._send(200, self.hub.audio.put(take, song, int(v), int(off), read, n))
             except audio.Busy as e:
                 self.close_connection = True        # the body wasn't read
                 return self._send(409, {"error": str(e), "busy": True})

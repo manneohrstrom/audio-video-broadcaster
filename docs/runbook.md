@@ -25,7 +25,7 @@ For a new camera spot, or after moving one. Steps 1-4 show on the camera's card 
 - **Sound:** LIVE has none, an edit in the playlist does, on the feeds whose speaker is on. It is the edit's own audio. In full quality up to 2 s of picture come before it, because a recording can only be joined every 2 s. Every screen of a feed with sound plays it, so give feeds to different rooms, and only one screen in a room sound: two would echo. A browser plays nothing before the first click, so click each screen once ("Click once for sound"). If the sound isn't on the picture, press that screen in its feed's box and move its **sound delay**: TVs and Bluetooth speakers have a delay of their own.
 - **Cutting,** usually from a phone: press LIVE on the deck, then open the **show** view and press a feed's cog: a button for each camera, with a small picture renewed about every 5 s. A small "in feed 3" on a button: another feed with a screen is showing that camera.
 - **Auto-cut** (on by default) changes camera between the shortest and longest shot, using the cameras ticked "in the auto-cut". Pressing a camera turns it off for that feed, and its screens change about 1.2 s later. On a keyboard, while a feed's settings are open: 1-9 for its cameras, **A** auto-cut.
-- **Many screens:** every screen gets its own copy from the hub, 5-9 Mbit/s; the cameras don't notice. The **signal map** on the monitor shows what each camera sends, what each screen gets, and how full the network is. The hub can't see how busy the Wi-Fi is, so look at the screens: "loses 5 % on the way" is that screen's Wi-Fi (move it closer, use a cable, or open fewer screens near it), "too slow: 18 of 30 fps" is the device itself (a lighter look). Keep screens off 2.4 GHz: the cameras are there. With a Wi-Fi of their own ([below](#a-wi-fi-for-the-screens)), the map says which of them are on it.
+- **Many screens:** every screen gets its own copy from the hub, 5-9 Mbit/s; the cameras don't notice. The **signal map** on the monitor shows what each camera and phone sends and what each screen gets, in Mbit/s ([how to read it](#the-signal-map)). The hub can't see how busy the Wi-Fi is, so look at the screens: "loses 5 % on the way" is that screen's Wi-Fi (move it closer, use a cable, or open fewer screens near it), "too slow: 18 of 30 fps" is the device itself (a lighter look). Keep screens off 2.4 GHz: the cameras are there. With a Wi-Fi of their own ([below](#a-wi-fi-for-the-screens)), the map says which of them are on it.
 - **The look:** the editor's filters and effects, each with a strength, behind the feed's cog; **use this look on all feeds** copies it to the others. For an old black and white TV, take the filter *Tube TV* or *Kinescope* and add the effects *TV tube* and *TV frame*. (Not Beat pulse and Denoise: they need the song or the final render.)
 - **The hub runs the show:** the show view can be closed. A camera that stops sending is replaced after 5-10 s. STOP ends LIVE and the screens go black, with the logo.
 - **Phones as cameras:** LIVE starts every ready phone too, tripod and handheld. Use 5 GHz Wi-Fi. The monitor shows what each sends and whether Wi-Fi or the phone holds it back; a broken connection is made again by itself. A tripod phone locks its exposure for LIVE as for a take.
@@ -133,11 +133,21 @@ Setting it up (once):
 
 Dry run without a bulb: `type: log` writes what it would send to the hubd journal.
 
+## The signal map
+
+On top of the monitor: what comes into the hub on the left, what goes out on the right, in Mbit/s. In the middle the hub, with the total through its network cable, now and over the last 30 minutes. It's a little more than the groups together: every network packet has some wrapping.
+
+- **Pi cameras** are on the main router's 2.4 GHz, the only band they have. **Phones** are there while their page is open, and say whether they're live, recording or still sending a recording.
+- Phones and **screens** are grouped by network when the screens have a Wi-Fi of their own ([below](#a-wi-fi-for-the-screens)). Every group's heading has its total. While a playlist plays with sound, a screen has two lines: its video and its audio (about 1.5 Mbit/s).
+- **Other** is the rest: takes played in the archive or the editor, an audio file sent to the hub, a video on its way to YouTube. "Something else" is traffic that the hub sees on its cable but can't name, for example a file copied over SSH.
+- "2 more devices" under the screens' Wi-Fi: devices on it that the hub has nothing to do with. What they do on the internet doesn't pass the hub, so there's no amount.
+- There are no limits on it, except that it says when the hub's cable fills up: how much the Wi-Fi can carry isn't known. The most it has carried without trouble is in [measurements](measurements.md).
+
 ## A Wi-Fi for the screens
 
 The screens can have a Wi-Fi of their own, so that they don't share the air with the phones and the cameras. Here it's a NETGEAR R6800 in **access point mode**, between the house's main router and the cable to the studio. It must be in that mode: as a router it would put the screens on a network where they can't find the hub.
 
-On the signal map, a screen or phone on it has the Wi-Fi's name beside its own, and a screen that isn't says "main network" (phones and laptops like to drift back: have them forget the other Wi-Fi). Its traffic has an amount of its own. There's no bar for it, as its limit hasn't been measured. A device shows up within about 20 s of joining. For this the hub asks the access point who is on it (`hub/hubd/screens_wifi.py`), only while a screen or a phone is there.
+On the signal map, the screens and phones on it are a group with the Wi-Fi's name, apart from those on the "main network" (phones and laptops like to drift back: have them forget the other Wi-Fi). A device gets its group within about 20 s of joining. For this the hub asks the access point who is on it (`hub/hubd/screens_wifi.py`), only while somebody has the hub page open; the first answer takes some 10 s.
 
 Setting it up (once):
 1. In the access point's settings: access point mode, 5 GHz on a fixed channel the main router doesn't use. 2.4 GHz can stay on when it's in another building than the cameras; near them, turn it off. Put the screens on the 5 GHz name either way.

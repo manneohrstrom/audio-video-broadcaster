@@ -26,7 +26,7 @@ const { clock } = followShow(news => {
   state = news;
   sound.follow(news.sound, news.sound_ms / 1000);
 }, { screen: id, device: deviceName(navigator.userAgent), feed: feedInAddress() });
-const sound = new TakeSound(clock, silent => document.body.classList.toggle("silent", silent));
+const sound = new TakeSound(clock, silent => document.body.classList.toggle("silent", silent), id);
 
 function addVideo(stream) {
   const video = Object.assign(document.createElement("video"), { muted: true, autoplay: true, playsInline: true, srcObject: stream });

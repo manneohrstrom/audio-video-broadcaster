@@ -14,8 +14,10 @@ const KEPT = 4;                       // pieces, for a change of the delay
 
 export class TakeSound {
   /** @param {import("./hub-clock.js").HubClock} clock
-   *  @param {(silent: boolean) => void} onSilent whether there is sound to play that the browser doesn't allow yet */
-  constructor(clock, onSilent) {
+   *  @param {(silent: boolean) => void} onSilent whether there is sound to play that the browser doesn't allow yet
+   *  @param {string} screen this screen's id: the hub's signal map shows what each one gets */
+  constructor(clock, onSilent, screen) {
+    this.screen = screen;
     this.clock = clock;
     this.onSilent = onSilent;
     this.sound = null;
@@ -138,7 +140,7 @@ export class TakeSound {
     if (known) return known;
     const samples = Math.round(length * RATE), first = Math.round(start * RATE);
     const until = Math.min(samples, first + Math.ceil((duration + JOIN_S * 2) * RATE));      // a little of the next, to fade into it
-    const response = await fetch(url, { headers: { Range: `bytes=${first * BYTES}-${until * BYTES - 1}` }, signal: AbortSignal.timeout(8000) });
+    const response = await fetch(`${url}?screen=${this.screen}`, { headers: { Range: `bytes=${first * BYTES}-${until * BYTES - 1}` }, signal: AbortSignal.timeout(8000) });
     if (response.status !== 206) throw new Error(String(response.status));
     const both = new Int16Array(await response.arrayBuffer());
     const buffer = new AudioBuffer({ length: both.length / 2, numberOfChannels: 2, sampleRate: RATE });

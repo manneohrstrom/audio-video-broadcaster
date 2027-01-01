@@ -76,7 +76,7 @@ class TrafficTest(unittest.TestCase):
         self.assertEqual(self.traffic.snapshot()["screens"],
                          [{"id": "a", "name": "Fire TV", "device": "Fire TV", "camera": "cam1", "mbps": 5.1, "sent_fps": 30,
                            "shown_fps": 18, "lost_percent": 0, "height": None, "hidden": False, "silent": False,
-                           "on_screens_wifi": None}])
+                           "on_screens_wifi": None, "sound_mbps": 0.0}])
         self.assertEqual(self.traffic.snapshot({"a": "Kitchen"})["screens"][0]["name"], "Kitchen")
         self.now += traffic.REPORT_SEEN_S + 1
         self.assertTrue(self.traffic.snapshot()["screens"][0]["silent"])
@@ -96,9 +96,11 @@ class TrafficTest(unittest.TestCase):
                 return "Screens"
 
             def has(self, address):
-                return {"10.0.0.1": True, "10.0.0.2": False}.get(address)
+                return {"10.0.0.1": True, "10.0.0.2": False, "10.0.0.3": True}.get(address)
+
+            def others(self, addresses):
+                return len({"10.0.0.1", "10.0.0.3", "10.0.0.4"} - set(addresses))
         self.traffic.screens_wifi = Wifi()
-        self.assertFalse(self.traffic.anybody())
         self.traffic.sample()
         self.traffic.seen_at("phone-aaaa", "10.0.0.1")
         self.traffic.report({"screen": "a"}, "10.0.0.2")
@@ -108,7 +110,17 @@ class TrafficTest(unittest.TestCase):
         self.assertEqual({name: camera["on_screens_wifi"] for name, camera in seen["cameras"].items()},
                          {"cam1": None, "phone-aaaa": True})
         self.assertEqual([screen["on_screens_wifi"] for screen in seen["screens"]], [False, None])
-        self.assertTrue(self.traffic.anybody())
+        self.assertEqual(seen["others_on_screens_wifi"], 2)
+        for address in ("10.0.0.1", "10.0.0.3", "10.0.0.2"):                  # three computers with the archive open
+            self.traffic.count(("archive", address), 2000000)
+        self.traffic.count(("sound", "a"), 1500000)
+        self.now += 2
+        self.traffic.sample()
+        seen = self.traffic.snapshot()
+        self.assertEqual(seen["other"]["out"], [{"what": "archive", "on_screens_wifi": True, "mbps": 4.0},
+                                                {"what": "archive", "on_screens_wifi": False, "mbps": 2.0}])
+        self.assertEqual([screen["sound_mbps"] for screen in seen["screens"]], [1.5, 0.0])
+        self.assertEqual(seen["others_on_screens_wifi"], 1)                   # 10.0.0.3 is on the map now
 
     def test_a_pis_own_count_of_what_it_sends(self):
         def reading(n_bytes, seconds):
@@ -120,6 +132,35 @@ class TrafficTest(unittest.TestCase):
         self.assertEqual(reading(1000000, 104), 2.0)
         self.assertEqual(reading(1000000, 104), 2.0)                          # the same reading again: no news
         self.assertIsNone(reading(5, 110))                                    # it restarted
+
+    def test_what_isnt_a_camera_or_a_screen(self):
+        self.uploading = False
+        self.traffic.uploading = lambda: self.uploading
+        sent = [0]
+
+        def later(mbps, archive=0.0, samples=12):
+            for _ in range(samples):
+                self.now += 1
+                if archive:
+                    self.traffic.count(("archive", "10.0.0.2"), int(archive * 250000))
+                self.now += 1
+                sent[0] += int(mbps * 250000)
+                self.set_port(0, sent[0])
+                self.traffic.sample()
+            return [(one["what"], round(one["mbps"])) for one in self.traffic.snapshot()["other"]["out"]]
+        self.assertEqual(later(0.5), [])                                      # the pages themselves: nothing to say
+        for _ in range(8):                                                    # from its first moment: only what it is
+            self.assertEqual([what for what, _ in later(10.8, archive=10, samples=1)], ["archive"])
+        self.assertEqual(later(10.8, archive=10), [("archive", 10)])
+        self.assertEqual([what for what, _ in later(0.5, samples=3)], ["archive"])      # its average runs out
+        self.assertEqual(later(30, samples=2), [])                            # a moment is nothing yet
+        self.assertEqual(later(0.5), [])
+        self.assertEqual(later(20), [("rest", 20)])
+        self.uploading = True
+        self.assertEqual(later(20, samples=1), [("youtube", 20)])
+        self.assertEqual(later(1.6), [("youtube", 2)])                        # it doesn't come and go around 2
+        self.assertEqual(later(0.5), [])
+        self.assertEqual(later(1.5), [])
 
     def test_a_phones_recording_in_pieces(self):
         body = io.BytesIO(b"x" * 4000000)

@@ -12,9 +12,9 @@ const DEFINITIONS = {
     { key: "swap_used_mb", label: "swap used", unit: " MB", min: 0, max: 1000, warnAbove: 500, digits: 0 },
     { key: "load", label: "CPU load", unit: "", min: 0, max: 4, warnAbove: 3.5, digits: 2 },
   ],
-  network: [
-    { key: "net_in_mbps", label: "network, in", unit: " Mbit/s", min: 0, max: 100, digits: 0 },
-    { key: "net_out_mbps", label: "network, out", unit: " Mbit/s", min: 0, max: 100, digits: 0 },
+  network: [                                       // in the hub's box on the signal map
+    { key: "net_in_mbps", label: "total in", unit: " Mbit/s", min: 0, max: 100, digits: 1 },
+    { key: "net_out_mbps", label: "total out", unit: " Mbit/s", min: 0, max: 100, digits: 1 },
   ],
   camera: [
     { key: "temp_c", label: "temperature", unit: " °C", min: 30, max: 85, warnAbove: 70, digits: 1 },
@@ -32,7 +32,7 @@ function chartColours(warn) {
 const format = (definition, value) => (value == null ? "–" : value.toFixed(definition.digits) + definition.unit);
 const ago = seconds => (seconds < 60 ? "now" : `${Math.round(seconds / 60)} min ago`);
 
-function Trend({ definition, values, interval, points, max }) {
+function Trend({ definition, values, interval, points, max, now }) {
   const placeRef = useRef(null);
   const chartRef = useRef(null);
   const [hovered, setHovered] = useState(null);         // { value, ago } while the pointer is on the chart
@@ -74,13 +74,14 @@ function Trend({ definition, values, interval, points, max }) {
     <div class="trend">
       <div class="trend-head"><span>${definition.label}</span>
         <span class=${"trend-value" + (warn && !hovered ? " warn" : "")}>
-          ${hovered ? `${format(definition, hovered.value)} · ${hovered.ago}` : format(definition, latest)}</span></div>
+          ${hovered ? `${format(definition, hovered.value)} · ${hovered.ago}` : format(definition, now ?? latest)}</span></div>
       <div class="trend-chart" ref=${placeRef}></div>
     </div>`;
 }
 
-/** All of one device's charts. scope "hub", "network" (the hub's) or "camera"; id the camera's name. */
-export function Trends({ scope, id, history, totalMemory }) {
+/** All of one device's charts. scope "hub", "network" (the hub's) or "camera"; id the camera's name.
+ *  now: { metric: value } newer than the last point. */
+export function Trends({ scope, id, history, totalMemory, now = {} }) {
   if (!history) return null;
   const series = scope === "camera" ? (history.cameras || {})[id] || {} : history.hub || {};
   return html`
@@ -88,7 +89,7 @@ export function Trends({ scope, id, history, totalMemory }) {
       ${DEFINITIONS[scope].map(definition => html`
         <${Trend} key=${definition.key} definition=${definition}
                   values=${(series[definition.key] || []).map(v => (typeof v === "number" ? v : null))}
-                  interval=${history.interval_s || 10} points=${history.points || 180}
+                  now=${now[definition.key]} interval=${history.interval_s || 10} points=${history.points || 180}
                   max=${definition.max === "total" ? totalMemory || 1000 : definition.max} />`)}
     </div>`;
 }

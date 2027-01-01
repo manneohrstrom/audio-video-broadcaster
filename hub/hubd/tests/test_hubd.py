@@ -493,6 +493,24 @@ class HubTest(unittest.TestCase):
                 c.close()
         return get
 
+    def test_what_the_signal_map_hears_of_files_and_of_the_page(self):
+        get = self._media_server()
+        sound = os.path.join(self.cfg["state_dir"], "sound.pcm")
+        with open(sound, "wb") as f:
+            f.write(b"x" * 1000000)
+        self.hub.take_sound.path = lambda name: sound
+        get("/api/status")                                     # the hub's own services: nobody is looking
+        get("/media/20261115-171313/cam1.mov")
+        self.assertFalse(self.hub.screens_wifi.wanted())
+        self.assertEqual(self.hub.traffic.counted["out"], 0)
+        with mock.patch.object(hubd.Handler, "from_the_network", lambda handler: True):
+            get("/api/status")
+            self.assertEqual(get("/media/20261115-171313/cam1.mov")[0], 200)
+            self.assertEqual(get("/media-playback/20261207-0a.pcm?screen=k-7")[0], 200)
+        self.assertTrue(self.hub.screens_wifi.wanted())
+        self.assertEqual(self.hub.traffic.counted["out"], 1010240)
+        self.assertEqual(self.hub.traffic.pieces_rate(("sound", "k-7")), 1.0)
+
     def test_the_hub_mic_recording_downloads_once_finished(self):
         get = self._media_server(mounted=False)                # from the SD card: no drive needed
         t = self.hub.rec()

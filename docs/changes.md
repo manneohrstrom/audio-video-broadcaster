@@ -10,6 +10,7 @@ The detailed session log up to 2026-12-31, and the plans and test reports from b
 
 ### 2027-01-01
 - **The screens have a Wi-Fi of their own,** and the signal map shows who is on it. The hub asks the access point (a NETGEAR R6800), because its devices look like all the others from outside. Tried with one phone as a screen; how much that Wi-Fi can carry isn't measured.
+- **The signal map is grouped by network:** Pi cameras, phones and screens, each group with its total. Phones say whether they're live, recording or sending a recording. What was a line of text, "not on the map", is now drawn as well, with a name where the hub knows it. A screen's video and audio are two lines, and devices on the screens' Wi-Fi that don't use the hub are mentioned. The hub's two charts are in its box. The bars are gone: they measured against the most the Wi-Fi had carried, which read like a limit. Not yet seen with phones in a real take.
 - **The playlist holds edits, not takes.** The projector key is in the edit's table, on every row with an edit: the latest changes, a video, a story or a checkpoint. So what plays has the edit's in and out points and its own audio, and the list no longer asks which edit's sound to use. Its cuts and look aren't used: the show has its own. A take without an edit can't be played.
 - **Up to 2 s of silent picture comes before the in point** in full quality, because a recording can only be joined at a keyframe. The sound starts exactly at the in point.
 - **The playlist is greyed and disabled during LIVE,** and while a take is recorded.

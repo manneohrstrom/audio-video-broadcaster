@@ -8,7 +8,7 @@ another: a class with the same three methods, and its name in ACCESS_POINTS.
 The access point knows its devices by hardware address, the hub its visitors by IP address: the hub's
 own table of its neighbours has both.
 
-It is only asked while a screen or a phone is there. When it can't be asked, nobody is said to be on it
+It is only asked while somebody has the hub page open. When it can't be asked, nobody is said to be on it
 or not, and the map is as it was without it.
 
 Standard library only.
@@ -40,7 +40,7 @@ class ScreensWifi:
 
     def __init__(self, cfg, password_path, wanted=lambda: True, log=lambda text: None, access_point=None,
                  neighbours=NEIGHBOURS, clock=time.monotonic):
-        """cfg: see DEFAULT_SCREENS_WIFI. wanted(): is there anybody to look for?
+        """cfg: see DEFAULT_SCREENS_WIFI. wanted(): is there anybody to tell?
 
         access_point: what answers; made from cfg when it isn't given (tests pass a fake).
         """
@@ -109,6 +109,14 @@ class ScreensWifi:
         hardware = self.hardware_address(ip)
         with self.lock:
             return None if hardware is None else hardware in self.devices
+
+    def others(self, ips):
+        """How many devices are on it besides those with these IP addresses."""
+        if self.name() is None:
+            return 0
+        known = {self.hardware_address(ip) for ip in ips if ip}
+        with self.lock:
+            return len(self.devices - known)
 
     def hardware_address(self, ip):
         """A neighbour's hardware address, or None."""

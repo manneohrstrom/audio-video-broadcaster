@@ -4,10 +4,10 @@ What each camera sends, what each screen gets, and how full the hub's network co
 
 Counters only: the live server's (its API), the network port's, each Pi's own (everything it
 sends over Wi-Fi: stills and takes too, not only live video), the pieces of the phones' recordings
-as they come in, what every screen reports about itself, and which of them are on the
-screens' own Wi-Fi (screens_wifi.py). The hub can't see how busy the Wi-Fi
-is. A screen that shows fewer pictures than the camera sends, or loses some on the way, is the
-sign of that.
+as they come in, the files that hubd itself sends and gets, what every screen reports about
+itself, and which of them are on the screens' own Wi-Fi (screens_wifi.py). The hub can't see how
+busy the Wi-Fi is. A screen that shows fewer pictures than the camera sends, or loses some on the
+way, is the sign of that.
 
 Standard library only.
 """
@@ -22,13 +22,18 @@ REPORT_KEPT_S = 20.0        # and this long after its last report it's gone from
 SCREENS_AT_MOST = 60
 PIECES_OVER_S = 8.0         # a phone's recording comes in pieces, with pauses: the rate over this long
 MEGABIT = 1e6 / 8
+PACKAGING = 1.08            # the port's counters include what is wrapped around the video
+REST_FROM_MBPS, REST_UNTIL_MBPS = 2.0, 1.0      # traffic nobody accounts for is shown from, and until
+WAYS = {"audio": "in", "archive": "out", "sound": "out"}         # the files hubd counts itself
+REST_SAMPLES = 4            # it has to last this many: the counters it's worked out from aren't read at one moment
 
 
 class Traffic:
     """Reads the counters every few seconds and keeps the speeds between two readings."""
 
     def __init__(self, live_server, cameras, wifi_sent=lambda camera: None, port=PORT, clock=time.monotonic,
-                 playing=lambda: False, screens_wifi=None):
+                 playing=lambda: False, screens_wifi=None,
+                 uploading=lambda: False):
         """Where the counters come from.
 
         live_server(what): MediaMTX's API answer (relay.Relay.api with GET).
@@ -38,16 +43,22 @@ class Traffic:
         wifi_sent(camera): a Pi's {"bytes", "time_ns"} from its status, or None.
 
         screens_wifi: who is on the screens' Wi-Fi (ScreensWifi), or None without one.
+
+        uploading(): is a video on its way to YouTube? That's another service's work.
         """
+        self.uploading = uploading
+        self.rest = {way: collections.deque([0.0], maxlen=REST_SAMPLES) for way in ("in", "out")}     # nobody's, lately
+        self.rest_shown = {"in": False, "out": False}
+        self.counted = {"in": 0, "out": 0}              # every byte of what count() was told
         self.playing, self.screens_wifi = playing, screens_wifi
         self.addresses = {}                             # a phone's or a screen's id -> its IP address
         self.wifi_sent, self.wifi = wifi_sent, {}       # camera -> (its last reading, the rate up to it)
-        self.pieces = collections.deque()               # (when, phone, bytes) of the last PIECES_OVER_S
+        self.pieces = collections.deque()               # (when, whose, bytes) of the last PIECES_OVER_S
         self.live_server, self.list_cameras, self.port, self.clock = live_server, cameras, port, clock
         self.lock = threading.Lock()
         self.before, self.sampled_at = {}, None         # the counters of the last sample
         self.now = {"in_mbps": None, "out_mbps": None, "link_mbps": None, "video_in_mbps": 0.0, "video_out_mbps": 0.0,
-                    "cameras": {}}
+                    "cameras": {}, "other": {"in": [], "out": []}}
         self.reports = {}                               # screen id -> (its report, when)
 
     def run(self, stop, log=lambda text: None):
@@ -67,6 +78,8 @@ class Traffic:
         now = self.clock()
         counters = {("port", "rx"): read_number(self.port + "/statistics/rx_bytes"),
                     ("port", "tx"): read_number(self.port + "/statistics/tx_bytes")}
+        with self.lock:
+            counters.update({("counted", way): size for way, size in self.counted.items()})
         paths, sessions = [], []
         listed = self.list_cameras()
         if self.playing() or any(camera["on_air"] or camera["starting"] for camera in listed):
@@ -100,28 +113,63 @@ class Traffic:
                              "recording_mbps": self.pieces_rate(name),
                              "lost_percent": round(100 * lost / (lost + got), 1) if lost is not None and got else 0.0}
         out = [rate(kind, name) or 0.0 for kind, name in counters if kind == "screen"]
+        received, sent = rate("port", "rx"), rate("port", "tx")
+        live = sum(max(camera["mbps"], camera["sent_mbps"] or 0.0) for camera in cameras.values())
+        other = self.other({"in": (received or 0.0) - PACKAGING * (live + (rate("counted", "in") or 0.0)),
+                            "out": (sent or 0.0) - PACKAGING * (sum(out) + (rate("counted", "out") or 0.0))})
         with self.lock:
-            self.now = {"in_mbps": rate("port", "rx"), "out_mbps": rate("port", "tx"),
+            self.now = {"in_mbps": received, "out_mbps": sent, "other": other,
                         "link_mbps": read_number(self.port + "/speed"), "cameras": cameras,
                         "video_in_mbps": round(sum(camera["mbps"] for camera in cameras.values()), 1),
                         "video_out_mbps": round(sum(out), 1)}
         self.before, self.sampled_at = counters, now
 
-    def counting(self, phone, read):
-        """read(n), a phone's recording on its way in, with what it gives counted."""
+    def other(self, left):
+        """What isn't a camera's or a screen's: {"in", "out"}, each a list of {"what", "mbps"}.
+
+        left: {"in", "out"}, the Mbit/s since the last sample that nobody accounts for.
+
+        what: "audio" (a file sent to the hub) or "archive" (takes watched on the pages), both with the "address"
+        at the other end, "youtube", or "rest": nobody knows.
+        """
+        with self.lock:
+            files = {whose for _, whose, _ in self.pieces if isinstance(whose, tuple)}
+        known = {"in": [], "out": []}
+        for what, address in sorted(files, key=str):
+            if what != "sound":                         # that's with its screen (snapshot)
+                known[WAYS[what]].append({"what": what, "address": address, "mbps": self.pieces_rate((what, address))})
+        for way, lately in self.rest.items():
+            lately.append(max(0.0, left[way]))
+            average = sum(lately) / len(lately)
+            self.rest_shown[way] = average >= REST_UNTIL_MBPS if self.rest_shown[way] else min(lately) >= REST_FROM_MBPS
+            if self.rest_shown[way]:
+                what = "youtube" if way == "out" and self.uploading() else "rest"
+                known[way].append({"what": what, "mbps": round(average, 1)})
+        return {way: [one for one in found if one["mbps"] >= 0.1] for way, found in known.items()}
+
+    def count(self, whose, size):
+        """This many bytes went by. whose: a phone's id, for its recording, or a file's (what, who).
+
+        ("audio" or "archive", an IP address) or ("sound", a screen's id): the playlist's sound.
+        """
+        with self.lock:
+            self.pieces.append((self.clock(), whose, size))
+            self.counted[WAYS[whose[0]] if isinstance(whose, tuple) else "in"] += size
+
+    def counting(self, whose, read):
+        """read(n), something on its way in, with what it gives counted."""
         def counted(size):
             piece = read(size)
-            with self.lock:
-                self.pieces.append((self.clock(), phone, len(piece)))
+            self.count(whose, len(piece))
             return piece
         return counted
 
-    def pieces_rate(self, phone):
-        """Mbit/s of recordings from this phone, during a take or afterwards."""
+    def pieces_rate(self, whose):
+        """Mbit/s of what was counted for a phone (during a take or afterwards) or a kind of file."""
         with self.lock:
             while self.pieces and self.clock() - self.pieces[0][0] > PIECES_OVER_S:
                 self.pieces.popleft()
-            return round(sum(size for _, name, size in self.pieces if name == phone) / MEGABIT / PIECES_OVER_S, 1)
+            return round(sum(size for _, name, size in self.pieces if name == whose) / MEGABIT / PIECES_OVER_S, 1)
 
     def wifi_rate(self, camera):
         """Mbit/s of everything a Pi sends, between its last two readings; None when it doesn't say."""
@@ -169,20 +217,30 @@ class Traffic:
             seen, reports, addresses = self.now, dict(self.reports), dict(self.addresses)
         wifi = self.screens_wifi
 
-        def on_wifi(device):
+        def at_wifi(address):
             """Is it on the screens' Wi-Fi? None: not known, or there is none."""
-            return wifi.has(addresses.get(device)) if wifi else None
-        return dict(seen, screens_wifi=wifi.name() if wifi else None,
+            return wifi.has(address) if wifi else None
+
+        def on_wifi(device):
+            return at_wifi(addresses.get(device))
+        on_the_map = [addresses.get(device) for device in [*reports, *seen["cameras"]]]
+        other = {}
+        for way, found in seen["other"].items():        # the same thing on the same network is one
+            sums = collections.OrderedDict()
+            for one in found:
+                on_the_map.append(one.get("address"))
+                key = one["what"], at_wifi(one.get("address"))
+                sums[key] = sums.get(key, 0.0) + one["mbps"]
+            other[way] = [{"what": what, "on_screens_wifi": where, "mbps": round(mbps, 1)}
+                          for (what, where), mbps in sums.items()]
+        return dict(seen, screens_wifi=wifi.name() if wifi else None, other=other,
+                    others_on_screens_wifi=wifi.others(on_the_map) if wifi else 0,
                     cameras={camera: dict(numbers, on_screens_wifi=on_wifi(camera))
                              for camera, numbers in seen["cameras"].items()},
                     screens=[dict(report, id=screen, name=(names or {}).get(screen) or report["device"],
-                                  silent=now - at > REPORT_SEEN_S, on_screens_wifi=on_wifi(screen))
+                                  silent=now - at > REPORT_SEEN_S, on_screens_wifi=on_wifi(screen),
+                                  sound_mbps=self.pieces_rate(("sound", screen)))
                              for screen, (report, at) in reports.items()])
-
-    def anybody(self):
-        """Has a screen reported lately?"""
-        with self.lock:
-            return any(self.clock() - at < REPORT_KEPT_S for _, at in self.reports.values())
 
     def totals(self):
         """For the charts of the last 30 minutes (health_history.py)."""

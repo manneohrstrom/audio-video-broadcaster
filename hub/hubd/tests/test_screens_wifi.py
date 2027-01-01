@@ -48,6 +48,7 @@ class ScreensWifiTest(unittest.TestCase):
         self.assertIs(self.wifi.has("::ffff:192.168.1.2"), True)
         self.assertIs(self.wifi.has("192.168.1.3"), True)                   # a name with a ";" in it
         self.assertIs(self.wifi.has("192.168.1.1"), False)                  # listed, but by cable
+        self.assertEqual(self.wifi.others(["192.168.1.2", "192.168.1.1", None]), 1)
         for unknown in ("192.168.1.9", "192.168.1.77", "fe80::1", None):
             self.assertIsNone(self.wifi.has(unknown))
 
