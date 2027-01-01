@@ -75,6 +75,7 @@
 .look-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
 .look-head small { margin-left: 6px; font-weight: 400; color: var(--color-text-muted); }
 .look-effects { display: flex; flex-wrap: wrap; gap: 6px; }
+.look-group { margin: 4px 0 -4px; font-size: 13px; color: var(--color-text-muted); }
 :is(.look-effects, .show-choices) button { padding: 7px 13px; border: 0; border-radius: var(--radius-key); font: inherit; font-size: 14px; background: var(--color-raised); color: var(--color-text); cursor: pointer; }
 :is(.look-effects, .show-choices) button[aria-pressed="true"] { background: var(--color-cream); color: var(--color-well); }
 .look-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }

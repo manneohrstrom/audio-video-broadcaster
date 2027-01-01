@@ -7,6 +7,7 @@
 // With one it draws on the canvas: a light one with the <video>s out of the page, or one over them,
 // whichever the device can do (device.js).
 import { LookRenderer } from "/editor/js/look/look-renderer.js";
+import { ArtEffects, hasArt } from "./art-effects.js";
 import { DrawingSize } from "./drawing-size.js";
 import { changesPicture } from "./program.js";
 
@@ -28,6 +29,8 @@ export class ProgramPainter {
     this.showing = null;              // the camera that is painted
     this.leaving = null;              // the one a dissolve comes from
     this.progress = 1;                // how far that dissolve is, 0 to 1
+    this.behind = null;               // the camera in its dark parts (the colour key)
+    this.behindAmount = 0;            // how far that one is faded in, 0 to 1
     this.painted = 0;                 // pictures drawn on the canvas so far
     this.drawing = new DrawingSize();
     this.plain = true;                // the page shows the <video>s, not the canvas
@@ -40,21 +43,29 @@ export class ProgramPainter {
     this.mix = document.createElement("canvas");
     this.mixer = this.mix.getContext("2d", { alpha: false });
     canvas.getContext("webgl2", light ? LIGHT_CANVAS : CANVAS);               // the renderer gets this same context
+    this.art = null;                  // made when one of the screens' own effects is first on
     try { this.renderer = new LookRenderer(canvas); } catch { this.renderer = null; }
     // The graphics card can be reset under a page. The screen is then plain, instead of nothing.
-    canvas.addEventListener("webglcontextlost", event => { event.preventDefault(); this.renderer = null; });
+    canvas.addEventListener("webglcontextlost", event => { event.preventDefault(); this.renderer = this.art = null; });
     canvas.addEventListener("webglcontextrestored", () => { this.renderer = new LookRenderer(canvas); });
   }
 
-  /** Call on every animation frame. show: { program, dissolve, black, look } */
+  /** Call on every animation frame. show: { program, dissolve, black, look, behindOf }
+   *  behindOf: the camera to have behind this one (program.js, cameraBehind) */
   paint(show, now) {
-    this.fade(show.black || !this.showing, now);
+    const passed = this.lastCall === null ? 0 : now - this.lastCall;
+    this.lastCall = now;
+    this.fade(show.black || !this.showing, passed);
+    let cut = false;
     if (show.program !== this.showing && ready(this.videoOf(show.program))) {
       this.leaving = show.dissolve && this.blackness < 1 ? this.showing : null;
       this.showing = show.program;
       this.changedAt = now;
       this.freshFrame = true;
+      cut = !this.leaving;
+      if (cut && this.art) this.art.cut();
     }
+    this.putBehind(this.art !== false && show.behindOf ? show.behindOf(this.showing) : null, cut, passed);
     const video = this.videoOf(this.showing);
     if (!ready(video)) return;          // the last picture stays
     this.watch(video);
@@ -66,6 +77,7 @@ export class ProgramPainter {
       this.freshFrame = true;           // the canvas is out of date: paint at once when a look is chosen
       return;
     }
+    this.drawing.drawsWith(show.look.effects);
     if (this.leaving || this.watched !== this.measured) this.drawing.restart();
     else this.drawing.measure(now, this.painted, video.getVideoPlaybackQuality?.().totalVideoFrames || 0);
     this.measured = this.watched;
@@ -79,9 +91,37 @@ export class ProgramPainter {
       this.chosen = chosen;
     }
     this.resize(this.drawing.size);
-    this.renderer.render(this.picture(video, this.progress), effects, now / 1000);
+    this.renderer.render(this.withArt(this.picture(video, this.progress), effects, now / 1000), effects, now / 1000);
     this.painted++;
     this.plain = false;
+  }
+
+  /** The picture with the screens' own effects, when one is on. A device that can't do them shows it without. */
+  withArt(picture, effects, seconds) {
+    if (!hasArt(effects) || this.art === false) return picture;
+    try {
+      this.art ||= new ArtEffects(this.renderer.gl);
+      return this.art.draw(picture, effects, seconds, this.drawing.size, this.pictureBehind());
+    } catch (error) {
+      console.warn("no art effects:", error);
+      this.art = false;
+      return picture;
+    }
+  }
+
+  /** Change the camera behind: at once with a cut, otherwise the old one fades out and the new one in. */
+  putBehind(wanted, cut, passed) {
+    if (cut || (wanted !== this.behind && this.behindAmount === 0)) {
+      this.behind = wanted;
+      this.behindAmount = cut && ready(this.videoOf(wanted)) ? 1 : 0;
+    }
+    const step = passed / (DISSOLVE_MS / 2), there = wanted === this.behind && ready(this.videoOf(wanted));
+    this.behindAmount = Math.min(1, Math.max(0, this.behindAmount + (there ? step : -step)));
+  }
+
+  pictureBehind() {
+    const video = this.videoOf(this.behind);
+    return ready(video) ? { picture: video, shape: video.videoWidth / video.videoHeight, amount: this.behindAmount } : null;
   }
 
   /** Resizing clears a canvas, so only just before it is drawn again. */
@@ -103,9 +143,8 @@ export class ProgramPainter {
     return this.mix;
   }
 
-  fade(toBlack, now) {
-    const step = this.lastCall === null ? 0 : (now - this.lastCall) / BLACK_FADE_MS;
-    this.lastCall = now;
+  fade(toBlack, passed) {
+    const step = passed / BLACK_FADE_MS;
     this.blackness = Math.min(1, Math.max(0, this.blackness + (toBlack ? step : -step)));
     const opacity = String(Math.round((1 - this.blackness) * 1000) / 1000);
     if (this.canvas.style.opacity !== opacity) this.canvas.style.opacity = opacity;

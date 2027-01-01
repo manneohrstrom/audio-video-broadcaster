@@ -28,7 +28,7 @@ function FeedBox({ store, feed, open, pictures }) {
   const own = screens.filter(screen => screen.feed === number), others = screens.length > own.length;
   return html`
     <${DropPlace} className=${"show-feed" + (still ? " pictured" : "")} store=${store} feed=${number}>
-      ${still && html`<${Picture} store=${store} still=${still} look=${feed.look} pictures=${pictures} />`}
+      ${still && html`<${Picture} store=${store} still=${still} behind=${feed.behind && store.stills[feed.behind]} look=${feed.look} pictures=${pictures} />`}
       <header><${EditableName} kind="show" id=${`feed ${number}`} given=${feed.name} fallback=${`feed ${number}`} showId=${false}
                                save=${async wanted => { store.change({ name: wanted }, number); return wanted; }} /></header>
       <div class="show-feed-keys">
@@ -47,13 +47,13 @@ function FeedBox({ store, feed, open, pictures }) {
 }
 
 /** What the feed shows, renewed every few seconds, with its look. */
-function Picture({ store, still, look, pictures }) {
+function Picture({ store, still, behind, look, pictures }) {
   const canvas = useRef(null);
   useEffect(() => {
     let old = false;
-    pictures.draw(canvas.current, still, store.looks, look, () => old).catch(() => {});      // the last one stays
+    pictures.draw(canvas.current, still, store.looks, look, () => old, behind).catch(() => {});      // the last one stays
     return () => { old = true; };
-  }, [still, JSON.stringify(look), store.looks]);
+  }, [still, behind, JSON.stringify(look), store.looks]);
   return html`<canvas class="picture" ...${SIZE} ref=${canvas} aria-hidden="true"></canvas>`;
 }
 

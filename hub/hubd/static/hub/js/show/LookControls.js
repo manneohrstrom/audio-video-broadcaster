@@ -2,7 +2,7 @@
 // filter tiles show the last small picture of the camera that's on through each filter.
 import { useEffect, useRef } from "preact/hooks";
 import { html } from "shared/html.js";
-import { LookRenderer } from "/editor/js/look/look-renderer.js";
+import { LookRenderer, SMALL_TABLE } from "/editor/js/look/look-renderer.js";
 
 const TILE = { width: 112, height: 63 };
 
@@ -11,6 +11,8 @@ export function LookControls({ store }) {
   const chosen = store.looks && store.looks.filters.find(one => one.id === filter);
   const liveEffects = store.looks ? store.looks.effects : [];
   const changed = filter !== "normal" || Object.keys(effects).length > 0;
+  const button = effect => html`
+    <button key=${effect.id} title=${effect.note} aria-pressed=${String(effects[effect.id] != null)} onClick=${() => store.toggleEffect(effect)}>${effect.name}</button>`;
   return html`
     <section class="panel" aria-label="Look">
       <div class="look-head">
@@ -24,8 +26,11 @@ export function LookControls({ store }) {
                      onChange=${value => store.setLook({ effects: { ...store.state.look.effects, [effect.id]: value } })} />`)}
       ${store.looksDiffer && html`<button class="link" onClick=${() => store.lookOnAllFeeds()}>use this look on all feeds</button>`}
       ${store.looks && html`
-        <div class="look-effects">${liveEffects.map(effect => html`
-          <button key=${effect.id} aria-pressed=${String(effects[effect.id] != null)} onClick=${() => store.toggleEffect(effect)}>${effect.name}</button>`)}</div>
+        <div class="look-effects">${liveEffects.filter(effect => !effect.screens_only).map(button)}</div>
+        <p class="look-group">art, for the screens only</p>
+        <div class="look-effects">${liveEffects.filter(effect => effect.screens_only && !effect.needs_movement).map(button)}</div>
+        <p class="look-group">art that needs movement: the small pictures don't show it</p>
+        <div class="look-effects">${liveEffects.filter(effect => effect.needs_movement).map(button)}</div>
         <${FilterTiles} store=${store} />`}
     </section>`;
 }
@@ -40,7 +45,7 @@ function FilterTiles({ store }) {
   const tiles = useRef(new Map());
   const renderer = useRef(null);
   useEffect(() => {
-    try { renderer.current = new LookRenderer(Object.assign(document.createElement("canvas"), TILE)); } catch { /* names only */ }
+    try { renderer.current = new LookRenderer(Object.assign(document.createElement("canvas"), TILE), { tableSize: SMALL_TABLE }); } catch { /* names only */ }
     return () => {
       const lose = renderer.current && renderer.current.gl.getExtension("WEBGL_lose_context");      // a browser allows only so many at once
       if (lose) lose.loseContext();

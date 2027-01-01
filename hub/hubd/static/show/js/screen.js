@@ -1,10 +1,10 @@
 // A screen for the audience (/screen): follows one of the show's feeds, which the hub decides. Any
 // number of computers can have it open. It fetches one camera at a time from the hub, and the next one
-// just before its turn at a change; the look is applied here.
+// just before its turn at a change; the look is applied here. Only the colour key needs a second one all the time.
 import { CameraStream } from "./camera-stream.js";
 import { ProgramPainter } from "./program-painter.js";
 import { followShow } from "./follow-show.js";
-import { camerasNeeded, programAt } from "./program.js";
+import { cameraBehind, camerasNeeded, programAt } from "./program.js";
 import { loadLooks, lookToPaint } from "./looks.js";
 import { keepAwake } from "./keep-awake.js";
 import { deviceName, drawsWithoutVideos } from "./device.js";
@@ -93,9 +93,10 @@ function paint(now) {
   const hubTime = clock.time(performance.now() / 1000);
   const current = cameras.get(painter.showing)?.video ? painter.showing : null;
   const program = programAt(state, hubTime, current);
-  painter.paint({ program, dissolve: state.dissolve, black: !program, look: lookToPaint(looks, state.look) }, now);
+  painter.paint({ program, dissolve: state.dissolve, black: !program, look: lookToPaint(looks, state.look),
+                  behindOf: showing => cameraBehind(state, showing, painter.behind) }, now);
   // After LIVE nothing is on, and the last camera mustn't be asked for again and again.
-  const needed = camerasNeeded(state, hubTime, current, program ? [painter.showing, painter.leaving] : []);
+  const needed = camerasNeeded(state, hubTime, current, program ? [painter.showing, painter.leaving, painter.behind] : []);
   for (const id of needed) if (!cameras.has(id)) connect(id);
   for (const id of [...cameras.keys()]) if (!needed.has(id)) disconnect(id);
   showVideos();

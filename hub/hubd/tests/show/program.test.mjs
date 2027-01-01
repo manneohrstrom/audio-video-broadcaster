@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { camerasNeeded, changesPicture, programAt } from "../../static/show/js/program.js";
+import { cameraBehind, camerasNeeded, changesPicture, programAt } from "../../static/show/js/program.js";
 import { deviceName, drawsWithoutVideos } from "../../static/show/js/device.js";
 import { measure } from "../../static/show/js/report.js";
 import { HubClock } from "../../static/show/js/hub-clock.js";
@@ -75,4 +75,16 @@ test("how a device draws a look: as it was found to work", () => {
   assert.equal(drawsWithoutVideos("Mozilla/5.0 (SMART-TV; Linux; Tizen 9.0) AppleWebKit/537.36 SamsungBrowser/8.0 Chrome/120.0.6099.5 TV Safari/537.36"), false);
   assert.equal(drawsWithoutVideos("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15"), false);    // not tried
   assert.equal(drawsWithoutVideos(`Mozilla/5.0 (Linux; Android 10; K) ${chrome}`), false);
+});
+
+test("the colour key's second camera: the hub's, or the one just left when the screen is ahead", () => {
+  const look = { effects: { key: 0.3 } }, before = { look, program: "cam2", behind: "cam1", next: { camera: "cam3", at: 100 } };
+  assert.equal(cameraBehind(before, "cam2", null), "cam1");
+  assert.equal(cameraBehind(before, "cam3", "cam1"), "cam2");                 // it has changed, the hub hasn't said so yet
+  const after = { look, program: "cam3", behind: "cam2", next: null };
+  assert.equal(cameraBehind(after, "cam3", "cam2"), "cam2");
+  assert.equal(cameraBehind(after, "cam2", "cam1"), "cam1");                  // it waits for its turn
+  assert.equal(cameraBehind({ ...after, behind: null }, "cam3", "cam2"), null);      // one camera left
+  assert.equal(cameraBehind({ ...after, look: { effects: {} } }, "cam3", "cam2"), null);
+  assert.equal(cameraBehind(after, null, null), null);
 });

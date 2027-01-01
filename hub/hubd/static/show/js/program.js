@@ -14,6 +14,19 @@ export function programAt(state, hubTime, current = null) {
   return program && current && hubTime < since + delay ? current : program;
 }
 
+/** The camera behind the one that is shown, for the colour key: where that is dark, this one is seen.
+ *  The hub names it (`state.behind`), for the camera it has on itself: between two turns a screen is
+ *  a little ahead of the hub, or behind it.
+ *  @param {any} state @param {string | null} showing what this screen shows
+ *  @param {string | null} current the one it has behind that now
+ *  @returns {string | null} */
+export function cameraBehind(state, showing, current) {
+  if (!showing || !(state.look?.effects?.key > 0)) return null;
+  const { program, next, behind = null } = state;
+  const camera = showing === program ? behind : showing === next?.camera ? program : current;
+  return camera === showing ? null : camera;
+}
+
 /** Does the look change anything? If not, the screen shows the video as it is.
  *  @param {{ filter: object, strength: number, effects: Record<string, number> }} look as looks.js gives it */
 export function changesPicture({ filter, strength, effects }) {

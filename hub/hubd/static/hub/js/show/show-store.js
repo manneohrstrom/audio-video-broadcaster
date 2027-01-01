@@ -146,7 +146,7 @@ export class ShowStore {
 
   /** The cameras whose small picture is wanted: what the feeds show now and next, or all of them. */
   get camerasToPicture() {
-    const shown = new Set(this.hub.feeds.flatMap(feed => [feed.program, feed.next && feed.next.camera]));
+    const shown = new Set(this.hub.feeds.flatMap(feed => [feed.program, feed.next && feed.next.camera, feed.behind]));
     return this.hub.cameras.filter(camera => camera.on_air && (this.settingsOpen || shown.has(camera.id))).map(camera => camera.id);
   }
 

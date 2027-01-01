@@ -102,10 +102,11 @@ class Show:
         with self.changed:
             seen = self.screens[screen]
             if seen["feed"] == NO_FEED:
-                return dict(self.shared_state(), feed=NO_FEED, program=None, since=0.0, next=None, delay=0.0,
+                return dict(self.shared_state(), feed=NO_FEED, program=None, since=0.0, next=None, delay=0.0, behind=None,
                             look=FEED_SETTINGS["look"], dissolve=False, sound=None, sound_ms=seen["sound_ms"])
             feed = self.feed(seen["feed"])
             return dict(self.shared_state(), feed=feed.number, program=feed.program, since=feed.since, next=feed.next,
+                        behind=feed.behind(),
                         delay=feed.delay(screen), look=feed.settings["look"], dissolve=feed.settings["dissolve"],
                         sound=self.sound() if feed.settings["sound"] else None, sound_ms=seen["sound_ms"])
 

@@ -38,7 +38,18 @@ class Feed:
 
     def state(self):
         """What the show view needs to know of it."""
-        return dict(self.settings, number=self.number, program=self.program, since=self.since, next=self.next)
+        return dict(self.settings, number=self.number, program=self.program, since=self.since, next=self.next,
+                    behind=self.behind())
+
+    def behind(self):
+        """The camera seen in the dark parts of the one that's on, with the colour key: the one before it.
+
+        None without that effect: a screen fetches only what it shows, and this is a second stream.
+        """
+        if not (self.program and self.settings["look"]["effects"].get("key")):
+            return None
+        others = [camera for camera in self.taking_part() if camera != self.program]
+        return max(others, key=lambda camera: self.last_shown.get(camera, 0), default=None)      # the first, if none has been on
 
     def label(self):
         """What people call it."""

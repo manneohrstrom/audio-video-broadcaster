@@ -1,5 +1,6 @@
-// The editor's filters and effects, the ones that work live.
+// The editor's filters and effects, the ones that work live, and the screens' own (art-effects.js).
 import { withLookTables } from "/editor/js/look/look-tables.js";
+import { ART_EFFECTS } from "./art-effects.js";
 
 const NO_FILTER = {}, NONE = [];
 
@@ -7,7 +8,7 @@ const NO_FILTER = {}, NONE = [];
 export async function loadLooks() {
   const looks = await withLookTables(await (await fetch("/editor/looks.json")).json());
   // Beat pulse needs the song's bars, and some effects only exist in the final render.
-  return { ...looks, effects: looks.effects.filter(effect => !effect.render_only && effect.id !== "pulse") };
+  return { ...looks, effects: looks.effects.filter(effect => !effect.render_only && effect.id !== "pulse").concat(ART_EFFECTS) };
 }
 
 /** The hub's choice ({ filter: id, strength, effects }) as the painter wants it. */

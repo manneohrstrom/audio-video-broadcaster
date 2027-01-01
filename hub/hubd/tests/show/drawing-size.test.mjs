@@ -34,3 +34,15 @@ test("one slow moment changes nothing", () => {
   run(drawing, 3, () => 10);
   assert.equal(run(drawing, 20, () => 30), 1080);
 });
+
+test("other effects: it tries again, and a strength that changes isn't another effect", () => {
+  const drawing = new DrawingSize();
+  drawing.drawsWith({ grain: 0.5 });
+  assert.equal(run(drawing, 30, () => 15), 1080);
+  drawing.drawsWith({ grain: 0.9, tunnel: 0 });
+  assert.equal(drawing.settled, true);
+  drawing.drawsWith({ grain: 0.9, tunnel: 0.5 });
+  assert.equal(run(drawing, 30, height => 15 * (1080 / height) ** 2), 720);
+  drawing.drawsWith({});
+  assert.equal(drawing.size.height, 1080);
+});

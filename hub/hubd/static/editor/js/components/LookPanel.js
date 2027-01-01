@@ -3,18 +3,17 @@
 // row: the strength sliders of the chosen filter and of every effect that is on. The tiles
 // show the current picture through each choice, refreshed only while playback is stopped
 // (redrawing every tile during playback cost the video window its real time, user
-// 2026-11-17): soon after a change, then every few seconds. Below them the
+// 2026-11-17) and nothing is being changed, a few per frame (tile-turns.js). Below them the
 // Adjust sliders: the primary correction (brightness, contrast, highlights, shadows,
 // saturation, warmth, tint, fade), applied before the filter as in a DI grade.
 import { useEffect, useRef } from "preact/hooks";
 import { html } from "./html.js";
-import { LookRenderer } from "../look/look-renderer.js";
+import { LookRenderer, SMALL_TABLE } from "../look/look-renderer.js";
+import { TileTurns } from "../look/tile-turns.js";
 import { everyFrame } from "../frame-loop.js";
 import { overlayVideo } from "./VideoWindow.js";
 
-const TILE_REFRESH_MS = 500;        // at most this often, soon after a change
-const SETTLED_FOR_MS = 1500;        // "soon": the new picture may take a moment to decode
-const IDLE_REFRESH_MS = 3000;       // otherwise (an overlay's frame arriving late, say)
+const TILES_MS = 6;                   // of each frame, for the tiles
 
 export function LookPanel({ store }) {
   const tiles = useRef(new Map());          // "filter:<id>" / "effect:<id>" -> tile canvas
@@ -25,41 +24,37 @@ export function LookPanel({ store }) {
     offscreen.width = 224;
     offscreen.height = 126;
     let renderer = null;
-    try { renderer = new LookRenderer(offscreen); } catch (error) { return undefined; }
-    let last = 0, changedAt = 0, seen = "";
+    try { renderer = new LookRenderer(offscreen, { tableSize: SMALL_TABLE }); } catch (error) { return undefined; }
+    const turns = new TileTurns();
+    const draw = key => {
+      const tile = tiles.current.get(key);
+      if (!tile || !tile.isConnected) return;
+      const [kind, id] = key.split(":");
+      if (kind === "filter") {
+        renderer.setLook(store.look.adjust, looks.adjustments, store.filterSettings(id),
+                         id === store.look.filter ? store.look.filter_strength : 1, store.look.effects.colorpop || 0);
+        renderer.render(store.pictureCanvas, {}, store.playheadSeconds);
+      } else if (kind === "film") {
+        const overlay = (store.overlays || []).find(o => o.id === id);
+        renderer.setLook(store.look.adjust, looks.adjustments, store.filterSettings(), store.look.filter_strength,
+                         store.look.effects.colorpop || 0);
+        const shown = overlayVideo(overlay && { ...overlay, strength: store.look.effects[`overlay:${id}`] ?? overlay.default_strength });
+        renderer.render(store.pictureCanvas, {}, store.playheadSeconds, shown);
+      } else {
+        const effect = looks.effects.find(e => e.id === id);
+        const strength = store.look.effects[id] ?? effect.default_strength;
+        // Colour pop lives in the colour table; the other effects are drawn after it.
+        renderer.setLook(store.look.adjust, looks.adjustments, store.filterSettings(), store.look.filter_strength,
+                         id === "colorpop" ? strength : 0);
+        renderer.render(store.pictureCanvas, id === "colorpop" ? {} : { [id]: strength }, store.playheadSeconds);
+      }
+      tile.getContext("2d").drawImage(offscreen, 0, 0);
+    };
     return everyFrame(now => {
       if (store.isPlaying || !store.pictureCanvas) return;
-      const state = JSON.stringify([store.playheadSeconds, store.look, tiles.current.size]);
-      if (state !== seen) {
-        seen = state;
-        changedAt = now;
-      }
-      const wait = now - changedAt < SETTLED_FOR_MS ? TILE_REFRESH_MS : IDLE_REFRESH_MS;
-      if (now - last < wait) return;
-      last = now;
-      for (const [key, tile] of tiles.current) {
-        if (!tile.isConnected) continue;
-        const [kind, id] = key.split(":");
-        if (kind === "filter") {
-          renderer.setLook(store.look.adjust, looks.adjustments, store.filterSettings(id),
-                           id === store.look.filter ? store.look.filter_strength : 1, store.look.effects.colorpop || 0);
-          renderer.render(store.pictureCanvas, {}, store.playheadSeconds);
-        } else if (kind === "film") {
-          const overlay = (store.overlays || []).find(o => o.id === id);
-          renderer.setLook(store.look.adjust, looks.adjustments, store.filterSettings(), store.look.filter_strength,
-                           store.look.effects.colorpop || 0);
-          const shown = overlayVideo(overlay && { ...overlay, strength: store.look.effects[`overlay:${id}`] ?? overlay.default_strength });
-          renderer.render(store.pictureCanvas, {}, store.playheadSeconds, shown);
-        } else {
-          const effect = looks.effects.find(e => e.id === id);
-          const strength = store.look.effects[id] ?? effect.default_strength;
-          // Colour pop lives in the colour table; the other effects are drawn after it.
-          renderer.setLook(store.look.adjust, looks.adjustments, store.filterSettings(), store.look.filter_strength,
-                           id === "colorpop" ? strength : 0);
-          renderer.render(store.pictureCanvas, id === "colorpop" ? {} : { [id]: strength }, store.playheadSeconds);
-        }
-        tile.getContext("2d").drawImage(offscreen, 0, 0);
-      }
+      const due = turns.due(JSON.stringify([store.playheadSeconds, store.look, tiles.current.size]), now, () => tiles.current.keys());
+      const until = performance.now() + TILES_MS;
+      while (due.length && performance.now() < until) draw(due.shift());
     });
   }, [store]);
 

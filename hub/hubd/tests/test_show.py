@@ -61,6 +61,25 @@ class ShowTest(unittest.TestCase):
         self.go(2)
         self.assertNotEqual(self.show.version, before)                         # the screens hear of it
 
+    def test_the_colour_key_gets_a_second_camera_only_while_it_is_on(self):
+        look = {"filter": "normal", "strength": 1.0, "effects": {"key": 0.3}}
+        self.show.wait(None, "a", 0, feed=1, device="Mac")
+        self.go(3)
+        self.assertIsNone(self.show.screen_state("a")["behind"])
+        self.show.change({"feed": 1, "look": look})
+        first = self.first.program
+        self.assertNotIn(self.show.screen_state("a")["behind"], (None, first))
+        self.show.change({"feed": 1, "camera": next(c for c in ("cam1", "cam2", "cam3") if c != first)})
+        self.go(3)
+        self.assertNotEqual(self.first.program, first)
+        self.assertEqual(self.show.screen_state("a")["behind"], first)                 # the one before
+        self.assertEqual(self.state()["behind"], first)
+        self.show.change({"feed": 1, "left_out": [first]})
+        self.assertNotIn(self.show.screen_state("a")["behind"], (None, first, self.first.program))
+        self.on_air.update(dict.fromkeys(self.on_air, False), **{self.first.program: True})
+        self.go(12)
+        self.assertIsNone(self.show.screen_state("a")["behind"])
+
     def test_another_take_starts_from_black(self):
         self.go(3)
         self.assertIsNotNone(self.first.program)

@@ -20,7 +20,10 @@
 //   letterbox black bars, 16:9 at 0 to 2.39:1 at 1, last                   render: drawbox
 //   colour pop is in the colour table (grade.js), denoise is render only (temporal).
 // Every effect has a strength 0..1; 0 (or absent) means off.
-import { buildLut, LUT_SIZE, adjustmentSettings } from "./grade.js";
+import { LUT_SIZE, adjustmentSettings } from "./grade.js";
+import { ColourTables, colourTables } from "./colour-tables.js";
+
+export const SMALL_TABLE = 17;         // for small pictures: an eighth of the work, and the difference can't be seen
 
 const VERTEX_SHADER = `#version 300 es
 in vec2 corner;
@@ -37,6 +40,7 @@ in vec2 uv;
 out vec4 colour;
 uniform sampler2D picture;
 uniform sampler3D lut;
+uniform float lutSize;
 uniform float grain, vignette, leak, glow, vhs, seconds, frameNumber;
 uniform float halation, letterbox, projector, clarity, trails, pulseZoom, trailsReady, tube, tvframe;
 uniform sampler2D previousFrame;       // the last frame drawn (light trails)
@@ -57,8 +61,7 @@ vec3 blendOverlay(vec3 b, vec3 s, int mode) {
 
 vec3 graded(vec2 at) {
   vec3 c = texture(picture, vec2(at.x, 1.0 - at.y)).rgb;
-  float n = float(${LUT_SIZE});
-  return texture(lut, c * ((n - 1.0) / n) + 0.5 / n).rgb;     // sample texel centres
+  return texture(lut, c * ((lutSize - 1.0) / lutSize) + 0.5 / lutSize).rgb;     // sample texel centres
 }
 
 // The picture with VHS's shifted colours, if that's on.
@@ -163,11 +166,14 @@ void main() {
 }`;
 
 export class LookRenderer {
-  constructor(canvas) {
+  /** @param {HTMLCanvasElement | OffscreenCanvas} canvas
+   *  @param {{ tableSize?: number }} [options] tableSize: of the colour table; the render's, or SMALL_TABLE */
+  constructor(canvas, { tableSize = LUT_SIZE } = {}) {
     const gl = canvas.getContext("webgl2", { preserveDrawingBuffer: true });
     if (!gl) throw new Error("this browser has no WebGL2");
     this.canvas = canvas;
     this.gl = gl;
+    this.tableSize = tableSize;
     this.copyFormat = gl.getContextAttributes()?.alpha === false ? gl.RGB : gl.RGBA;      // light trails: an opaque canvas has no alpha to copy
     this.program = this.link(VERTEX_SHADER, FRAGMENT_SHADER);
     gl.useProgram(this.program);
@@ -181,12 +187,13 @@ export class LookRenderer {
     this.lutTexture = this.makeTexture(gl.TEXTURE_3D);
     this.overlayTexture = this.makeTexture(gl.TEXTURE_2D);
     this.previousTexture = this.makeTexture(gl.TEXTURE_2D);
-    this.uniforms = Object.fromEntries(["picture", "lut", "grain", "vignette", "leak", "glow", "vhs", "seconds", "frameNumber", "size",
+    this.uniforms = Object.fromEntries(["picture", "lut", "lutSize", "grain", "vignette", "leak", "glow", "vhs", "seconds", "frameNumber", "size",
                                         "overlayPicture", "overlayStrength", "overlayMode", "halation", "letterbox", "projector",
                                         "clarity", "trails", "tube", "tvframe", "pulseZoom", "trailsReady", "previousFrame"]
       .map(name => [name, gl.getUniformLocation(this.program, name)]));
     gl.uniform1i(this.uniforms.picture, 0);
     gl.uniform1i(this.uniforms.lut, 1);
+    gl.uniform1f(this.uniforms.lutSize, tableSize);
     gl.uniform1i(this.uniforms.overlayPicture, 2);
     gl.uniform1i(this.uniforms.previousFrame, 3);
     this.lutKey = null;
@@ -246,28 +253,29 @@ export class LookRenderer {
     this.setFilter(filterSettings, strength, adjustmentSettings(adjustSliders, adjustDefinitions), pop);
   }
 
-  /** Rebuild the colour table only when something in it changes. */
+  /** Another colour table, only when something in it changes. */
   setFilter(settings, strength, adjust = {}, pop = 0) {
-    const key = JSON.stringify([settings, strength, adjust, pop]);
+    const size = this.tableSize, key = ColourTables.key(settings, strength, size, adjust, pop);
     if (key === this.lutKey) return;
     this.lutKey = key;
     const gl = this.gl;
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_3D, this.lutTexture);
-    gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA8, LUT_SIZE, LUT_SIZE, LUT_SIZE, 0, gl.RGBA, gl.UNSIGNED_BYTE,
-                  buildLut(settings, strength, LUT_SIZE, adjust, pop));
+    gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA8, size, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE,
+                  colourTables.get(key, settings, strength, size, adjust, pop));
   }
 
   /**
-   * Draw `source` (a canvas, image or VideoFrame) through the filter and effects.
+   * Draw `source` (a canvas, image or VideoFrame, or { texture } of this context with the picture's first line
+   * first: the screens' own effects, show/js/art-effects.js) through the filter and effects.
    * overlay: { video (a playing <video>), mode, strength } or null.
    */
   render(source, effects, seconds, overlay = null) {
     const gl = this.gl;
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.pictureTexture);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+    gl.bindTexture(gl.TEXTURE_2D, source.texture || this.pictureTexture);
+    if (!source.texture) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
     for (const name of ["grain", "vignette", "leak", "glow", "vhs", "halation", "letterbox", "projector", "clarity", "trails", "tube", "tvframe"]) {
       gl.uniform1f(this.uniforms[name], effects[name] || 0);
     }

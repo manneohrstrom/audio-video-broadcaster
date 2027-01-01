@@ -17,9 +17,17 @@ export class DrawingSize {
     this.slow = 0;                    // slow windows in a row
     this.start = null;
     this.lastCall = -Infinity;
+    this.work = "";
   }
 
   get size() { return SIZES[this.step]; }
+
+  /** What is drawn: with other effects on, smaller may help after all, or full size be possible again. */
+  drawsWith(effects) {
+    const work = Object.keys(effects).filter(id => effects[id] > 0).sort().join();
+    if (work === this.work) return;
+    Object.assign(this, new DrawingSize(), { work });
+  }
 
   /** Start measuring afresh: another camera, a dissolve, no look. */
   restart() { this.start = null; }
