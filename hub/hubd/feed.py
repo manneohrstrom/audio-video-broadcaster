@@ -1,8 +1,8 @@
 """One feed of the show: which camera it is on, and when it changes (show.py has the five of them).
 
-A feed is either on auto-cut, with its own cameras and shot lengths, or fixed to one camera
-(settings "camera"). A fixed camera that goes away is replaced, and comes back on by itself once
-it has been off air and is sending again.
+Each has its own look, which its screens draw (user, 2027-01-01). A feed is either on auto-cut, with
+its own cameras and shot lengths, or fixed to one camera (settings "camera"). A fixed camera that
+goes away is replaced, and comes back on by itself once it has been off air and is sending again.
 
 Every method is called with the show's lock held. Standard library only.
 """
@@ -15,14 +15,15 @@ DISSOLVE_TURN_S = 1.6       # it holds on to both for longer
 TURNS_WITHIN_S = 6.0        # the last screen follows within this, however long the shots
 MOMENTS_TRIED = 12          # looking for a moment when no other feed changes
 
-SETTINGS = {"auto": True, "camera": None, "shortest": 8, "longest": 20, "left_out": [],
-            "sound": False}      # of a take that plays; LIVE has none
+SETTINGS = {"name": "", "auto": True, "camera": None, "shortest": 8, "longest": 20, "left_out": [], "dissolve": False,
+            "sound": False,      # of an edit that plays; LIVE has none
+            "look": {"filter": "normal", "strength": 1.0, "effects": {}}}
 
 
 class Feed:
     """One feed's settings and clockwork.
 
-    show: the Show, for the cameras and what the feeds share.
+    show: the Show, for the cameras and the screens.
     """
 
     def __init__(self, show, number, settings):
@@ -39,17 +40,24 @@ class Feed:
         """What the show view needs to know of it."""
         return dict(self.settings, number=self.number, program=self.program, since=self.since, next=self.next)
 
+    def label(self):
+        """What people call it."""
+        return self.settings["name"] or "feed %d" % self.number
+
     # -- its screens take turns
 
     def screens(self):
-        """The ids of the screens on this feed, the one opened first in front."""
-        return [screen for screen, seen in self.show.screens.items() if seen["feed"] == self.number]
+        """The ids of the screens that are open on this feed, the one known longest in front."""
+        return [screen for screen, seen in self.show.screens.items()
+                if seen["feed"] == self.number and self.show.is_open(screen)]
 
     def delay(self, screen):
         """How long after a change this screen follows."""
         order = self.screens()
+        if screen not in order:
+            return 0
         within = min(TURNS_WITHIN_S, self.settings["shortest"]) if self.settings["auto"] else TURNS_WITHIN_S
-        turn = max(DISSOLVE_TURN_S if self.show.settings["dissolve"] else TURN_S, self.show.lead())
+        turn = max(DISSOLVE_TURN_S if self.settings["dissolve"] else TURN_S, self.show.lead())
         return turn_delay(order.index(screen), len(order), within, turn)
 
     def changing(self, at):
@@ -101,9 +109,9 @@ class Feed:
         self.show.announce()
 
     def plan(self, now, at=None):
-        """The auto-cut's next change, if there is one. Waits while the screens are black."""
+        """The auto-cut's next change, if there is one."""
         self.next = None
-        if not (self.settings["auto"] and self.program) or self.show.settings["black"]:
+        if not (self.settings["auto"] and self.program):
             return
         camera = next_camera(self.taking_part(), self.program, self.last_shown, self.show.rng)
         if camera:
@@ -138,7 +146,7 @@ class Feed:
             if self.next and not show.usable(self.next["camera"]) and self.settings["auto"]:
                 self.plan(now, at=self.next["at"])      # the next one went away: another, at the same moment
                 show.announce()
-            elif not self.next and self.settings["auto"] and not show.settings["black"]:
+            elif not self.next and self.settings["auto"]:
                 self.plan(now)                          # a second camera came
                 if self.next:
                     show.announce()

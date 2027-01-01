@@ -46,7 +46,7 @@ import traffic  # noqa: E402
 import editor_projects  # noqa: E402
 import health_history  # noqa: E402
 
-VERSION = "0.100.0"
+VERSION = "0.103.0"
 LOOK_TABLE_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")         # a colour table's file name
 YOUTUBE_CHANNEL_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")   # a channel login's file name
 SHOT_LINGER_S = 1.5         # the camera icon stays on this long after a still
@@ -331,11 +331,6 @@ def drive_view(takes, index):
     return {"drive_id": drive_id, "present": present, "other_drive_takes": len(elsewhere)}
 
 
-def whole_number(text):
-    """The number in a page's question, 0 for anything else."""
-    return int(text) if re.match(r"^-?\d{1,5}$", text) else 0
-
-
 def take_summary(take_id, manifests, errors, limit_us=1000):
     """What the page says about a finished take, from the cameras' manifests."""
     cams = {}
@@ -482,16 +477,13 @@ class Hub:
         self.tags = camera_tags.CameraTags(os.path.join(cfg["state_dir"], "camera_tags.json"))
         self.budget = budget.limits(None, 0, {}, {})
         self.relay = relay.Relay(cfg)
-        # A take on the screens instead of LIVE, with its sound, and the list of them
-        self.take_sound = playback_sound.Sound(
-            os.path.join(cfg["state_dir"], "playback"), lambda take: self.audio.list(take)["songs"],
-            lambda take, song: self.editor.mix_of(take, song),
-            lambda take: os.path.join(self.audio.take_dir(take), "scratch"), log)
+        # An edit on the screens instead of LIVE, with its sound, and the list of them
+        self.take_sound = playback_sound.Sound(os.path.join(cfg["state_dir"], "playback"), log)
         self.playback = playback.Playback(self.relay, self.take_folder, os.path.join(cfg["state_dir"], "proxies"),
                                           self.camera_times, self.wait_for_drive, self.drive_mounted, self.touch_lease,
                                           sound=self.take_sound, started=lambda: self.show.start_over(), clock=clock)
         self.playlist = playlist.Playlist(
-            os.path.join(cfg["state_dir"], "playlist.json"), self.playback, self.take_sound,
+            os.path.join(cfg["state_dir"], "playlist.json"), self.playback, self.take_sound, self.part_to_play,
             allowed=lambda: not self.rig_busy(), log=log, spawn=lambda work: self.spawn(work))
         self.live_stills = relay.Stills(cfg, self.phones, playing=self.playback.still)
         self.show = show.Show(os.path.join(cfg["state_dir"], "show.json"), self.show_cameras, self.video_received,
@@ -708,7 +700,7 @@ class Hub:
                     "lamp": self.lamp.status(),
                     "scratch": self.scratch.status(), "names": self.names.all(),
                     "camera_tags": dict(self.tags.vocabulary(), cameras=self.tags.current()),
-                    "last_take": self.last_take(), "traffic": self.traffic.snapshot(),
+                    "last_take": self.last_take(), "traffic": self.traffic.snapshot(self.show.screen_names()),
                     "playback": self.playback.status(), "playlist": self.playlist.status()}
 
     # -- phones
@@ -1551,6 +1543,12 @@ class Hub:
         except (OSError, ValueError):
             raise editor_projects.ProjectError("take %s isn't on the drive yet (ingest)" % take_id) from None
 
+    def part_to_play(self, item):
+        """What an item of the playlist plays, for playback.py; ValueError when it's gone."""
+        take, song, checkpoint, story = playlist.parts_of(item)
+        kept = self.checkpoints.get(take, song, checkpoint) if checkpoint else None
+        return dict(self.editor.part(take, song, kept, story), item=item, take=take)
+
     def camera_times(self, take_id):
         """When each camera of a take recorded, for playback.py."""
         return {camera["id"]: [camera["file_zero_ns"], camera["first_frame_ns"], camera["last_frame_ns"]]
@@ -1661,8 +1659,11 @@ class Hub:
         cutting = self.ai_cut.running
         if cutting and (cutting["take"], cutting["song"]) == (take_id, song):
             reasons.append("a smart cut is running")
+        if (self.playlist.playing() or "").startswith("%s/%s/" % (take_id, song)):
+            reasons.append("it's playing on the screens: stop it first")
         if reasons:
             raise Refused(reasons)
+        self.playlist.forget(take_id, song)
         return self.audio.delete_song(take_id, song)
 
     def take_camera_tags(self, take, summary):
@@ -1690,7 +1691,7 @@ class Hub:
             raise Refused(reasons)
         self.names.set("takes", take_id, "")
         self.tags.forget_take(take_id)
-        self.playlist.remove(take_id)
+        self.playlist.forget(take_id)
         return self.ingest_command("delete_take", take=take_id)
 
     def deletes_asked(self):
@@ -2196,8 +2197,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, h.show.wait(int(version) if version.isdigit() else None,
                                                asked.get("screen", [""])[0][:40],
                                                feed=int(feed) if feed.isdigit() else None,
-                                               device=asked.get("device", [""])[0][:40],
-                                               sound_ms=whole_number(asked.get("sound_ms", [""])[0])))
+                                               device=asked.get("device", [""])[0][:show.NAME_LENGTH]))
         m = self.P_SHOW_STILL.match(path)
         if m:
             jpeg = h.live_stills.get(m.group(1))
@@ -2412,7 +2412,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, h.set_camera_settings(m.group(1), b))
             if self.path == "/api/show":
                 return self._send(200, h.show.change(b))
-            if self.path == "/api/playlist":       # the takes for the screens (playlist.py)
+            if self.path == "/api/playlist":       # the edits for the screens (playlist.py)
                 return self._send(200, h.playlist.change(b))
             if self.path == "/api/show/screen":    # what a screen gets and shows (traffic.py)
                 return self._send(200, h.traffic.report(b) or {})

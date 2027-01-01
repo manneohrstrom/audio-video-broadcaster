@@ -1,13 +1,12 @@
-// The editor's filters and effects, the same on every feed. The filter tiles show the last small
-// picture of the camera that's on through each filter.
-import { useEffect, useRef, useState } from "preact/hooks";
+// The editor's filters and effects, for the feed the view works on (user, 2027-01-01). The
+// filter tiles show the last small picture of the camera that's on through each filter.
+import { useEffect, useRef } from "preact/hooks";
 import { html } from "shared/html.js";
 import { LookRenderer } from "/editor/js/look/look-renderer.js";
 
 const TILE = { width: 112, height: 63 };
 
 export function LookControls({ store }) {
-  const [open, setOpen] = useState(false);
   const { filter, strength, effects } = store.state.look;
   const chosen = store.looks && store.looks.filters.find(one => one.id === filter);
   const liveEffects = store.looks ? store.looks.effects : [];
@@ -15,15 +14,16 @@ export function LookControls({ store }) {
   return html`
     <section class="panel" aria-label="Look">
       <div class="look-head">
-        <button class="fold" aria-expanded=${String(open)} onClick=${() => setOpen(!open)}>${open ? "▾" : "▸"} look
-          <small>${[chosen && filter !== "normal" ? chosen.name : "no filter", ...liveEffects.filter(e => effects[e.id] != null).map(e => e.name)].join(" · ")}</small></button>
+        <h2>look
+          <small>${[chosen && filter !== "normal" ? chosen.name : "no filter", ...liveEffects.filter(e => effects[e.id] != null).map(e => e.name)].join(" · ")}</small></h2>
         ${changed && html`<button class="link" onClick=${() => store.setLook({ filter: "normal", strength: 1, effects: {} })}>clear</button>`}
       </div>
       ${filter !== "normal" && chosen && html`<${Strength} name=${chosen.name} value=${strength} onChange=${value => store.setLook({ strength: value })} />`}
       ${liveEffects.filter(effect => effects[effect.id] != null).map(effect => html`
         <${Strength} key=${effect.id} name=${effect.name} value=${effects[effect.id]}
                      onChange=${value => store.setLook({ effects: { ...store.state.look.effects, [effect.id]: value } })} />`)}
-      ${open && store.looks && html`
+      ${store.looksDiffer && html`<button class="link" onClick=${() => store.lookOnAllFeeds()}>use this look on all feeds</button>`}
+      ${store.looks && html`
         <div class="look-effects">${liveEffects.map(effect => html`
           <button key=${effect.id} aria-pressed=${String(effects[effect.id] != null)} onClick=${() => store.toggleEffect(effect)}>${effect.name}</button>`)}</div>
         <${FilterTiles} store=${store} />`}

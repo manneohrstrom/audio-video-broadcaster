@@ -52,7 +52,7 @@ A shot can have a slow push in, pull out, or drift to the left or right. The cam
 
 ## Look
 
-One look for the whole edit, never per camera: a **filter** (Studio or Instagram-style), any **effects** (grain, vignette, light leak, halation and so on), film overlays, and **adjust** sliders such as brightness, contrast and warmth.
+One look for the whole edit, never per camera: a **filter** (Studio or Instagram-style), any **effects** (grain, vignette, light leak, halation, an old TV's tube and frame, and so on), film overlays, and **adjust** sliders such as brightness, contrast and warmth.
 
 - **The preview must match the render.** The same formulas are written twice, for the browser (`look/grade.js`, `look-renderer.js`) and the hub (`grade.py`, `look_render.py`), from one definition (`looks.json`). Tests compare them. Where the preview can't match, as with denoise, it says so.
 - The cameras' files carry no colour tags and are Rec. 709; the render says so explicitly. When it didn't, saturated colours came out wrong.

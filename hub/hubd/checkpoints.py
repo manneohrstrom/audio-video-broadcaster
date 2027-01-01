@@ -234,9 +234,8 @@ def summary(document):
     """What the lists show: everything but the edit, plus where it starts and ends."""
     edit = document["edit"]
     range_ns = edit.get("range_ns") or [0, 0]
-    trim_ns = edit.get("trim_ns") or [0, range_ns[1] - range_ns[0]]
-    story_ns = (edit.get("story") or {}).get("range_ns")
-    shown_ns = story_ns if document["kind"] == "story" and story_ns else trim_ns
+    story_ns = files.shown_ns(edit, story=True)
+    shown_ns = story_ns if document["kind"] == "story" else files.shown_ns(edit)
     camera = None
     for cut in edit.get("cuts") or []:
         if camera is None or cut["at_ns"] <= shown_ns[0]:
@@ -245,6 +244,8 @@ def summary(document):
             "bounce_version": document["bounce_version"], "bounce_start_ns": document.get("bounce_start_ns"),
             "aligned_by_hand": bool(edit.get("aligned_by_hand")),
             "start_s": round(shown_ns[0] / 1e9, 3), "end_s": round(shown_ns[1] / 1e9, 3),
+            # a story can be made from a checkpoint that was there already, of another kind
+            "story_s": [round(at / 1e9, 3) for at in story_ns],
             "cuts": len(edit.get("cuts") or []),
             # The picture beside it in the editor: this camera at this moment on the hub clock.
             "picture": {"camera": camera, "at_ns": range_ns[0] + shown_ns[0]}}

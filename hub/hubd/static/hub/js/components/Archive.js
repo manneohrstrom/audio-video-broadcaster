@@ -14,7 +14,7 @@ import { Chip } from "shared/chip.js";
 import { Download, DriveChip, ListenKey } from "./Chip.js";
 import { SongHistory } from "./SongHistory.js";
 import { TakeMoment } from "./TakeMoment.js";
-import { changePlaylist, newSong, renameSong } from "../api.js";
+import { newSong, renameSong } from "../api.js";
 import { clockAhead, fmtBytes, fmtDur, fmtEta, takeStart } from "../format.js";
 import { STEPS, PREP_STEPS, camerasOf, allCamerasOf, isPhone, notIngested, labelOf, prepOf, prepUnfinished, readyForEdits } from "../takes.js";
 import { EditableName, takeName } from "../names.js";
@@ -85,7 +85,7 @@ function RoughNote({ camera }) {
 /** One edit (a song in the code): its name (click the pencil to change it), its audio, the
  *  way into the editor, and everything that happened to it. Edits have nothing to do with
  *  each other, so each is a block of its own (user, 2026-12-31). */
-function Song({ take, takeLabel, song, say, refresh, openDialog, activity, driveOk, canEdit, canAddAudio }) {
+function Song({ take, takeLabel, song, say, refresh, openDialog, activity, driveOk, canEdit, canAddAudio, playlist, refreshStatus }) {
   return html`
     <section class="song" aria-label=${song.name}>
       <div class="song-head">
@@ -95,7 +95,7 @@ function Song({ take, takeLabel, song, say, refresh, openDialog, activity, drive
       </div>
       ${!song.versions.length && html`<p class="note">No audio track yet: add one to start editing.</p>`}
       <${SongHistory} take=${take} takeLabel=${takeLabel} song=${song} say=${say} refresh=${refresh} openDialog=${openDialog}
-                      activity=${activity} driveOk=${driveOk} canEdit=${canEdit}>
+                      activity=${activity} driveOk=${driveOk} canEdit=${canEdit} playlist=${playlist} refreshStatus=${refreshStatus}>
         <span class="song-keys">
           <button class="key small quiet" disabled=${!driveOk && canEdit} title="Delete this edit: its audio, cuts and videos" aria-label=${`Delete ${song.name}`}
                   onClick=${() => openDialog({ kind: "delete-song", take, song })}><${Icon} name="trash" size=${14} /></button>
@@ -106,7 +106,7 @@ function Song({ take, takeLabel, song, say, refresh, openDialog, activity, drive
     </section>`;
 }
 
-function Songs({ id, take, say, refresh, openDialog, activity, names, driveOk, canEdit }) {
+function Songs({ id, take, say, refresh, openDialog, activity, names, driveOk, canEdit, playlist, refreshStatus }) {
   const songs = (take.audio || {}).songs || [];
   const [adding, setAdding] = useState(false);
   const ready = readyForEdits(take);
@@ -132,7 +132,7 @@ function Songs({ id, take, say, refresh, openDialog, activity, names, driveOk, c
       ${songs.length
         ? songs.map(song => html`<${Song} key=${song.id} take=${id} takeLabel=${takeLabel} song=${song} say=${say} refresh=${refresh}
             openDialog=${openDialog} activity=${activity} driveOk=${driveOk && !take.drive_absent} canEdit=${canEdit && !take.drive_absent}
-            canAddAudio=${!!take.recorded} />`)
+            canAddAudio=${!!take.recorded} playlist=${playlist} refreshStatus=${refreshStatus} />`)
         : html`<p class="note">${ready ? "No edits yet. Add one for each video you want to make from this take."
           : "You can add edits once all the cameras' recordings are on the drive."}</p>`}
     </div>`;
@@ -159,23 +159,6 @@ function HubMic({ id, take, activity, names }) {
 function Problems({ recorded }) {
   return recorded && recorded.problems && recorded.problems.length
     ? html`<p class="note bad">⚠ ${recorded.problems.join(" · ")}</p>` : null;
-}
-
-/** The round key beside a take's name: puts the take in the playlist for the screens in the room (the
- *  show view has the list), and takes it out again. Lit while it's in it. */
-function PlaylistKey({ id, playlist, say, refreshStatus }) {
-  const listed = playlist.includes(id);
-  const press = async () => {
-    try {
-      await changePlaylist(listed ? { remove: id } : { add: id });
-    } catch (error) {
-      say(`Can't change the playlist: ${error.message}`, true);
-    }
-    refreshStatus();
-  };
-  const what = listed ? "In the playlist for the screens: press to take it out" : "Add this take to the playlist for the screens";
-  return html`<button class=${"round-key in-playlist" + (listed ? " lit" : "")} onClick=${press}
-    title=${what} aria-label=${what} aria-pressed=${String(listed)}><${Icon} name="projector" size=${20} /></button>`;
 }
 
 /** A take that's still only on the cameras: what was done in the session, at a glance. */
@@ -249,8 +232,7 @@ function TakeCard({ id, take, paused, driveOk, names, quiet, ...rest }) {
     <article class=${"take " + tone}>
       <${TakeMoment} id=${id} cameras=${withPreview} quiet=${quiet} />
       <header><${TakeTitle} id=${id} names=${names} say=${rest.say} led=${led} meaning=${meaning}
-                 facts=${[takeStart(id), length ? fmtDur(length) + " of video" : "", size]} />${state}
-        ${playable.length > 0 && html`<${PlaylistKey} id=${id} playlist=${rest.playlist} say=${rest.say} refreshStatus=${rest.refreshStatus} />`}</header>
+                 facts=${[takeStart(id), length ? fmtDur(length) + " of video" : "", size]} />${state}</header>
       ${allDone
         ? html`<p class="note">${cameras.map(([c, v], i) => html`${i ? " · " : ""}${label(c)}: ${v.frames_out != null ? v.frames_out + " frames" : "done"}${v.repeated > 0 ? ` (${v.repeated} repeated)` : v.repeated < 0 ? ` (${-v.repeated} skipped to fit 30 fps)` : ""}${v.dropped ? `, ${v.dropped} dropped on camera` : ""}<${RoughNote} camera=${v} />`)}</p>`
         : cameras.map(([c, v]) => html`
@@ -283,7 +265,7 @@ export function Archive({ ingest, status: rig, act, say, refreshIngest, refreshS
   const driveOk = !/^no .* drive|needs repair/.test(status) && ingest.drive !== "ejected";
   const driveView = ingest.drive_view || {};
   const shared = { say, refresh: refreshIngest, openDialog, names: rig && rig.names, quiet: !!rig && rig.state === "idle" && !rig.live && !rig.playback,
-                   playlist: rig && rig.playlist ? rig.playlist.items.map(item => item.take) : [], refreshStatus, activity: { ...ingest.activity, audioError: ingest.audio_error } };
+                   playlist: rig && rig.playlist ? rig.playlist.items : [], refreshStatus, activity: { ...ingest.activity, audioError: ingest.audio_error } };
   return html`
     <section class="archive" aria-label="Archive">
       <div class="archive-bar">

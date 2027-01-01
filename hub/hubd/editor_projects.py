@@ -36,6 +36,7 @@ import time
 
 import audio_position
 import camera_tags
+import checkpoint_files
 import footage
 import hub_mic
 from names import base_camera as names_base
@@ -474,13 +475,32 @@ class EditorProjects:
         folder = self._version_dir(take_id, song_id, version)
         return os.path.join(folder, version_info["filename"]), read_json(os.path.join(folder, "beats.json"))
 
-    def mix_of(self, take_id, song_id, cameras=None):
-        """(the audio file this edit uses now, where it starts on the hub's clock in ns), for playback_sound.py."""
+    @staticmethod
+    def _edit_of(checkpoint):
+        """The edit in a checkpoint, with the audio it had."""
+        return dict(checkpoint["edit"], song_version=checkpoint["bounce_version"],
+                    bounce_start_ns=checkpoint.get("bounce_start_ns"))
+
+    def part(self, take_id, song_id, checkpoint=None, story=False):
+        """What plays on the screens for this edit (playback.py): its audio, and its in and out points.
+
+        {"audio": the file, "audio_start_ns", "audio_end_ns", "in_ns", "out_ns"} on the hub's clock.
+        in_ns, out_ns: None where the edit begins or ends with the song. checkpoint: the edit as it
+        was then. story: the story's in and out points instead of the video's.
+        """
         self._check_ids(take_id, song_id, 1)
-        edit = read_json(self.working_copy_path(take_id, song_id)) or {}
+        edit = (self._edit_of(checkpoint) if checkpoint else self._newest_working_copy(take_id, song_id)) or {}
         version = self.audio_version(take_id, song_id, edit)
-        return (self.bounce_files(take_id, song_id, version)[0],
-                self.audio_position(take_id, song_id, version, edit, cameras)["start_ns"])
+        _, version_info = self._uploaded_version(take_id, song_id, version)
+        audio_start_ns = edit.get("bounce_start_ns")
+        if audio_start_ns is None:
+            audio_start_ns = self.audio_position(take_id, song_id, version, edit)["start_ns"]
+        song_start, song_end = edit.get("range_ns") or [0, 0]
+        start, end = checkpoint_files.shown_ns(edit, story)
+        return {"audio": self.bounce_files(take_id, song_id, version)[0], "audio_start_ns": audio_start_ns,
+                "audio_end_ns": audio_start_ns + int(version_info["duration_s"] * NS_PER_SECOND),
+                "in_ns": song_start + start if start else None,
+                "out_ns": song_start + end if end < song_end - song_start else None}
 
     def project(self, take_id, song_id, checkpoint=None):
         """Everything the editor page needs for one song, with the audio its edit uses.
@@ -489,8 +509,7 @@ class EditorProjects:
         """
         self._check_ids(take_id, song_id, 1)
         if checkpoint is not None:
-            saved = dict(checkpoint["edit"], song_version=checkpoint["bounce_version"],
-                         bounce_start_ns=checkpoint.get("bounce_start_ns"))
+            saved = self._edit_of(checkpoint)
         else:
             saved = self._newest_working_copy(take_id, song_id)
         version = self.audio_version(take_id, song_id, saved)

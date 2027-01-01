@@ -58,6 +58,11 @@ const PATHS = {
   pencil: () => html`<path d="M4 20l1-4L16 5l3 3L8 19z" /><path d="M14 7l3 3" />`,
   mic: () => html`<rect x="9" y="3" width="6" height="11" rx="3" /><path d="M6 11a6 6 0 0 0 12 0M12 17v4M9 21h6" />`,
   speaker: () => html`<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" /><path d="M15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11" />`,
+  speakerOff: () => html`<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" /><path d="M15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11" /><path d="M3.5 3.5l17 17" />`,
+  // The auto-cut: round and round by itself
+  autoCut: () => html`<path d="M19.5 10.5A8 8 0 0 0 5.2 8M4.5 13.5A8 8 0 0 0 18.8 16" /><path d="M5 3.8V8.2h4.4M19 20.2v-4.4h-4.4" />`,
+  cog: () => html`<circle cx="12" cy="12" r="3" /><circle cx="12" cy="12" r="6.3" /><path d="M12 5.7V3M12 21v-2.7M5.7 12H3M21 12h-2.7M7.5 7.5 5.6 5.6M18.4 18.4l-1.9-1.9M7.5 16.5l-1.9 1.9M18.4 5.6l-1.9 1.9" />`,
+  plus: () => html`<path d="M12 5v14M5 12h14" />`,
   // Small things
   grip: () => html`<path d="M5 9h14M5 15h14" />`,
   check: () => html`<path d="m5 12.5 4.5 4.5L19 7.5" />`,

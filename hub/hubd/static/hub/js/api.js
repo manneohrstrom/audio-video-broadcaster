@@ -28,8 +28,8 @@ export const loadHistory = () => request("GET", "/api/history");
 /** REC, STOP, LIVE on/off, ingest now, eject: a rig action. Resolves with hubd's answer. */
 export const rigAction = (path, body = {}) => request("POST", path, body);
 
-/** The takes that play on the screens (hub/hubd/playlist.py): { add: take }, { remove: take }, { order: [takes] },
- *  { take, sound }, { quality: "full" or "light" }, { play: take or true }, { stop: true }. */
+/** The edits that play on the screens (hub/hubd/playlist.py): { add: item }, { remove: item }, { order: [items] },
+ *  { quality: "full" or "light" }, { play: item or true }, { stop: true }. */
 export const changePlaylist = change => request("POST", "/api/playlist", change);
 
 /** Name a camera or take ("" goes back to the default). Resolves with every name. */

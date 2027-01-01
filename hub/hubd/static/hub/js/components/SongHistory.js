@@ -1,7 +1,8 @@
 // One edit's table in time order, newest first (user, 2026-12-31, replacing a group per kind
 // of file; one table per edit): when each bounce came in, each video and story was made or went to
 // YouTube, and the checkpoints of the edit. Each row has what can be done with it; "open"
-// shows the edit as it was then, in the editor, where it can be restored.
+// shows the edit as it was then, in the editor, where it can be restored; the projector key puts it
+// in the playlist for the screens, with its in and out points and its audio.
 import { useState } from "preact/hooks";
 import { html } from "shared/html.js";
 import { Icon } from "shared/icons.js";
@@ -9,19 +10,16 @@ import { checkpointName, checkpointReason, whenText } from "shared/checkpoint-la
 import { Chip, YouTubeChip } from "shared/chip.js";
 import { Download, DriveChip, ListenKey } from "./Chip.js";
 import { fmtBytes, fmtDur, fmtEta } from "../format.js";
-import { nameVideo } from "../api.js";
+import { changePlaylist, nameVideo } from "../api.js";
 import { EditableName } from "../names.js";
-import { firstRows, historyRows } from "../song-history.js";
+import { firstRows, historyRows, partOf, playlistItem, videoLabel } from "../song-history.js";
 
 const FIRST_ROWS = 6;
 const RENDER_STEPS = [["rendering", "Render"], ["checking", "Check"], ["writing", "Write to drive"]];
 
 const isStory = video => video.format === "story";
-/** "video 3" or "story 2": videos and stories are numbered on their own. */
-const videoLabel = video => `${isStory(video) ? "story" : "video"} ${video.number}`;
-const capital = text => text[0].toUpperCase() + text.slice(1);
 /** "Sunday jam - Blue in Green - video 3.mp4", or the video's own name; the take's date when it has no name. */
-const videoFileName = (takeLabel, song, video) => `${takeLabel} - ${song.name} - ${video.name || videoLabel(video)}.mp4`;
+const videoFileName = (takeLabel, song, video) => `${takeLabel} - ${song.name} - ${video.name || videoLabel(video).toLowerCase()}.mp4`;
 
 const editorLink = (take, song, checkpoint = null) =>
   `/editor/?take=${encodeURIComponent(take)}&song=${encodeURIComponent(song)}${checkpoint ? `&checkpoint=${checkpoint.id}` : ""}`;
@@ -64,8 +62,23 @@ function OpenCheckpoint({ take, song, checkpoint }) {
                  target="_blank" rel="noopener" title="Open the edit as it was then. Nothing changes until you press Restore there">open</a>`;
 }
 
-/** "0:14 to 0:34" */
-const partOf = checkpoint => (checkpoint ? `${fmtDur(checkpoint.start_s)} to ${fmtDur(checkpoint.end_s)}` : null);
+/** Puts the edit in this row in the playlist for the screens in the room (the show view has the list), and
+ *  takes it out again. Lit while it's in it (user, 2027-01-01, replacing one key for the whole take). */
+function PlaylistKey({ item, playlist, say, refreshStatus }) {
+  const listed = playlist.includes(item);
+  const press = async () => {
+    try {
+      await changePlaylist(listed ? { remove: item } : { add: item });
+    } catch (error) {
+      say(`Can't change the playlist: ${error.message}`, true);
+    }
+    refreshStatus();
+  };
+  const what = listed ? "In the playlist for the screens: press to take it out" : "Add to the playlist for the screens";
+  return html`<button class=${"round-key in-playlist" + (listed ? " lit" : "")} onClick=${press}
+    title=${what} aria-label=${what} aria-pressed=${String(listed)}><${Icon} name="projector" size=${17} /></button>`;
+}
+
 const words = (...parts) => parts.filter(Boolean).join(" · ");
 
 /** An uploaded audio track. The edit uses one at a time, normally the newest; the ones it
@@ -99,24 +112,24 @@ function VideoName({ take, song, video, say, refresh }) {
 }
 
 /** What it was made from, when that has a name; and its time, once it goes by another name. */
-const madeFrom = (video, checkpoint) =>
-  words(video.name && video.asked, checkpoint && checkpoint.name && `from “${checkpoint.name}”`, partOf(checkpoint));
+const madeFrom = (video, checkpoint, story) =>
+  words(video.name && video.asked, checkpoint && checkpoint.name && `from “${checkpoint.name}”`, checkpoint && partOf(checkpoint, story));
 
 function VideoRow({ take, takeLabel, song, video, checkpoint, driveOk, openDialog, say, refresh }) {
   const upload = video.youtube;
   const uploading = upload && upload.status !== "done";
   const uploaded = upload && upload.status === "done";
   return {
-    icon: isStory(video) ? "phone" : "clapper", what: capital(videoLabel(video)),
+    icon: isStory(video) ? "phone" : "clapper", what: videoLabel(video),
     details: html`<${VideoName} key="name" take=${take} song=${song} video=${video} say=${say} refresh=${refresh} />
-      <small>${words(madeFrom(video, checkpoint), video.length_s && `${fmtDur(video.length_s)} long`, video.bytes && fmtBytes(video.bytes))}</small>
+      <small>${words(madeFrom(video, checkpoint, isStory(video)), video.length_s && `${fmtDur(video.length_s)} long`, video.bytes && fmtBytes(video.bytes))}</small>
       ${uploaded && upload.thumbnail === "error" && html` <small class="warn">the thumbnail wasn't set: ${upload.thumbnail_error || ""}</small>`}
       ${(uploading || video.upload_error) && html` <${YouTubeChip} upload=${upload} error=${video.upload_error} />`}`,
     keys: html`
       <button class="key small" disabled=${!driveOk} title=${driveOk ? "" : "The STUDIO drive isn't in the hub"}
               onClick=${() => openDialog({ kind: "player", take, file: video.file })}>▶ watch</button>
       <${Download} href=${`/media/${take}/${video.file}`} name=${videoFileName(takeLabel, song, video)}
-                   what=${videoLabel(video)} disabled=${!driveOk} tip="The STUDIO drive isn't in the hub" />
+                   what=${videoLabel(video).toLowerCase()} disabled=${!driveOk} tip="The STUDIO drive isn't in the hub" />
       ${video.thumbnail && html`<a class="key small" href=${`/media/${take}/${video.thumbnail}`} target="_blank" rel="noopener"
                                    title="The YouTube thumbnail made with this video (1280×720)">thumbnail</a>`}
       ${uploaded && html`<a class="key small" href=${upload.studio_url || upload.url} target="_blank" rel="noopener"
@@ -130,7 +143,7 @@ function RenderRow({ take, song, job, checkpoint, say, refresh }) {
   return {
     icon: story ? "phone" : "clapper", what: story ? "New story" : "New video",
     details: html`<${VideoName} key="name" take=${take} song=${song} video=${job} say=${say} refresh=${refresh} />
-      <small>${madeFrom(job, checkpoint)}</small> ${job.status === "queued"
+      <small>${madeFrom(job, checkpoint, story)}</small> ${job.status === "queued"
         ? html`<${Chip} name="Queued" title=${job.status_note || ""} />`
         : html`<span class="chips"><${RenderChips} render=${job} /></span>`}
       ${job.status === "error" && html`<small class="bad">${job.error}</small>`}`,
@@ -141,7 +154,7 @@ function RenderRow({ take, song, job, checkpoint, say, refresh }) {
 function CheckpointRow({ take, song, checkpoint }) {
   return {
     icon: "flag", what: "Checkpoint", quiet: checkpoint.kind.startsWith("before_") && !checkpoint.name,
-    details: html`<b>${checkpointName(checkpoint)}</b> <small>${words(checkpointReason(checkpoint), partOf(checkpoint))}</small>`,
+    details: html`<b>${checkpointName(checkpoint)}</b> <small>${words(checkpointReason(checkpoint), partOf(checkpoint, checkpoint.kind === "story"))}</small>`,
     keys: html`<${OpenCheckpoint} take=${take} song=${song} checkpoint=${checkpoint} />`,
   };
 }
@@ -151,7 +164,7 @@ function LatestRow({ take, song, canEdit }) {
   const waitsFor = !song.versions.some(version => version.complete) ? "It needs an audio track first"
     : !canEdit ? "It opens once the cameras' recordings are on the drive" : null;
   return {
-    icon: "scissors", what: "Latest changes",
+    icon: "scissors", what: "Latest changes", notYet: Boolean(waitsFor),
     details: html`<small>${waitsFor || "Click to open the current working copy of the edit"}</small>`,
     keys: waitsFor ? html`<span class="key small off" title=${waitsFor}>open</span>`
       : html`<a class="key small signal" href=${editorLink(take, song.id)} target="_blank" rel="noopener"
@@ -162,7 +175,7 @@ function LatestRow({ take, song, canEdit }) {
 const ROWS = { latest: LatestRow, bounce: BounceRow, video: VideoRow, render: RenderRow, checkpoint: CheckpointRow };
 
 /** The table, and under it "show all" and the edit's own keys (children). */
-export function SongHistory({ song, children, ...rest }) {
+export function SongHistory({ take, song, children, playlist, refreshStatus, ...rest }) {
   const [all, setAll] = useState(false);
   const [listeningTo, setListeningTo] = useState(null);      // the audio being played: one at a time
   const rows = historyRows(song);
@@ -172,13 +185,14 @@ export function SongHistory({ song, children, ...rest }) {
     <table class="song-history">
       <thead><tr><th>When</th><th>What</th><th>Details</th><th><span class="sr-only">Actions</span></th></tr></thead>
       <tbody>${[{ kind: "latest", key: "latest" }, ...shown].map(row => {
-        const { icon, what, details, keys, quiet, below } = ROWS[row.kind]({ song, listeningTo, setListeningTo, ...rest, ...row });
+        const item = playlistItem(take, song.id, row);
+        const { icon, what, details, keys, quiet, below, notYet } = ROWS[row.kind]({ take, song, listeningTo, setListeningTo, ...rest, ...row });
         return html`
           <tr key=${row.key} class=${quiet ? "quiet" : ""}>
             <td class="when">${row.at ? whenText(row.at) : "–"}</td>
             <td class="what"><span><${Icon} name=${icon} size=${15} />${what}</span></td>
             <td class="details">${details}</td>
-            <td class="keys"><div>${keys}</div></td>
+            <td class="keys"><div>${keys}${item && !notYet && html`<${PlaylistKey} item=${item} playlist=${playlist} say=${rest.say} refreshStatus=${refreshStatus} />`}</div></td>
           </tr>
           ${below && html`<tr key=${`${row.key}/below`} class="below-row"><td colSpan="4">${below}</td></tr>`}`;
       })}</tbody>

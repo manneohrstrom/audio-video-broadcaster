@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { copyingFrom, describeCamera, describeScreen, gauges, nameScreens, otherTraffic, verdict } from "../../static/hub/js/signal.js";
+import { copyingFrom, describeCamera, describeScreen, gauges, otherTraffic, verdict } from "../../static/hub/js/signal.js";
 
 const screen = { mbps: 8.9, silent: false, lost_percent: 0, sent_fps: 30, shown_fps: 30 };
 const traffic = { in_mbps: 20, out_mbps: 28, link_mbps: 1000, video_in_mbps: 19, video_out_mbps: 26.7,
@@ -38,7 +38,6 @@ test("a screen: its network or the device itself", () => {
   assert.equal(describeScreen({ ...screen, silent: true }).tone, "bad");
   assert.deepEqual(describeScreen({ ...screen, shown_fps: 0, hidden: true }), { tone: "idle", text: "8.9 Mbit/s · window hidden", mbps: 8.9 });
   assert.equal(describeScreen({ ...screen, mbps: 0 }).text, "waiting");
-  assert.deepEqual(nameScreens([{ device: "Mac" }, { device: "Fire TV" }, { device: "Mac" }]), ["Mac", "Fire TV", "Mac 2"]);
 });
 
 test("how full it is", () => {

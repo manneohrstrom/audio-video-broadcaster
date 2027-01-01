@@ -1,8 +1,12 @@
-"""The playlist: the takes that play on the screens, one after another, round and round (user, 2026-12-31).
+"""The playlist: the edits that play on the screens, one after another, round and round (user, 2026-12-31).
 
-Takes are added and removed in the archive, and put in order in the show view. One take alone loops
-without a break; between two there are a few seconds with the logo (playback.LEAD_IN_S). REC and LIVE
-stop it, and it's started again by hand. The list itself is kept.
+An item is an edit as it is now, or as one of its checkpoints kept it (user, 2027-01-01), so it has
+in and out points and its own audio. Items are added and removed in the archive, and put in order in
+the show view. One alone loops without a break; between two there are a few seconds with the logo
+(playback.LEAD_IN_S). REC and LIVE stop it, and it's started again by hand. The list itself is kept.
+
+An item is known by its name: "<take>/<song>/latest", "<take>/<song>/<checkpoint>", or that with
+"/story" for the story's in and out points instead of the video's.
 
 Standard library only.
 """
@@ -13,55 +17,57 @@ import threading
 
 from playback import LEAD_S, PlaybackError
 
-TAKE = re.compile(r"^\d{8}-\d{6}$")
+ITEM = re.compile(r"^(\d{8}-\d{6})/([a-z0-9][a-z0-9-]{0,40})/(latest|(\d{8}-\d{6}(?:-\d{1,3})?)(/story)?)$")
 AT_MOST = 100
-READY_BEFORE_S = 25.0           # get the next take ready this long before the end: its sound takes a few seconds
+READY_BEFORE_S = 25.0           # get the next one ready this long before the end: its sound takes a few seconds
 TICK_S = 0.25
+
+
+def parts_of(item):
+    """(take, song, checkpoint or None for the edit as it is now, whether it's the story) of an item's name."""
+    match = ITEM.match(item) if isinstance(item, str) else None
+    if not match:
+        raise ValueError("bad item")
+    return match.group(1), match.group(2), match.group(4), bool(match.group(5))
 
 
 class Playlist:
     """The list, and what plays next."""
 
-    def __init__(self, path, playback, sound, allowed=lambda: True, log=lambda text: None, spawn=None):
-        """playback: playback.Playback. sound: playback_sound.Sound. allowed(): is the rig free?"""
-        self.path, self.playback, self.sound, self.allowed, self.log = path, playback, sound, allowed, log
+    def __init__(self, path, playback, sound, part_of, allowed=lambda: True, log=lambda text: None, spawn=None):
+        """playback: playback.Playback. sound: playback_sound.Sound. part_of(item): what playback.prepare needs,
+        ValueError when the item is gone. allowed(): is the rig free?"""
+        self.path, self.playback, self.sound, self.part_of = path, playback, sound, part_of
+        self.allowed, self.log = allowed, log
         self.spawn = spawn or (lambda work: threading.Thread(target=work, daemon=True).start())
         self.lock = threading.RLock()
         self.starting = threading.Lock()
-        self.items, self.quality = read(path)               # [{"take", "sound"}]
-        self.sound.keep(self.takes())
-        self.message = None                                 # {"take", "why"}: one that was passed over
-        self.rounds = 0                                     # of the take that plays, when last looked
-        self.next = None                                    # {"take", "prepared", "until"}: getting ready, or ready
+        self.items, self.quality = read(path)
+        self.sound.keep(self.items)
+        self.message = None                                 # {"item", "why"}: one that was passed over
+        self.rounds = 0                                     # of the one that plays, when last looked
+        self.next = None                                    # {"item", "prepared", "until"}: getting ready, or ready
 
     def status(self):
         """For the pages."""
         with self.lock:
-            return {"items": [dict(item, sounds=self.sound.choices(item["take"])) for item in self.items],
-                    "quality": self.quality, "message": self.message}
-
-    def takes(self):
-        """The takes in the list, in order."""
-        with self.lock:
-            return [item["take"] for item in self.items]
+            return {"items": list(self.items), "quality": self.quality, "message": self.message}
 
     def playing(self):
-        """The take that plays, or None."""
-        return (self.playback.status() or {}).get("take")
+        """The item that plays, or None."""
+        return (self.playback.status() or {}).get("item")
 
     # -- from the pages
 
     def change(self, wanted):
-        """One change: {"add": take}, {"remove": take}, {"order": [takes]}, {"take", "sound"}, {"quality"},
-        {"play": take, or true for the first}, {"stop": true}. ValueError for anything else."""
+        """One change: {"add": item}, {"remove": item}, {"order": [items]}, {"quality"},
+        {"play": item, or true for the first}, {"stop": true}. ValueError for anything else."""
         if "add" in wanted:
             self.add(wanted["add"])
         elif "remove" in wanted:
             self.remove(wanted["remove"])
         elif "order" in wanted:
             self.reorder(wanted["order"])
-        elif "sound" in wanted:
-            self.choose_sound(wanted.get("take"), wanted["sound"])
         elif "quality" in wanted:
             self.choose_quality(wanted["quality"])
         elif "play" in wanted:
@@ -72,77 +78,68 @@ class Playlist:
             raise ValueError("nothing to do")
         return self.status()
 
-    def add(self, take):
-        """Put a take at the end; nothing happens when it's there already."""
-        if not isinstance(take, str) or not TAKE.match(take):
-            raise ValueError("bad take")
+    def add(self, item):
+        """Put an item at the end; nothing happens when it's there already."""
+        parts_of(item)
         with self.lock:
-            if take in self.takes():
+            if item in self.items:
                 return
             if len(self.items) >= AT_MOST:
                 raise ValueError("the playlist is full")
-            self.items.append({"take": take, "sound": None})
+            self.items.append(item)
             self.save()
 
-    def remove(self, take):
+    def remove(self, item):
         """Take it out. When it's the one that plays, the next one starts, or it stops when it was the last."""
         with self.lock:
-            takes = self.takes()
-            if take not in takes:
+            if item not in self.items:
                 return
-            follower = self.after(take)
-            self.items.pop(takes.index(take))
+            follower = self.after(item)
+            self.items.remove(item)
             self.save()
-        if self.playing() == take:
-            if follower == take:
+        if self.playing() == item:
+            if follower == item:
                 self.playback.stop()
             else:
                 self.play(follower)
-        self.sound.keep(self.takes())
+        self.sound.keep(self.items)
 
-    def reorder(self, takes):
-        """The same takes in this order. One added meanwhile stays, at the end."""
+    def forget(self, take, song=None):
+        """A take, or one edit of it, is being deleted."""
         with self.lock:
-            if not isinstance(takes, list) or len(set(map(str, takes))) != len(takes):
+            gone = [item for item in self.items if item.startswith("/".join(filter(None, (take, song))) + "/")]
+        for item in gone:
+            self.remove(item)
+
+    def reorder(self, items):
+        """The same items in this order. One added meanwhile stays, at the end."""
+        with self.lock:
+            if not isinstance(items, list) or len(set(map(str, items))) != len(items):
                 raise ValueError("bad order")
-            place = {take: number for number, take in enumerate(map(str, takes))}
-            self.items.sort(key=lambda item: place.get(item["take"], len(place)))
+            place = {item: number for number, item in enumerate(map(str, items))}
+            self.items.sort(key=lambda item: place.get(item, len(place)))
             self.save()
-
-    def choose_sound(self, take, sound):
-        """Which mix a take plays, one of its choices; heard at once when it's playing."""
-        with self.lock:
-            item = next((item for item in self.items if item["take"] == take), None)
-            if item is None or sound not in [choice["id"] for choice in self.sound.choices(take)]:
-                raise ValueError("no such sound")
-            item["sound"] = sound
-            self.next = None
-            self.save()
-        prepared = self.playback.now_playing
-        if prepared and prepared["take"] == take:
-            self.sound.make(prepared, sound)
 
     def choose_quality(self, quality):
         """Full or light, for all; what plays goes on from where it is."""
         if quality not in LEAD_S:
             raise ValueError("bad quality")
-        playing = self.playing()
+        playing = self.playback.now_playing
         if playing:
-            self.playback.play(self.playback.prepare(playing, quality))
+            self.playback.play(self.playback.prepare(playing["part"], quality))
         with self.lock:
             self.quality, self.next = quality, None
             self.save()
 
-    def play(self, take):
-        """Start with this take, or with the first (True)."""
+    def play(self, item):
+        """Start with this item, or with the first (True)."""
         with self.starting:
-            takes = self.takes()
-            if take is True:
-                take = takes[0] if takes else None
-            if take not in takes:
+            if item is True:
+                item = self.items[0] if self.items else None
+            if item not in self.items:
                 raise ValueError("it isn't in the playlist")
             self.message = None
-            self.start(self.playback.prepare(take, self.quality))
+            self.start(self.playback.prepare(self.part_of(item), self.quality))
 
     def start(self, prepared, sound_made=False):
         """Play what is prepared; its sound follows as soon as it's made."""
@@ -156,12 +153,7 @@ class Playlist:
             self.playback.stop()
             raise PlaybackError(busy)
         if not sound_made:
-            self.spawn(lambda: self.sound.make(prepared, self.sound_of(prepared["take"])))
-
-    def sound_of(self, take):
-        """The user's choice for this take, or None."""
-        with self.lock:
-            return next((item["sound"] for item in self.items if item["take"] == take), None)
+            self.spawn(lambda: self.sound.make(prepared))
 
     # -- the clockwork
 
@@ -174,46 +166,44 @@ class Playlist:
                 self.log("playlist: %r" % error)
 
     def tick(self):
-        """Go on to the next take when this one has ended."""
+        """Go on to the next item when this one has ended."""
         with self.lock:
             status, rounds = self.playback.status(), self.playback.rounds()
-            if not status or rounds is None or set(self.takes()) <= {status["take"]}:
+            if not status or rounds is None or set(self.items) <= {status["item"]}:
                 self.next, self.rounds = None, rounds or 0  # one alone goes round by itself
                 return
-            follower, ended = self.after(status["take"]), rounds > self.rounds
-            if self.next and (self.next["take"] != follower or rounds > self.next["until"]):
+            follower, ended = self.after(status["item"]), rounds > self.rounds
+            if self.next and (self.next["item"] != follower or rounds > self.next["until"]):
                 self.next = None                            # the order has changed, or none could be played: try again
             if not self.next and (ended or status["length_s"] - status["position_s"] <= READY_BEFORE_S):
-                self.next = {"take": follower, "prepared": None, "until": float("inf")}
+                self.next = {"item": follower, "prepared": None, "until": float("inf")}
                 self.spawn(lambda coming=self.next: self.get_ready(coming))
             prepared = self.next and self.next["prepared"]
-        if ended and prepared and self.playing() == status["take"]:
+        if ended and prepared and self.playing() == status["item"]:
             self.start(prepared, sound_made=True)
 
     def get_ready(self, coming):
-        """Prepare the next take and its sound. One that can't be played is passed over."""
-        take, tried = coming["take"], []
-        while self.next is coming and take not in tried and take != self.playing():
+        """Prepare the next item and its sound. One that can't be played is passed over."""
+        item, tried = coming["item"], []
+        while self.next is coming and item not in tried and item != self.playing():
             try:
-                prepared = self.playback.prepare(take, self.quality)
-                self.sound.make(prepared, self.sound_of(take))
+                prepared = self.playback.prepare(self.part_of(item), self.quality)
+                self.sound.make(prepared)
                 self.message = None if not tried else self.message
                 coming["prepared"] = prepared
                 return
-            except PlaybackError as error:
-                self.log("playlist: %s: %s" % (take, error))
-                self.message = {"take": take, "why": str(error)}
-                tried.append(take)
-            take = self.after(take)
+            except ValueError as error:             # a PlaybackError, or the edit or its audio is gone
+                self.log("playlist: %s: %s" % (item, error))
+                self.message = {"item": item, "why": str(error)}
+                tried.append(item)
+            item = self.after(item)
         with self.lock:                                     # none: the one that plays goes round once more
             self.rounds = coming["until"] = self.playback.rounds() or 0
 
-    def after(self, take):
-        """The take that follows this one; the first after the last."""
-        takes = self.takes()
-        if take not in takes:
-            return takes[0]
-        return takes[(takes.index(take) + 1) % len(takes)]
+    def after(self, item):
+        """The item that follows this one; the first after the last."""
+        items = list(self.items)
+        return items[(items.index(item) + 1) % len(items)] if item in items else items[0]
 
     # -- kept
 
@@ -229,8 +219,7 @@ def read(path):
     try:
         with open(path) as f:
             saved = json.load(f)
-        items = [{"take": item["take"], "sound": item.get("sound")} for item in saved["items"]
-                 if TAKE.match(item["take"])]
-        return items, saved["quality"] if saved["quality"] in LEAD_S else "full"
+        return ([item for item in saved["items"] if isinstance(item, str) and ITEM.match(item)],
+                saved["quality"] if saved["quality"] in LEAD_S else "full")
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return [], "full"

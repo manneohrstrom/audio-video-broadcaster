@@ -9,7 +9,7 @@ import { loadLooks, lookToPaint } from "./looks.js";
 import { keepAwake } from "./keep-awake.js";
 import { deviceName, drawsWithoutVideos } from "./device.js";
 import { reportEvery } from "./report.js";
-import { rememberFeed, rememberedFeed, rememberSoundMs, rememberedSoundMs } from "./screen-feed.js";
+import { feedInAddress, screenId } from "./screen-id.js";
 import { TakeSound } from "./take-sound.js";
 
 const LOOKS_RETRY_MS = 3000;
@@ -21,14 +21,11 @@ const cameras = new Map();             // camera id -> { stream: CameraStream, v
 const holder = document.getElementById("videos");
 const painter = new ProgramPainter(/** @type {HTMLCanvasElement} */ (document.getElementById("picture")),
                                    id => cameras.has(id) ? cameras.get(id).video : undefined, { light: VIDEOS_OUT });
-const screenId = Math.random().toString(36).slice(2, 10);
-let feed = rememberedFeed(), soundMs = rememberedSoundMs();
+const id = await screenId();
 const { clock } = followShow(news => {
   state = news;
-  if (news.feed !== feed) rememberFeed(feed = news.feed);
-  if (news.sound_ms !== soundMs) rememberSoundMs(soundMs = news.sound_ms);
-  sound.follow(news.black ? null : news.sound, soundMs / 1000);
-}, { screen: screenId, device: deviceName(navigator.userAgent), feed: () => feed, soundMs: () => soundMs });
+  sound.follow(news.sound, news.sound_ms / 1000);
+}, { screen: id, device: deviceName(navigator.userAgent), feed: feedInAddress() });
 const sound = new TakeSound(clock, silent => document.body.classList.toggle("silent", silent));
 
 function addVideo(stream) {
@@ -96,7 +93,7 @@ function paint(now) {
   const hubTime = clock.time(performance.now() / 1000);
   const current = cameras.get(painter.showing)?.video ? painter.showing : null;
   const program = programAt(state, hubTime, current);
-  painter.paint({ program, dissolve: state.dissolve, black: state.black || !program, look: lookToPaint(looks, state.look) }, now);
+  painter.paint({ program, dissolve: state.dissolve, black: !program, look: lookToPaint(looks, state.look) }, now);
   // After LIVE nothing is on, and the last camera mustn't be asked for again and again.
   const needed = camerasNeeded(state, hubTime, current, program ? [painter.showing, painter.leaving] : []);
   for (const id of needed) if (!cameras.has(id)) connect(id);
@@ -110,7 +107,7 @@ setInterval(() => { for (const { stream } of cameras.values()) stream.check().ca
 const getLooks = () => loadLooks().then(loaded => { looks = loaded; }, () => setTimeout(getLooks, LOOKS_RETRY_MS));
 getLooks();
 keepAwake();
-reportEvery(2000, screenId, () => ({ camera: painter.blackness < 1 ? painter.showing : null, painted: painter.plain ? null : painter.painted, height: painter.plain ? null : painter.canvas.height,
+reportEvery(2000, id, () => ({ camera: painter.blackness < 1 ? painter.showing : null, painted: painter.plain ? null : painter.painted, height: painter.plain ? null : painter.canvas.height,
                                      streams: [...cameras].map(([id, { stream }]) => ({ id, stats: stream.stats })) }));
 
 document.addEventListener("click", () => {

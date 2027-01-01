@@ -149,12 +149,13 @@ class Traffic:
             for old in sorted(self.reports, key=lambda one: self.reports[one][1])[:-SCREENS_AT_MOST]:
                 del self.reports[old]
 
-    def snapshot(self):
-        """For /api/status."""
+    def snapshot(self, names=None):
+        """For /api/status. names: what the screens are called, by id (show.py)."""
         with self.lock:
             now = self.clock()
             self.reports = {screen: kept for screen, kept in self.reports.items() if now - kept[1] < REPORT_KEPT_S}
-            return dict(self.now, screens=[dict(report, id=screen, silent=now - at > REPORT_SEEN_S)
+            return dict(self.now, screens=[dict(report, id=screen, name=(names or {}).get(screen) or report["device"],
+                                                silent=now - at > REPORT_SEEN_S)
                                            for screen, (report, at) in self.reports.items()])
 
     def totals(self):

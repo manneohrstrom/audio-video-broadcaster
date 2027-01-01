@@ -184,6 +184,32 @@
    }
   },
   {
+   "id": "tube-tv",
+   "name": "Tube TV",
+   "grade": {
+    "mono": true,
+    "exposure": 0.3,
+    "contrast": 0.95,
+    "highlight_lift": 0.35,
+    "fade": 0.06,
+    "shadows": [0.88, 0.98, 1.14],
+    "highlights": [0.93, 1.0, 1.07]
+   }
+  },
+  {
+   "id": "kinescope",
+   "name": "Kinescope",
+   "grade": {
+    "mono": true,
+    "exposure": 0.2,
+    "contrast": 1.4,
+    "highlight_lift": 0.4,
+    "fade": 0.05,
+    "shadows": [1.05, 1.0, 0.92],
+    "highlights": [1.04, 1.0, 0.9]
+   }
+  },
+  {
    "id": "aden",
    "name": "Aden",
    "group": "instagram",
@@ -871,6 +897,18 @@
    "id": "vhs",
    "name": "VHS",
    "default_strength": 0.5
+  },
+  {
+   "id": "tube",
+   "name": "TV tube",
+   "default_strength": 0.7,
+   "note": "Scan lines, a soft picture with a faint echo, and a dark bar rolling down. With Tube TV or Kinescope it's an old black and white set."
+  },
+  {
+   "id": "tvframe",
+   "name": "TV frame",
+   "default_strength": 1.0,
+   "note": "The rounded glass of an old set: 4:3 at full strength, the whole width at the lowest. It's made for the wide video: a story shows only the middle of it."
   },
   {
    "id": "halation",

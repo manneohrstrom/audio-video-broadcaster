@@ -4,7 +4,7 @@
 import { html } from "shared/html.js";
 import { Icon } from "shared/icons.js";
 import { cameraName } from "../names.js";
-import { copyingFrom, describeCamera, describeScreen, gauges, isPhone, nameScreens, otherTraffic, verdict } from "../signal.js";
+import { copyingFrom, describeCamera, describeScreen, gauges, isPhone, otherTraffic, verdict } from "../signal.js";
 import { Trends } from "./Trend.js";
 
 const ROW = 48;                    // a device's height, in px: the lines are drawn to the middle of it
@@ -58,8 +58,7 @@ export function SignalMap({ status, history, ingest }) {
     ...Object.entries(phones).filter(([, phone]) => phone.online).map(([id, phone]) => ({ id, name: cameraName(names, id, phone.label), icon: "phone", online: true,
                                                                                          recording: (phone.status || {}).state === "recording" })),
   ].map(camera => ({ ...camera, ...describeCamera(camera.id, camera, traffic.cameras[camera.id]) }));
-  const screenNames = nameScreens(traffic.screens);
-  const screens = traffic.screens.map((screen, i) => ({ id: screen.id, name: screenNames[i], icon: "projector", ...describeScreen(screen) }));
+  const screens = traffic.screens.map(screen => ({ id: screen.id, name: screen.name, icon: "projector", ...describeScreen(screen) }));
   const height = Math.max(2, cameras.length, screens.length) * ROW;
   const says = verdict(traffic, copying), other = otherTraffic(traffic);
   const others = [other.in && `${other.in.toFixed(0)} Mbit/s in`, other.out && `${other.out.toFixed(0)} Mbit/s out`].filter(Boolean);

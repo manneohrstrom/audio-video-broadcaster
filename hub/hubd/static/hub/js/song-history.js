@@ -2,6 +2,9 @@
 // 2026-12-31: "clearly see this is where version 3 of the bounce was uploaded, …"):
 // bounces, videos, stories, uploads to YouTube and checkpoints, newest first. Pure, no DOM.
 
+import { checkpointName } from "shared/checkpoint-label.js";
+import { fmtDur } from "./format.js";
+
 const ACTIVE = ["queued", "rendering", "paused", "checking", "writing"];
 const SWAP_S = 10;       // an upload becomes the edit's audio within this many seconds of finishing
 
@@ -56,6 +59,37 @@ export function historyRows(song) {
 function uploadItMadeWayFor(checkpoint, bounces) {
   if (checkpoint.kind !== "before_new_audio") return undefined;
   return bounces.find(bounce => bounce.complete && bounce.at <= checkpoint.at && checkpoint.at - bounce.at < SWAP_S);
+}
+
+/** "Video 3" or "Story 2": videos and stories are numbered on their own. */
+export const videoLabel = video => `${video.format === "story" ? "Story" : "Video"} ${video.number}`;
+
+const isStory = ({ kind, video, job, checkpoint }) =>
+  (kind === "video" ? video.format : kind === "render" ? job.kind : checkpoint.kind) === "story";
+
+/** "0:14 to 0:34": where the video made from this checkpoint starts and ends, or its story. */
+export function partOf(checkpoint, story = false) {
+  const [start, end] = story ? checkpoint.story_s : [checkpoint.start_s, checkpoint.end_s];
+  return `${fmtDur(start)} to ${fmtDur(end)}`;
+}
+
+/** What the playlist for the screens calls the edit in this row (hub/hubd/playlist.py); null when the row has none. */
+export function playlistItem(take, song, row) {
+  if (row.kind === "latest") return `${take}/${song}/latest`;
+  return row.checkpoint ? `${take}/${song}/${row.checkpoint.id}${isStory(row) ? "/story" : ""}` : null;
+}
+
+/** An item of the playlist in words: { take (its id), edit, version, part }, with what /api/ingest knows of it. */
+export function describeItem(item, ingest) {
+  const [take, id, version] = item.split("/");
+  const song = ((((ingest && ingest.takes) || {})[take] || {}).audio || { songs: [] }).songs.find(one => one.id === id);
+  const found = { take, edit: song ? song.name : id, version: "", part: "" };
+  if (version === "latest") return { ...found, version: "latest changes" };
+  const row = song && historyRows(song).find(one => playlistItem(take, id, one) === item);
+  if (!row) return found;
+  const name = row.kind === "video" ? [videoLabel(row.video), row.video.name].filter(Boolean).join(" · ")
+    : row.kind === "render" ? row.job.name || (isStory(row) ? "new story" : "new video") : checkpointName(row.checkpoint);
+  return { ...found, version: name, part: partOf(row.checkpoint, isStory(row)) };
 }
 
 /** The first `count` rows, and always everything still being made. */

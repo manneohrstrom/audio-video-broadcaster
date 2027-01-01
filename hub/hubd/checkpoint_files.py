@@ -20,6 +20,7 @@ import time
 ID = re.compile(r"^\d{8}-\d{6}(-\d{1,3})?$")
 KINDS = ("manual", "video", "story", "before_restore", "before_smart_cut", "before_other_window", "before_new_audio")
 FOLDER = "checkpoints"
+STORY_NS = 30_000_000_000       # a story nobody has given a start and end (as hub/ingest/story_render.py)
 # What isn't part of what the edit looks like: when and by whom it was saved, and what a
 # finished video's copy of its edit says about the video.
 NOT_THE_EDIT = ("version", "saved_at", "made_by", "notes", "based_on", "bounce_start_ns",
@@ -78,6 +79,15 @@ def document(checkpoint_id, at, kind, edit, bounce_version, bounce_start_ns=None
     """A checkpoint as it is written to its file."""
     return {"id": checkpoint_id, "at": at, "kind": kind, "name": name, "bounce_version": bounce_version,
             "bounce_start_ns": bounce_start_ns, "edit": edit}
+
+
+def shown_ns(edit, story=False):
+    """[start, end] of the edit's video, or of its story, in ns from the start of the song's range."""
+    start, end = edit.get("range_ns") or [0, 0]
+    start, end = edit.get("trim_ns") or [0, end - start]
+    if not story:
+        return [start, end]
+    return (edit.get("story") or {}).get("range_ns") or [start, min(end, start + STORY_NS)]
 
 
 def fingerprint(edit, bounce_start_ns):

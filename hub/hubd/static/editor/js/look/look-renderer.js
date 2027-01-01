@@ -14,6 +14,9 @@
 //   clarity   brightness + k x (brightness - big blur)                     render: gblur + lut2
 //   halation  red-orange halo around the brightest things                  render: gblur + blend
 //   trails    max(this frame, previous frame x decay)                      render: lagfun
+//   tube      an old TV: little detail across, a faint echo to the right,
+//             scan lines, a dark bar rolling down, noise                   render: gblur, blend, masks
+//   tvframe   its glass: 4:3 with rounded, darker edges, the very last     render: a mask image
 //   letterbox black bars, 16:9 at 0 to 2.39:1 at 1, last                   render: drawbox
 //   colour pop is in the colour table (grade.js), denoise is render only (temporal).
 // Every effect has a strength 0..1; 0 (or absent) means off.
@@ -35,7 +38,7 @@ out vec4 colour;
 uniform sampler2D picture;
 uniform sampler3D lut;
 uniform float grain, vignette, leak, glow, vhs, seconds, frameNumber;
-uniform float halation, letterbox, projector, clarity, trails, pulseZoom, trailsReady;
+uniform float halation, letterbox, projector, clarity, trails, pulseZoom, trailsReady, tube, tvframe;
 uniform sampler2D previousFrame;       // the last frame drawn (light trails)
 uniform vec2 size;
 uniform sampler2D overlayPicture;      // a film overlay clip (grain, dust…), looping
@@ -56,6 +59,13 @@ vec3 graded(vec2 at) {
   vec3 c = texture(picture, vec2(at.x, 1.0 - at.y)).rgb;
   float n = float(${LUT_SIZE});
   return texture(lut, c * ((n - 1.0) / n) + 0.5 / n).rgb;     // sample texel centres
+}
+
+// The picture with VHS's shifted colours, if that's on.
+vec3 taped(vec2 at) {
+  if (vhs <= 0.0) return graded(at);
+  float shift = 3.0 * vhs / size.x;
+  return vec3(graded(at + vec2(shift, 0.0)).r, graded(at).g, graded(at - vec2(shift, 0.0)).b);
 }
 
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
@@ -82,12 +92,11 @@ void main() {
     float dy = round(1.0 * projector * (0.6 * sin(songFrame * 0.57 + 0.4) + 0.4 * sin(songFrame * 2.33)));
     at += vec2(dx, -dy) * PX;
   }
-  vec3 c;
-  if (vhs > 0.0) {
-    float shift = 3.0 * vhs / size.x;
-    c = vec3(graded(at + vec2(shift, 0.0)).r, graded(at).g, graded(at - vec2(shift, 0.0)).b);
-  } else {
-    c = graded(at);
+  vec3 c = taped(at);
+  if (tube > 0.0) {                        // a blur across the lines only, and what came by a second path
+    vec2 apart = vec2(3.0 * tube, 0.0) * PX, echo = at - vec2(16.0, 0.0) * PX;
+    c = 0.4026 * c + 0.2442 * (taped(at + apart) + taped(at - apart)) + 0.0545 * (taped(at + 2.0 * apart) + taped(at - 2.0 * apart));
+    c = mix(c, echo.x > 0.0 ? taped(echo) : vec3(0.0), 0.14 * tube);
   }
   if (clarity > 0.0) {                     // local contrast on brightness: a big blur subtracted
     vec3 blur = 0.2 * c + 0.4 * ring(at, 12.0) + 0.4 * ring(at, 28.0);
@@ -123,20 +132,32 @@ void main() {
   if (vhs > 0.0) {
     c *= 1.0 - vhs * 0.35 * step(0.5, fract(gl_FragCoord.y / 3.0));
   }
+  if (tube > 0.0) {                        // 270 lines, and a bar as wide as a third of the picture
+    c *= 1.0 - 0.15 * tube * (1.0 + sin(uv.y * 270.0 * 6.283185));
+    float down = fract(1.0 - uv.y - seconds * 0.15);
+    c *= 1.0 - 0.18 * tube * smoothstep(0.0, 0.2, down) * (1.0 - smoothstep(0.2, 0.45, down));
+  }
   if (trails > 0.0 && trailsReady > 0.0) {
     c = max(c, texture(previousFrame, uv).rgb * (0.80 + 0.17 * trails));
   }
   if (projector > 0.0) {
     c += 0.035 * projector * (0.6 * sin(songFrame * 2.17) + 0.4 * sin(songFrame * 5.71 + 0.8));
   }
-  if (grain > 0.0 || vhs > 0.0) {
+  if (grain > 0.0 || vhs > 0.0 || tube > 0.0) {
     float n = random(floor(gl_FragCoord.xy) + frameNumber * 17.13) - 0.5;
-    c += n * (grain * 0.16 + vhs * 0.05);
+    c += n * (grain * 0.16 + vhs * 0.05 + tube * 0.08);
   }
   if (letterbox > 0.0) {
     float aspect = 1.7778 + (2.39 - 1.7778) * letterbox;
     float bar = 2.0 * floor(1080.0 * (1.0 - 1.7778 / aspect) / 4.0 + 0.5) / 1080.0;
     if (uv.y < bar || uv.y > 1.0 - bar) c = vec3(0.0);
+  }
+  if (tvframe > 0.0) {                     // a rounded box whose sides bulge a little; heights are -1..1
+    vec2 p = (uv - 0.5) * vec2(3.5556, 2.0);
+    vec2 box = vec2(1.7778 - 0.4444 * tvframe, 1.0);
+    p *= 1.0 + 0.04 * vec2(p.y * p.y, p.x * p.x / (box.x * box.x));
+    float edge = length(max(abs(p) - box + 0.16, 0.0)) - 0.16;
+    c = clamp(c, 0.0, 1.0) * (1.0 - 0.4 * smoothstep(-0.16, 0.0, edge)) * (1.0 - smoothstep(-0.012, 0.004, edge));
   }
   colour = vec4(clamp(c, 0.0, 1.0), 1.0);
 }`;
@@ -162,7 +183,7 @@ export class LookRenderer {
     this.previousTexture = this.makeTexture(gl.TEXTURE_2D);
     this.uniforms = Object.fromEntries(["picture", "lut", "grain", "vignette", "leak", "glow", "vhs", "seconds", "frameNumber", "size",
                                         "overlayPicture", "overlayStrength", "overlayMode", "halation", "letterbox", "projector",
-                                        "clarity", "trails", "pulseZoom", "trailsReady", "previousFrame"]
+                                        "clarity", "trails", "tube", "tvframe", "pulseZoom", "trailsReady", "previousFrame"]
       .map(name => [name, gl.getUniformLocation(this.program, name)]));
     gl.uniform1i(this.uniforms.picture, 0);
     gl.uniform1i(this.uniforms.lut, 1);
@@ -247,7 +268,7 @@ export class LookRenderer {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.pictureTexture);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
-    for (const name of ["grain", "vignette", "leak", "glow", "vhs", "halation", "letterbox", "projector", "clarity", "trails"]) {
+    for (const name of ["grain", "vignette", "leak", "glow", "vhs", "halation", "letterbox", "projector", "clarity", "trails", "tube", "tvframe"]) {
       gl.uniform1f(this.uniforms[name], effects[name] || 0);
     }
     gl.uniform1f(this.uniforms.pulseZoom, this.pulseZoomAt(seconds, effects.pulse || 0));

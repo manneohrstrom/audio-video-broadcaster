@@ -49,12 +49,6 @@ export function describeScreen({ mbps, silent, hidden, lost_percent: lost, sent_
   return { tone: "good", text: speed(mbps) + (shown == null ? "" : ` · ${Math.round(shown)} fps`), mbps };
 }
 
-/** Screens by name; the second Mac is "Mac 2". */
-export function nameScreens(screens) {
-  const count = {};
-  return screens.map(({ device }) => { count[device] = (count[device] || 0) + 1; return count[device] > 1 ? `${device} ${count[device]}` : device; });
-}
-
 /** How full each part of the network is: [{ label, mbps, of, share, note, tone, says }]. The Wi-Fi's
  *  real limits aren't known, so those two are measured against the most they have carried well. */
 export function gauges(traffic) {

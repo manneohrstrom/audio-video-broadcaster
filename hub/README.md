@@ -48,7 +48,7 @@ The routes are all in `hubd/hubd.py`. None need a login. A request is answered o
 | `POST /api/rec`, `POST /api/stop` | Start and stop a synced take |
 | `POST /api/live`, `POST /api/live/record-too` | Live mode on or off (`{"on": true}`); whether the next live session is saved too |
 | `/api/show`, `/api/show/screen`, `/api/live/watch/<camera>` | The show: its feeds, screens and buttons, a screen reporting in, a camera's picture for a screen |
-| `POST /api/playlist` | The takes that play on the screens: `{"add": take}`, `{"remove": take}`, `{"order": [takes]}`, `{"take", "sound"}`, `{"quality": "full" or "light"}`, `{"play": take or true}`, `{"stop": true}` |
+| `POST /api/playlist` | The edits that play on the screens: `{"add": item}`, `{"remove": item}`, `{"order": [items]}`, `{"quality": "full" or "light"}`, `{"play": item or true}`, `{"stop": true}`. An item is `<take>/<song>/latest` or `<take>/<song>/<checkpoint>`, with `/story` for the story's in and out points |
 | `GET /api/snap/camN.jpg` | A still from a camera, with its settings |
 | `POST /api/camera/camN/settings` | Change a camera's focus, gain or colour gains |
 | `POST /api/picture` | The Pis' picture: the same gain and colour gains (`{"gain", "awb_gains": [red, blue]}`) for every Pi; idle or LIVE only |

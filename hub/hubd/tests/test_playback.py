@@ -1,4 +1,4 @@
-"""Playing a take on the screens (playback.py) and one camera's file into the live server (playback_feed.py)."""
+"""Playing an edit on the screens (playback.py) and one camera's file into the live server (playback_feed.py)."""
 import array
 import math
 import os
@@ -26,6 +26,13 @@ S = 1_000_000_000
 RECORDED = {"cam1": (10.0, 110.03), "cam2": (10.03, 112.5), "phone-aaaa": (6.63, 113.0), "phone-bbbb": (40.0, 70.0)}
 TIMES = {camera: [int(first * S), int(first * S), int((last - playback.FRAME_S) * S)]
          for camera, (first, last) in RECORDED.items()}
+
+
+def part(take=TAKE, in_s=None, out_s=None, audio_s=(0, 200), **more):
+    """What editor_projects.part gives, with the times in seconds."""
+    at = [None if s is None else int(s * S) for s in (*audio_s, in_s, out_s)]
+    return dict({"item": take + "/track-1/latest", "take": take, "audio": "mix.mp3"},
+                **dict(zip(("audio_start_ns", "audio_end_ns", "in_ns", "out_ns"), at)), **more)
 
 
 class FakeRelay:
@@ -62,7 +69,10 @@ class PlaybackTest(unittest.TestCase):
         self.playback = playback.Playback(
             self.relay, lambda take: self.folder, self.light, self.read_times, lambda: self.mounted,
             lambda: self.mounted, self.lease, started=self.started, clock=lambda: self.now,
-            first_keyframe=lambda path, begin_s: math.ceil(begin_s))
+            keyframes=lambda path, at_s: self.keyframes(path, at_s))
+
+    def keyframes(self, path, at_s):
+        return [math.ceil(at_s) + more for more in range(4)]
 
     def read_times(self, take):
         if not self.mounted:
@@ -75,8 +85,8 @@ class PlaybackTest(unittest.TestCase):
     def started(self):
         self.changes += 1
 
-    def play(self, take=TAKE, quality="full"):
-        self.playback.play(self.playback.prepare(take, quality))
+    def play(self, take=TAKE, quality="full", **points):
+        self.playback.play(self.playback.prepare(part(take, **points), quality))
         return self.playback.status()
 
     def on_air(self):
@@ -96,7 +106,7 @@ class PlaybackTest(unittest.TestCase):
         self.assertEqual(self.on_air(), together)                              # the screens connect
         self.now += playback.LEAD_IN_S - playback.DARK_S + 40
         self.assertEqual(self.on_air(), together + ["phone-bbbb"])
-        self.assertEqual(self.playback.status(), {"take": TAKE, "quality": "full", "length_s": 100.0, "position_s": 40.0,
+        self.assertEqual(self.playback.status(), {"item": TAKE + "/track-1/latest", "take": TAKE, "quality": "full", "length_s": 100.0, "position_s": 40.0,
                                                   "cameras": 4})
         self.now += 20
         self.assertEqual(self.on_air(), together)                              # it had left the take
@@ -121,6 +131,30 @@ class PlaybackTest(unittest.TestCase):
         self.assertEqual(self.playback.received("cam1"), 7)
         with self.assertRaises(ValueError):
             self.playback.watch("cam9", b"an offer")
+
+    def test_from_the_in_point_to_the_out_point(self):
+        """The Pis have their keyframes together every 2 s, 1.2 s before the in point; the phone has its own."""
+        def keyframes(path, at_s):
+            first, every = (0.3, 1) if "phone" in path else (0, 2)
+            return [at for at in (first + every * n for n in range(99)) if at_s - 2.2 <= at <= at_s + 4]
+        self.keyframes = keyframes
+        times = dict(TIMES, cam2=[int(10.0 * S), int(10.03 * S), TIMES["cam2"][2]])
+        with mock.patch.object(self, "read_times", lambda take: times):
+            self.playback.read_times = self.read_times
+            status = self.play(in_s=31.2, out_s=39.5)
+        playing = self.playback.now_playing
+        self.assertEqual((playing["begin_ns"], round(playing["silent_s"], 3), status["length_s"]), (30 * S, 1.2, 9.5))
+        self.assertEqual({camera: file["from_s"] for camera, file in playing["files"].items()},
+                         {"cam1": 20, "cam2": 20, "phone-aaaa": 23.3})        # the phone that joined later isn't in it
+        self.now += playback.LEAD_IN_S + 9.5 * 4 + 1
+        self.assertEqual(self.on_air(), ["cam1", "cam2", "phone-aaaa"])
+
+    def test_in_and_out_points_without_video(self):
+        for points in ({"in_s": 150, "out_s": 190}, {"audio_s": (300, 400)}, {"in_s": 40, "out_s": 60, "audio_s": (0, 40.5)}):
+            with self.assertRaises(playback.PlaybackError):
+                self.play(**points)
+        self.assertEqual(self.play(out_s=60)["length_s"], 50.0)                # from when all were recording
+        self.assertEqual(self.play(OTHER, audio_s=(20, 50))["length_s"], 30.0)
 
     def test_a_stream_goes_on_from_round_to_round_and_stop_ends_it(self):
         self.play()
@@ -166,30 +200,27 @@ class FakeSound:
     def __init__(self):
         self.made, self.kept = [], None
 
-    def choices(self, take):
-        return [{"id": "track-1", "name": "Track 1"}, {"id": "mic", "name": "hub mic"}]
+    def make(self, prepared):
+        self.made.append(prepared["item"])
 
-    def make(self, prepared, wanted=None):
-        self.made.append((prepared["take"], wanted))
-
-    def keep(self, takes):
-        self.kept = takes
+    def keep(self, items):
+        self.kept = list(items)
 
 
 class FakePlayback:
-    """Takes of 100 s that start at once."""
+    """Everything lasts 100 s and starts at once."""
 
     def __init__(self, clock):
         self.clock, self.now_playing, self.broken, self.played = clock, None, set(), []
 
-    def prepare(self, take, quality):
-        if take in self.broken:
+    def prepare(self, wanted, quality):
+        if wanted["item"] in self.broken:
             raise playback.PlaybackError("this take isn't on the drive")
-        return {"take": take, "quality": quality}
+        return {"item": wanted["item"], "part": wanted, "quality": quality}
 
     def play(self, prepared):
         self.now_playing = dict(prepared, since=self.clock())
-        self.played.append(prepared["take"])
+        self.played.append(prepared["item"])
 
     def stop(self):
         self.now_playing = None
@@ -198,13 +229,17 @@ class FakePlayback:
         return self.now_playing and int((self.clock() - self.now_playing["since"]) // 100)
 
     def status(self):
-        return self.now_playing and {"take": self.now_playing["take"], "length_s": 100,
+        return self.now_playing and {"item": self.now_playing["item"], "length_s": 100,
                                      "position_s": (self.clock() - self.now_playing["since"]) % 100}
+
+
+# Two of the same take: an edit as it is now, and the story of a checkpoint
+ONE, TWO, THREE = TAKE + "/track-1/latest", TAKE + "/track-1/20261231-101500-2/story", OTHER + "/track-1/20261231-101500"
 
 
 class PlaylistTest(unittest.TestCase):
     def setUp(self):
-        self.now, self.free = 0.0, True
+        self.now, self.free, self.gone = 0.0, True, set()
         folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, folder)
         self.path = os.path.join(folder, "playlist.json")
@@ -212,86 +247,104 @@ class PlaylistTest(unittest.TestCase):
         self.list = self.new()
 
     def new(self):
-        return playlist.Playlist(self.path, self.playback, self.sound, allowed=lambda: self.free, spawn=lambda work: work())
+        return playlist.Playlist(self.path, self.playback, self.sound, self.part_of, allowed=lambda: self.free, spawn=lambda work: work())
+
+    def part_of(self, item):
+        if item in self.gone:
+            raise ValueError("that checkpoint isn't there any more")
+        return {"item": item}
 
     def go(self, seconds):
         for _ in range(int(seconds / 0.25)):
             self.now += 0.25
             self.list.tick()
 
-    def add(self, *takes):
-        for take in takes:
-            self.list.change({"add": take})
+    def add(self, *items):
+        for item in items:
+            self.list.change({"add": item})
 
     def test_the_list_is_kept_and_put_in_order(self):
-        self.add(TAKE, OTHER, OTHER, THIRD)
-        self.list.change({"order": [THIRD, TAKE]})                             # sent before the page knew of OTHER
-        self.list.change({"take": TAKE, "sound": "mic"})
+        self.add(ONE, TWO, TWO, THREE)
+        self.list.change({"order": [THREE, ONE]})                             # sent before the page knew of TWO
         self.list.change({"quality": "light"})
-        self.assertEqual(self.list.takes(), [THIRD, TAKE, OTHER])
+        self.assertEqual(self.list.items, [THREE, ONE, TWO])
         again = self.new()
-        self.assertEqual((again.takes(), again.quality, again.sound_of(TAKE)), ([THIRD, TAKE, OTHER], "light", "mic"))
+        self.assertEqual((again.items, again.quality), ([THREE, ONE, TWO], "light"))
         self.assertIsNone(self.playback.status())                              # adding doesn't start anything
-        for bad in ({"add": "../x"}, {"order": [TAKE, TAKE]}, {"take": TAKE, "sound": "x"}, {"play": "20260101-000000"},
+        for bad in ({"add": TAKE}, {"add": TAKE + "/../latest"}, {"add": ONE + "/story"}, {"order": [ONE, ONE]}, {"play": THREE + "-2"},
                     {"quality": "best"}, {}):
             with self.assertRaises(ValueError):
                 self.list.change(bad)
 
     def test_one_take_after_another_round_and_round(self):
-        self.add(TAKE, OTHER)
+        self.add(ONE, TWO)
         self.list.change({"play": True})
         self.go(350)
-        self.assertEqual(self.playback.played, [TAKE, OTHER, TAKE, OTHER])
-        self.assertEqual(self.sound.made[1], (OTHER, None))                    # made before it was needed
+        self.assertEqual(self.playback.played, [ONE, TWO, ONE, TWO])
+        self.assertEqual(self.sound.made[1], TWO)                    # made before it was needed
 
     def test_one_alone_loops_by_itself_until_another_is_added(self):
-        self.add(TAKE)
+        self.add(ONE)
         self.list.change({"play": True})
         self.go(330)
-        self.assertEqual(self.playback.played, [TAKE])
-        self.add(OTHER)
+        self.assertEqual(self.playback.played, [ONE])
+        self.add(TWO)
         self.go(60)
-        self.assertEqual(self.playback.played, [TAKE])                         # to the end of this round
+        self.assertEqual(self.playback.played, [ONE])                         # to the end of this round
         self.go(15)
-        self.assertEqual(self.playback.played, [TAKE, OTHER])
+        self.assertEqual(self.playback.played, [ONE, TWO])
 
     def test_a_new_order_shortly_before_the_end(self):
-        self.add(TAKE, OTHER, THIRD)
+        self.add(ONE, TWO, THREE)
         self.list.change({"play": True})
         self.go(90)
-        self.list.change({"order": [TAKE, THIRD, OTHER]})
+        self.list.change({"order": [ONE, THREE, TWO]})
         self.go(20)
-        self.assertEqual(self.playback.played, [TAKE, THIRD])
+        self.assertEqual(self.playback.played, [ONE, THREE])
 
     def test_removing_the_one_that_plays(self):
-        self.add(TAKE, OTHER)
-        self.list.change({"play": TAKE})
-        self.list.change({"remove": TAKE})
-        self.assertEqual((self.playback.played, self.sound.kept), ([TAKE, OTHER], [OTHER]))
-        self.list.change({"remove": OTHER})
+        self.add(ONE, TWO)
+        self.list.change({"play": ONE})
+        self.list.change({"remove": ONE})
+        self.assertEqual((self.playback.played, self.sound.kept), ([ONE, TWO], [TWO]))
+        self.list.change({"remove": TWO})
         self.assertIsNone(self.playback.status())
 
     def test_a_take_that_cant_be_played_is_passed_over(self):
-        self.add(TAKE, OTHER, THIRD)
-        self.playback.broken = {OTHER}
+        self.add(ONE, TWO, THREE)
+        self.playback.broken = {TWO}
         self.list.change({"play": True})
         self.go(110)
-        self.assertEqual((self.playback.played, self.list.message["take"]), ([TAKE, THIRD], OTHER))
-        self.playback.broken = {TAKE, OTHER}
+        self.assertEqual((self.playback.played, self.list.message["item"]), ([ONE, THREE], TWO))
+        self.playback.broken = {ONE, TWO}
         self.go(200)
-        self.assertEqual(self.playback.played, [TAKE, THIRD])                  # none of the others: it goes round again
+        self.assertEqual(self.playback.played, [ONE, THREE])                  # none of the others: it goes round again
         self.playback.broken = set()
         self.go(100)
-        self.assertEqual(self.playback.played, [TAKE, THIRD, TAKE])
+        self.assertEqual(self.playback.played, [ONE, THREE, ONE])
+
+    def test_a_checkpoint_or_edit_that_is_deleted(self):
+        self.add(ONE, TWO, THREE)
+        self.list.change({"play": True})
+        self.gone = {TWO}
+        self.go(110)
+        self.assertEqual(self.playback.played, [ONE, THREE])
+        self.assertIn("isn't there any more", self.list.message["why"])
+        self.list.forget(TAKE, "track")                                        # another edit, whose name begins the same
+        self.assertEqual(self.list.items, [ONE, TWO, THREE])
+        self.list.forget(TAKE, "track-1")
+        self.assertEqual(self.list.items, [THREE])
+        self.list.forget(OTHER)
+        self.assertEqual((self.list.items, self.playback.status()), ([], None))
 
     def test_rec_and_live_come_first(self):
-        self.add(TAKE, OTHER)
+        self.add(ONE, TWO)
         self.list.change({"play": True})
         self.go(90)
         self.playback.stop()                                                   # REC
         self.free = False
         self.go(50)
-        self.assertEqual(self.playback.played, [TAKE])
+        self.assertEqual(self.playback.played, [ONE])
         with self.assertRaises(playback.PlaybackError):
             self.list.change({"play": True})
 
@@ -306,10 +359,11 @@ class OnTheHubTest(unittest.TestCase):
         self.rig = FakeRig(cfg["nodes"])
         self.hub = hubd.Hub(cfg, nodes=self.rig, sleep=lambda s: None, mic=WorkingMic())
         self.hub.relay = self.hub.playback.relay = FakeRelay()
-        self.hub.playback.first_keyframe = lambda path, begin_s: 0.0
+        self.hub.playback.keyframes = lambda path, at_s: [0.0]
         self.hub.playback.read_times = lambda take: TIMES
         self.hub.spawn = lambda work, *given: work(*given)
-        self.hub.playlist.add(TAKE)
+        self.hub.playlist.part_of = lambda item: part(item=item)
+        self.hub.playlist.add(ONE)
         self.hub.playlist.change({"quality": "light"})
         folder = os.path.join(cfg["state_dir"], "proxies", TAKE)
         os.makedirs(folder)
@@ -327,6 +381,8 @@ class OnTheHubTest(unittest.TestCase):
             self.assertEqual(self.hub.show.lead(), playback.LEAD_S["light"])
             self.assertEqual(self.hub.watch_live("cam1", b"an offer"), b"the answer")
             self.assertIn("it's playing on the screens: stop it first", self.hub.delete_blockers(TAKE))
+            with self.assertRaisesRegex(hubd.Refused, "playing on the screens"):
+                self.hub.request_delete_song(TAKE, "track-1")
             action()
             self.assertIsNone(self.hub.playback.status())
             with self.assertRaises(playback.PlaybackError):
@@ -352,10 +408,11 @@ class FeedTest(unittest.TestCase):
         shutil.rmtree(cls.folder)
 
     def test_where_its_loop_begins(self):
-        self.assertAlmostEqual(playback_feed.first_keyframe(self.file, 3.4), 4 + self.ODD, delta=0.01)
-        self.assertAlmostEqual(playback_feed.first_keyframe(self.file, 4.05), 4 + self.ODD, delta=0.01)       # to the frame is enough
-        self.assertAlmostEqual(playback_feed.first_keyframe(self.file, 0.0), self.ODD, delta=0.001)
-        self.assertIsNone(playback_feed.first_keyframe(__file__, 0.0))
+        for at_s, wanted in ((3.4, 4), (4.05, 4), (0.0, 0), (15.9, 16)):       # 4.05: to the frame is enough
+            listed = [int(at * S) for at in playback_feed.keyframes_around(self.file, at_s)]
+            self.assertAlmostEqual(playback.next_picture(listed, at_s * S) / S, wanted + self.ODD, delta=0.01)
+            self.assertLessEqual(listed[0], max(at_s - 1, 0.03) * S)       # and the ones shortly before it
+        self.assertEqual(playback_feed.keyframes_around(__file__, 0.0), [])
 
     def test_it_starts_at_the_next_keyframe(self):
         for since, wanted in ((-3, (4, 0)), (2.5, (7, 3)), (12 * 4 + 5.5, (10, 12 * 4 + 6)), (12 * 4 + 11.5, (4, 12 * 5))):
@@ -395,51 +452,46 @@ class SoundTest(unittest.TestCase):
         self.mix = os.path.join(self.root, "a 'mix'.wav")
         subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "aevalsrc='between(t,2,2.01)':d=6:s=44100",
                         self.mix], check=True)
-        self.start_ns, self.logged = 0, []
-        self.songs = [{"id": "track-1", "name": "Track 1", "versions": [{"complete": True}]},
-                      {"id": "track-2", "name": "Track 2", "versions": [{"complete": True, "source": "hub mic"}]}]
+        self.logged = []
         self.folder = os.path.join(self.root, "playback")
-        self.sound = playback_sound.Sound(self.folder, lambda take: self.songs, self.mix_of,
-                                          lambda take: os.path.join(self.root, "scratch"), self.logged.append)
+        self.sound = playback_sound.Sound(self.folder, self.logged.append)
 
-    def mix_of(self, take, song):
-        if song != "track-1":
-            raise ValueError("no audio")
-        return self.mix, self.start_ns
+    def make(self, item=ONE, begin_s=99.25, length_s=5.0, silent_s=0.0, audio=None):
+        self.sound.make({"item": item, "take": item[:15], "begin_ns": int(begin_s * S), "length_s": length_s, "silent_s": silent_s,
+                         "part": {"audio": audio or self.mix, "audio_start_ns": 100 * S}})
+        return self.sound.url(item)
 
-    def test_a_take_that_came_with_the_drive_has_no_sound(self):
-        def unknown(take):
-            raise ValueError("no such take")
-        self.sound.songs_of = unknown
-        self.assertEqual(self.sound.choices(OTHER), [])
-        self.sound.make({"take": OTHER, "begin_ns": 0, "length_s": 5.0})
-        self.assertIsNone(self.sound.url(OTHER))
-
-    def click(self, begin_s, length_s=5.0):
-        """The second of the take the click is at, None without one."""
-        self.sound.make({"take": TAKE, "begin_ns": int(begin_s * S), "length_s": length_s})
-        with open(self.sound.path(self.sound.url(TAKE).rsplit("/", 1)[1]), "rb") as f:
+    def click(self, begin_s, silent_s=0.0, length_s=5.0):
+        """The second of the round the click is at, None without one."""
+        with open(self.sound.path(self.make(ONE, begin_s, length_s, silent_s).rsplit("/", 1)[1]), "rb") as f:
             samples = array.array("h", f.read())
         self.assertEqual(len(samples), round(length_s * playback_sound.RATE) * 2)
         loud = next((number for number, value in enumerate(samples) if abs(value) > 8000), None)
         return loud if loud is None else loud / 2 / playback_sound.RATE
 
     def test_the_mix_is_where_it_is_in_the_edit(self):
-        self.start_ns = 100 * S
         self.assertAlmostEqual(self.click(99.25), 2.75, delta=0.002)
         self.assertAlmostEqual(self.click(101.5), 0.5, delta=0.002)
         self.assertIsNone(self.click(103))
-        self.assertEqual(len(os.listdir(self.folder)), 1)                      # one file for each take
-        self.sound.keep([OTHER])
-        self.assertEqual((os.listdir(self.folder), self.sound.url(TAKE)), ([], None))
 
-    def test_the_choices(self):
-        self.assertEqual(self.sound.choices(TAKE), [{"id": "track-1", "name": "Track 1"}])
-        os.makedirs(os.path.join(self.root, "scratch"))
-        open(os.path.join(self.root, "scratch", "scratch.wav"), "w").close()
-        self.assertEqual([choice["id"] for choice in self.sound.choices(TAKE)], ["track-1", "mic"])
-        self.sound.make({"take": TAKE, "begin_ns": 0, "length_s": 5.0}, "mic")
-        self.assertEqual((self.sound.url(TAKE), len(self.logged)), (None, 1))  # it can't be read: silence
+    def test_nothing_is_heard_before_the_in_point(self):
+        self.assertAlmostEqual(self.click(101, silent_s=0.9), 1.0, delta=0.002)
+        self.assertIsNone(self.click(101, silent_s=1.2))
+
+    def test_a_file_for_each_item_and_no_more(self):
+        first, story = self.make(ONE), self.make(TWO, begin_s=101)
+        self.assertEqual((self.make(ONE), len(os.listdir(self.folder))), (first, 2))
+        self.assertNotEqual(self.make(ONE, begin_s=100), first)                # the edit was changed
+        self.assertEqual((len(os.listdir(self.folder)), self.sound.url(TWO)), (2, story))
+        self.sound.keep([TWO])
+        self.assertEqual((os.listdir(self.folder), self.sound.url(ONE)), ([story.rsplit("/", 1)[1]], None))
+        self.sound.keep([THREE])
+        self.assertEqual(os.listdir(self.folder), [])
+
+    def test_sound_that_cant_be_read_is_silence(self):
+        self.assertIsNone(self.make(audio=__file__))
+        self.assertIsNone(self.make(audio=self.mix + ".gone"))
+        self.assertEqual(len(self.logged), 2)
         self.assertIsNone(self.sound.path("../songs.json"))
 
 

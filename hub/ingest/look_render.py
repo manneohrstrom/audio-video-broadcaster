@@ -43,7 +43,7 @@ import grade
 WIDTH, HEIGHT = 1920, 1080
 FPS = 30
 EFFECTS = ("grain", "vignette", "leak", "glow", "vhs", "halation", "letterbox", "projector", "clarity", "trails",
-           "colorpop", "pulse", "denoise")
+           "colorpop", "pulse", "denoise", "tube", "tvframe")
 
 
 TABLE_FILTER_PREFIX = "table:"     # a look's filter "table:<id>": the colour table <id>.cube (grade.TABLES_DIR)
@@ -129,6 +129,14 @@ def write_ppm(path, gray):
     return path
 
 
+def write_pgm(path, gray):
+    """The same as an 8-bit grey .pgm, for a mask that is used as the numbers it holds."""
+    with open(path, "wb") as f:
+        f.write(b"P5\n%d %d\n255\n" % (gray.shape[1], gray.shape[0]))
+        f.write((np.clip(gray, 0, 1) * 255 + 0.5).astype(np.uint8).tobytes())
+    return path
+
+
 def vignette_mask(strength):
     """The vignette as a factor per pixel, darker towards the corners."""
     uv_x, uv_y = shader_uv()
@@ -141,6 +149,32 @@ def scanline_mask(strength):
     rows_from_bottom = (HEIGHT - 1 - np.arange(HEIGHT)) + 0.5
     darker = (np.mod(rows_from_bottom / 3.0, 1.0) >= 0.5).astype(np.float32)
     return np.repeat((1.0 - strength * 0.35 * darker)[:, None], WIDTH, axis=1)
+
+
+def tube_mask(strength):
+    """The old TV's lines as a factor per pixel: 270 of them, soft, as in the shader."""
+    _, uv_y = shader_uv()
+    return 1.0 - 0.15 * strength * (1.0 + np.sin(uv_y * 270.0 * 6.283185))
+
+
+def tube_bar(strength, height):
+    """The dark bar rolling down an old TV, as an ffmpeg geq expression of Y and T: 255 where there is none."""
+    def smooth(edge0, edge1, x):
+        t = "clip((%s-%g)/%g,0,1)" % (x, edge0, edge1 - edge0)
+        return "(%s*%s*(3-2*%s))" % (t, t, t)
+    down = "(Y+0.5)/%d-T*0.15" % height
+    down = "(%s-floor(%s))" % (down, down)
+    return "255*(1-%.4f*%s*(1-%s))" % (0.18 * strength, smooth(0.0, 0.2, down), smooth(0.2, 0.45, down))
+
+
+def tv_frame_mask(strength):
+    """An old TV's glass as a factor per pixel: 4:3 at 1, rounded, black outside and darker towards the edge."""
+    uv_x, uv_y = shader_uv()
+    x, y = (uv_x - 0.5) * 3.5556, (uv_y - 0.5) * 2.0
+    half_width = 1.7778 - 0.4444 * strength
+    x, y = x * (1.0 + 0.04 * y * y), y * (1.0 + 0.04 * x * x / (half_width * half_width))
+    edge = np.hypot(np.maximum(np.abs(x) - half_width + 0.16, 0.0), np.maximum(np.abs(y) - 1.0 + 0.16, 0.0)) - 0.16
+    return (1.0 - 0.4 * smoothstep(-0.16, 0.0, edge)) * (1.0 - smoothstep(-0.012, 0.004, edge))
 
 
 def leak_expression(strength, channel_weight, width, height):
@@ -253,6 +287,13 @@ def effect_filter_graph(effects, work_dir, first_extra_input, overlays_dir="/var
         inputs.extend(["-i", path])
         return "[%d:v]" % (first_extra_input + count_inputs() - 1)
 
+    def multiplied_by(name, mask):
+        """The picture so far, darkened by a mask image."""
+        mask_in, layer, out = image_input(write_ppm(os.path.join(work_dir, name), mask)), label(), label()
+        chains.append("%sformat=gbrp%s" % (mask_in, layer))
+        chains.append("%s%sblend=all_mode=multiply%s" % (current, layer, out))
+        return out
+
     # On the decoded YUV picture: clarity, the beat pulse, the projector's weave.
     if effects.get("clarity"):
         a, b, blurred, out = label(), label(), label(), label()
@@ -289,6 +330,14 @@ def effect_filter_graph(effects, work_dir, first_extra_input, overlays_dir="/var
         shift = max(1, int(round(3 * effects["vhs"])))
         out = label()
         chains.append("%srgbashift=rh=%d:bh=%d%s" % (current, -shift, shift, out))
+        current = out
+    if effects.get("tube"):
+        # Blurred across the lines only, and mixed with itself 16 pixels to the right (the echo).
+        a, b, soft, echo, out = label(), label(), label(), label(), label()
+        chains.append("%ssplit%s%s" % (current, a, b))
+        chains.append("%sgblur=sigma=%.4f:sigmaV=0%s" % (a, 3.0 * effects["tube"], soft))
+        chains.append("%scrop=%d:%d:0:0,pad=%d:%d:16:0%s" % (b, WIDTH - 16, HEIGHT, WIDTH, HEIGHT, echo))
+        chains.append("%s%sblend=all_mode=normal:all_opacity=%.4f%s" % (echo, soft, 0.14 * effects["tube"], out))
         current = out
     if effects.get("halation"):
         # The brightest parts (smoothstep of brightness 0.6..1), blurred, tinted red-orange, screened.
@@ -339,6 +388,14 @@ def effect_filter_graph(effects, work_dir, first_extra_input, overlays_dir="/var
         chains.append("%sformat=gbrp%s" % (mask_in, mask))
         chains.append("%s%sblend=all_mode=multiply%s" % (current, mask, out))
         current = out
+    if effects.get("tube"):
+        current = multiplied_by("tube.ppm", tube_mask(effects["tube"]))
+        bar, out = label(), label()
+        level = tube_bar(effects["tube"], HEIGHT // 4)
+        chains.append("color=black:s=2x%d:r=%d,format=gbrp,geq=r='%s':g='%s':b='%s',scale=%d:%d,format=gbrp%s"
+                      % (HEIGHT // 4, FPS, level, level, level, WIDTH, HEIGHT, bar))
+        chains.append("%s%sblend=all_mode=multiply:shortest=1%s" % (current, bar, out))
+        current = out
     if effects.get("trails"):
         out = label()
         chains.append("%slagfun=decay=%.4f%s" % (current, 0.80 + 0.17 * effects["trails"], out))
@@ -354,7 +411,7 @@ def effect_filter_graph(effects, work_dir, first_extra_input, overlays_dir="/var
         current = out
     # Back to Rec. 709 YUV; grain on the brightness only (the shader
     # adds one value to r, g and b); the letterbox bars last, so they stay black.
-    noise = effects.get("grain", 0) * 0.16 + effects.get("vhs", 0) * 0.05
+    noise = effects.get("grain", 0) * 0.16 + effects.get("vhs", 0) * 0.05 + effects.get("tube", 0) * 0.08
     tail = "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p"
     if noise:
         tail += ",noise=c0s=%d:c0f=t+u" % max(1, int(round(noise * 255 / 2)))
@@ -363,5 +420,17 @@ def effect_filter_graph(effects, work_dir, first_extra_input, overlays_dir="/var
         if bar:
             tail += (",drawbox=x=0:y=0:w=iw:h=%d:color=black:t=fill,"
                      "drawbox=x=0:y=ih-%d:w=iw:h=%d:color=black:t=fill" % (bar, bar, bar))
+    if effects.get("tvframe"):
+        # After the noise, so that it stays black around the glass. On YUV, where black is 16, 128,
+        # 128: the mask is made into a picture with itself in all three planes.
+        out, y, u, v, half_u, half_v, mask = (label() for _ in range(7))
+        chains.append("%s%s%s" % (current, tail, out))
+        mask_in = image_input(write_pgm(os.path.join(work_dir, "tvframe.pgm"), tv_frame_mask(effects["tvframe"])))
+        chains.append("%sformat=gray,split=3%s%s%s" % (mask_in, y, u, v))
+        for whole, half in ((u, half_u), (v, half_v)):
+            chains.append("%sscale=%d:%d%s" % (whole, WIDTH // 2, HEIGHT // 2, half))
+        chains.append("%s%s%smergeplanes=0x001020:yuv420p%s" % (y, half_u, half_v, mask))
+        current = out + mask
+        tail = "lut2=c0='16+(x-16)*y/255':c1='128+(x-128)*y/255':c2='128+(x-128)*y/255'"
     chains.append("%s%s[video]" % (current, tail))
     return inputs, ";".join(chains)

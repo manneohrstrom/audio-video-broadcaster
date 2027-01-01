@@ -44,13 +44,15 @@ class ShowTest(unittest.TestCase):
     def test_sound_goes_to_the_screens_of_the_feeds_that_have_it(self):
         self.playing = {"url": "/media-playback/x.pcm", "zero_at": 1.0, "length_s": 100}
         self.show.sound = lambda: self.playing
-        self.show.wait(None, "a", 0, feed=1, device="Mac", sound_ms=120)
+        self.show.wait(None, "a", 0, feed=1, device="Mac")
+        self.show.change({"screen": "a", "sound_ms": 120})
         self.show.wait(None, "b", 0, feed=2, device="LG TV")
         self.show.change({"feed": 2, "sound": True})
         self.assertIsNone(self.show.screen_state("a")["sound"])
         self.assertEqual(self.show.screen_state("b")["sound"], self.playing)
         self.show.change({"screen": "b", "sound_ms": -80})
-        self.assertEqual([(s["id"], s["feed"], s["sound_ms"]) for s in self.show.state()["screens"]], [("a", 1, 120), ("b", 2, -80)])
+        self.assertEqual([(s["id"], s["feed"], s["sound_ms"]) for s in self.show.state()["screens"]],
+                         [("a", 1, 120), ("b", 2, -80)])
         with self.assertRaises(ValueError):
             self.show.change({"screen": "b", "sound_ms": 5000})
         self.assertTrue(self.new().feeds[1].settings["sound"])
@@ -110,19 +112,6 @@ class ShowTest(unittest.TestCase):
         self.assertEqual([c for _, c in self.go(100)], ["cam1", "cam3"])       # and it stays
         with self.assertRaises(ValueError):
             self.change({"camera": "phone-aaaa"})                         # not on air
-
-    def test_black_doesnt_cancel_a_camera_picked_by_hand(self):
-        self.go(1)
-        self.change({"camera": "cam2"})
-        self.change({"black": True})
-        self.go(2)
-        self.assertEqual(self.first.program, "cam2")
-
-    def test_auto_cut_waits_while_black(self):
-        self.go(1)
-        self.assertIsNone(self.change({"black": True})["next"])
-        self.assertEqual(len(self.go(60)), 1)
-        self.assertIsNotNone(self.change({"black": False})["next"])
 
     def test_left_out_cameras_are_only_shown_by_hand(self):
         self.change({"left_out": ["cam2"], "shortest": 2, "longest": 3})
@@ -205,12 +194,10 @@ class ShowTest(unittest.TestCase):
 
     def test_live_ends(self):
         self.go(1)
-        self.change({"black": True})
         self.on_air = {camera: False for camera in self.on_air}
         self.go(6)
         state = self.state()
-        self.assertEqual((state["program"], state["next"], state["cameras"], state["black"], state["live"]),
-                         (None, None, [], False, False))
+        self.assertEqual((state["program"], state["next"], state["cameras"], state["live"]), (None, None, [], False))
 
     def test_a_take_ends_whose_phone_isnt_here_any_more(self):
         self.on_air = {"cam1": True, "phone-bbbb": True}
@@ -238,19 +225,56 @@ class ShowTest(unittest.TestCase):
         heard = []
         waiting = threading.Thread(target=lambda: heard.append(self.show.wait(version, "screen-a", timeout=5)))
         waiting.start()
-        self.change({"black": True})
+        self.show.change({"screen": "screen-a", "feed": 2})
         waiting.join(2)
-        self.assertTrue(heard and heard[0]["black"])
+        self.assertEqual(heard and heard[0]["feed"], 2)
         self.go(1)
-        self.assertEqual(self.state()["screens"], [{"id": "screen-a", "feed": 1, "device": "Mac", "sound_ms": 0}])
+        here = {"id": "screen-a", "open": True, "name": "", "label": "Mac", "device": "Mac", "feed": 2, "sound_ms": 0}
+        self.assertEqual(self.state()["screens"], [here])
+        version = self.state()["version"]
         self.go(show.SCREEN_SEEN_S + 1)
-        self.assertEqual(self.state()["screens"], [])
+        self.assertEqual(self.state()["screens"], [dict(here, open=False)])
+        self.assertNotEqual(self.state()["version"], version)                  # the show view hears that it closed
+        self.assertEqual(self.show.feeds[1].screens(), [])                     # no turn for one that isn't there
+
+    def test_a_screen_keeps_its_name_feed_and_delay_while_its_away(self):
+        for screen in ("a", "b"):
+            self.show.wait(None, screen, timeout=0, device="Mac")
+        self.show.change({"screen": "b", "feed": 3, "name": "Kitchen", "sound_ms": 90})
+        self.now += 86400
+        for again in (self.show, self.new()):                                  # also when hubd was restarted
+            self.assertEqual([(s["id"], s["label"], s["name"], s["open"]) for s in again.state()["screens"]],
+                             [("a", "Mac", "", False), ("b", "Mac 2", "Kitchen", False)])
+            self.assertEqual(again.wait(None, "b", timeout=0, device="Mac", feed=5)["feed"], 3)
+            self.assertEqual(again.state()["screens"][1]["sound_ms"], 90)
+            self.assertEqual(again.screen_names(), {"a": "Mac", "b": "Kitchen"})
+        with self.assertRaises(ValueError):
+            self.show.change({"screen": "b", "forget": True})                  # it's open
+        self.show.change({"screen": "a", "forget": True})
+        self.assertEqual([s["id"] for s in self.new().state()["screens"]], ["b"])
+        for bad in ({"feed": 6}, {"feed": True}, {"name": 3}, {"name": "x" * 33}, {"seen": 1}, {"look": {}}):
+            with self.assertRaises(ValueError):
+                self.show.change(dict(bad, screen="b"))
+
+    def test_only_so_many_screens_are_remembered_and_an_odd_device_does_no_harm(self):
+        for number in range(show.SCREENS_KEPT + 5):
+            self.now += 20
+            self.show.wait(None, "screen-%d" % number, timeout=0, device="Mac\n" if number % 2 else "x" * 60)
+        known = self.new().screens
+        self.assertEqual(len(known), show.SCREENS_KEPT)
+        self.assertNotIn("screen-0", known)
+
+    def test_feeds_have_names_and_their_own_dissolve(self):
+        self.show.change({"feed": 2, "name": "Garden", "dissolve": True})
+        self.assertEqual([self.show.wait(None, str(n), timeout=0, feed=n)["dissolve"] for n in (0, 1, 2)],
+                         [False, False, True])
+        self.assertEqual([one.label() for one in self.new().feeds][:3], ["feed 1", "Garden", "feed 3"])
 
     def test_screens_take_turns(self):
         self.change({"shortest": 5, "longest": 9})
         self.go(1)
-        delays = [self.show.wait(None, "screen-%d" % i, timeout=0)["delay"] for i in range(3)]
-        delays = [self.show.wait(None, "screen-%d" % i, timeout=0)["delay"] for i in range(3)]
+        delays = [self.show.wait(None, "screen-%d" % i, timeout=0, feed=1)["delay"] for i in range(3)]
+        delays = [self.show.wait(None, "screen-%d" % i, timeout=0, feed=1)["delay"] for i in range(3)]
         self.assertEqual(delays, [0, feed.TURN_S, 2 * feed.TURN_S])
         self.assertNotIn("delay", self.show.wait(None, timeout=0))          # the control page has no turn
         planned = self.state()["next"]
@@ -280,16 +304,36 @@ class ShowTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.show.change(bad)
 
+    def test_each_feed_has_its_own_look(self):
+        look = {"filter": "tube-tv", "strength": 1, "effects": {"tube": 0.7, "tvframe": 1}}
+        self.show.change({"feed": 2, "look": look})
+        looks = [self.show.wait(None, "screen-%d" % number, timeout=0, feed=number)["look"] for number in (0, 1, 2)]
+        plain = feed.SETTINGS["look"]
+        self.assertEqual(looks, [plain, plain, look])
+        self.assertEqual([one.settings["look"] for one in self.new().feeds], [plain, look, plain, plain, plain])
+
+    def test_a_new_screen_is_on_no_feed(self):
+        self.go(3)
+        shown = self.show.wait(None, "tv", timeout=0, feed=0)
+        self.assertEqual((shown["feed"], shown["program"], shown["next"], shown["sound"]), (0, None, None, None))
+        self.show.change({"screen": "tv", "feed": 1})
+        self.assertEqual(self.show.wait(None, "tv", timeout=0)["program"], self.first.program)
+        self.show.change({"screen": "tv", "feed": 0})
+        self.assertIsNone(self.show.wait(None, "tv", timeout=0)["program"])
+        self.assertEqual(self.first.screens(), [])
+        with self.assertRaises(ValueError):
+            self.show.change({"feed": 0, "auto": True})
+
     def test_a_screen_follows_the_feed_it_is_put_on(self):
         self.go(1)
         self.show.change({"feed": 2, "camera": "cam3"})
         self.go(2)
-        self.assertEqual(self.show.wait(None, "tv", timeout=0)["program"], self.first.program)
+        self.assertEqual(self.show.wait(None, "tv", timeout=0, feed=1)["program"], self.first.program)
         self.show.change({"screen": "tv", "feed": 2})
-        shown = self.show.wait(None, "tv", timeout=0)
+        shown = self.show.wait(None, "tv", timeout=0, feed=1)
         self.assertEqual((shown["feed"], shown["program"], shown["delay"]), (2, "cam3", 0))
-        self.assertEqual(self.new().wait(None, "tv", timeout=0, feed=2)["feed"], 2)     # hubd restarted: the screen says so
-        self.assertEqual(self.show.wait(None, "odd", timeout=0, feed=9)["feed"], 1)
+        self.assertEqual(self.new().wait(None, "tv", timeout=0)["feed"], 2)             # also after a restart of hubd
+        self.assertEqual(self.show.wait(None, "odd", timeout=0, feed=9)["feed"], 0)
         with self.assertRaises(ValueError):
             self.show.change({"screen": "gone", "feed": 2})
 
@@ -338,7 +382,8 @@ class ShowTest(unittest.TestCase):
             json.dump({"auto": True, "black": False, "dissolve": True, "shortest": 11, "longest": 12, "left_out": ["cam2"],
                        "look": {"filter": "punch", "strength": 1, "effects": {}}}, f)
         state = self.new().state()
-        self.assertEqual((state["dissolve"], state["look"]["filter"]), (True, "punch"))
+        self.assertEqual({one["dissolve"] for one in state["feeds"]}, {True})
+        self.assertEqual({one["look"]["filter"] for one in state["feeds"]}, {"punch"})       # they shared it until then
         self.assertEqual([one["shortest"] for one in state["feeds"]], [11, 8, 8, 8, 8])
         self.assertEqual(state["feeds"][0]["left_out"], ["cam2"])
 
@@ -430,8 +475,8 @@ class RelayTest(unittest.TestCase):
         self.assertEqual(ask("/api/live/watch/cam1", b"off air")[0], 502)
         self.assertIn("cam1", hub.show.failed_at)
         self.assertEqual(ask("/api/live/watch/cam99", b"an offer")[0], 400)
-        self.assertEqual(json.loads(ask("/api/show", b'{"black": true}')[1])["black"], True)
-        self.assertEqual(json.loads(ask("/api/show?after=&screen=a")[1])["black"], True)
+        self.assertEqual(json.loads(ask("/api/show", b'{"dissolve": true}')[1])["feeds"][0]["dissolve"], True)
+        self.assertEqual(json.loads(ask("/api/show?after=&screen=a&feed=1")[1])["dissolve"], True)
         self.assertEqual(ask("/api/show", b'{"camera": "cam9"}')[0], 400)
         self.assertIn(b"cam1.local", ask("/api/show/still/cam1.jpg")[1])
         self.assertEqual(ask("/api/show/still/phone-zzzz.jpg")[0], 404)

@@ -5,7 +5,7 @@ html, body { height: 100%; margin: 0; background: #000; overflow: hidden; cursor
 #videos video.on { visibility: visible; }
 #videos video.front { z-index: 1; }
 #picture { z-index: 1; }
-/* The logo on a black screen: before and after LIVE, and when the show is faded to black.
+/* The logo on a black screen: before and after LIVE, and on no feed.
    The file is white; the opacity makes it a dark grey (user). */
 #logo { position: fixed; z-index: 1; top: 50%; left: 50%; width: 16.8%; transform: translate(-50%, -50%); opacity: 0; transition: opacity 0.4s; }
 .dark #logo { opacity: 0.4; transition: opacity 1.2s; }

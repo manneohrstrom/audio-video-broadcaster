@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { PIECE_S, median, pieceAt, placePiece } from "../../static/show/js/sound-plan.js";
 import { HubClock } from "../../static/show/js/hub-clock.js";
-import { rememberSoundMs, rememberedSoundMs } from "../../static/show/js/screen-feed.js";
 
 const sound = { zero_at: 1000, length_s: 10 };
 
@@ -42,11 +41,4 @@ test("clocks: both ways, and a wild reading doesn't count", () => {
   clock.heard(100, 10);
   assert.equal(clock.here(clock.time(12)), 12);
   assert.equal(median([1, 1.01, 9, 0.99, 1]), 1);
-});
-
-test("a computer remembers how much later its sound is", () => {
-  const computer = { kept: null, getItem() { return this.kept; }, setItem(_, value) { this.kept = value; } };
-  assert.equal(rememberedSoundMs(computer), 0);
-  rememberSoundMs(-120, computer);
-  assert.equal(rememberedSoundMs(computer), -120);
 });

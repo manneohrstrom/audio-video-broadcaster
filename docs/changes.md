@@ -6,6 +6,19 @@ What changed and why, newest first. The rig has no version numbers of its own, o
 
 The detailed session log up to 2026-12-31, and the plans and test reports from building the rig, were folded into these pages. They're still in git: `git show 044751d:docs/progress.md`, and `git ls-tree 044751d docs/` for the rest.
 
+## January 2027
+
+### 2027-01-01
+- **The playlist holds edits, not takes.** The projector key is in the edit's table, on every row with an edit: the latest changes, a video, a story or a checkpoint. So what plays has the edit's in and out points and its own audio, and the list no longer asks which edit's sound to use. Its cuts and look aren't used: the show has its own. A take without an edit can't be played.
+- **Up to 2 s of silent picture comes before the in point** in full quality, because a recording can only be joined at a keyframe. The sound starts exactly at the in point.
+- **The playlist is greyed and disabled during LIVE,** and while a take is recorded.
+- **The show view is built around the feeds.** Each is a box with a name you can change, switches for the auto-cut and the sound, a cog for its settings, and its own screens listed in it, to add, move and take off. Before, the screens and the settings were in panels of their own. Cut or dissolve is now set per feed.
+- **The hub remembers screens:** name, feed and sound delay, also while they're closed. One it has never seen is on no feed and shows the logo.
+- **The black button is gone.** To blank a screen, take it off its feed. Not yet tried on a TV or a TV stick.
+- **Each feed has its own look.** It was one for all; every feed starts with that one, and a link puts one feed's look on all. Screens draw the look themselves, so it costs the hub and the network nothing.
+- **An old black and white TV:** two filters, Tube TV (cool) and Kinescope (hard and a little warm), and two effects that go with any filter: TV tube (scan lines, softness, an echo, a rolling bar, noise) and TV frame (4:3 with rounded glass). In the show, the editor and the finished video. The two effects add about 3 s of rendering per second of video on the hub, half of what the light leak does. Not yet tried on a TV stick.
+- Played from the hub on a muted test screen: a 19 s checkpoint looped and then went on to another edit by itself. Not yet heard on real speakers.
+
 ## December 2026
 
 ### 2026-12-31

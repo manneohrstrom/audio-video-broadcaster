@@ -1,15 +1,14 @@
 // The show view's copy of the show, and its choices on their way to the hub. A choice shows
 // at once; the hub's answer then confirms it.
 //
-// The view works on one feed at a time, `feed`; `state` has that feed's settings and camera beside
-// what all feeds share.
+// The camera buttons work on one feed at a time, `feed`; `state` has that feed's settings and camera
+// beside the cameras and screens.
 import { followShow } from "/show/js/follow-show.js";
 import { loadLooks } from "/show/js/looks.js";
 import { withChoice } from "./with-choice.js";
 
 const STILLS_EVERY_MS = 4000;
 const FEED_KEY = "show-view-feed";     // the feed last worked on, in this browser
-const SHARED = ["black", "dissolve", "look"];
 
 export class ShowStore {
   constructor() {
@@ -24,7 +23,7 @@ export class ShowStore {
     this.listeners = new Set();
   }
 
-  /** What the view shows: the chosen feed, and what all feeds share. */
+  /** The chosen feed, with the cameras and screens. */
   get state() { return this.hub && { ...this.hub, ...this.hub.feeds[this.feed - 1] }; }
 
   chooseFeed(feed) {
@@ -66,14 +65,11 @@ export class ShowStore {
     this.notify();
   }
 
-  /** A choice for all feeds (black, dissolve, look) or for the one the view works on. */
-  change(choice) {
-    const shared = Object.keys(choice).every(key => SHARED.includes(key));
-    this.queue({ ...choice, ...(shared ? {} : { feed: this.feed }) });
-  }
+  /** A choice for a feed, usually the one the view works on. */
+  change(choice, feed = this.feed) { this.queue({ ...choice, feed }); }
 
-  putScreen(screen, feed) { this.queue({ screen, feed }); }
-  setSoundDelay(screen, ms) { this.queue({ screen, sound_ms: ms }); }
+  /** A choice for a screen: its feed (0: none), name, sound_ms, or forget. */
+  changeScreen(screen, choice) { this.queue({ screen, ...choice }); }
 
   queue(choice) {
     this.problem = "";
@@ -103,8 +99,17 @@ export class ShowStore {
   }
 
   pick(camera) { this.change({ camera }); }
-  toggle(setting) { this.change({ [setting]: !this.state[setting] }); }
+  toggle(setting, feed = this.feed) { this.change({ [setting]: !this.hub.feeds[feed - 1][setting] }, feed); }
   setLook(changes) { this.change({ look: { ...this.state.look, ...changes } }); }
+
+  /** Does any other feed have another look than this one? */
+  get looksDiffer() { return this.hub.feeds.some(feed => JSON.stringify(feed.look) !== JSON.stringify(this.state.look)); }
+
+  /** This feed's look on all of them. */
+  lookOnAllFeeds() {
+    const { look } = this.state;
+    for (const { number } of this.hub.feeds) if (number !== this.feed) this.queue({ feed: number, look });
+  }
 
   toggleTakesPart(id) {
     const leftOut = this.state.left_out;
@@ -122,14 +127,13 @@ export class ShowStore {
     return next ? Math.max(0, next.at - this.show.clock.time(performance.now() / 1000)) : null;
   }
 
-  /** 1-9: cameras, A: auto-cut, B: black. True when it was one of ours. */
+  /** 1-9: cameras, A: auto-cut. True when it was one of ours. */
   key({ key, metaKey, ctrlKey, altKey, repeat }) {
     if (metaKey || ctrlKey || altKey || repeat || !this.state) return false;
     if (/^[1-9]$/.test(key)) {
       const camera = this.state.cameras[Number(key) - 1];
       if (camera) this.pick(camera.id);
     } else if (key.toLowerCase() === "a") this.toggle("auto");
-    else if (key.toLowerCase() === "b") this.toggle("black");
     else return false;
     return true;
   }

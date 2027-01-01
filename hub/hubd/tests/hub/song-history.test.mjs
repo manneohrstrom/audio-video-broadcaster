@@ -1,6 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { firstRows, historyRows } from "../../static/hub/js/song-history.js";
+import { registerHooks } from "node:module";
+
+// The browser finds these through the page's import map (static/hub/index.html).
+const VENDORED = { preact: "preact.module.js", "preact/hooks": "hooks.module.js", htm: "htm.module.js" };
+const shared = new URL("../../static/shared/", import.meta.url);
+registerHooks({ resolve: (name, context, next) => next(VENDORED[name] ? new URL("vendor/" + VENDORED[name], shared).href
+  : name.startsWith("shared/") ? new URL("js/" + name.slice("shared/".length), shared).href : name, context) });
+const { describeItem, firstRows, historyRows, playlistItem } = await import("../../static/hub/js/song-history.js");
 
 const checkpoint = (id, at, kind = "manual", name = null) => ({ id, at, kind, name });
 const song = {
@@ -46,4 +53,20 @@ test("what is being made always shows, also past the first rows", () => {
   assert.deepEqual(firstRows(rows, 2).map(short), ["render@800", "video@700", "render@1"]);
   assert.equal(new Set(rows.map(row => row.key)).size, rows.length);
   assert.deepEqual(historyRows({ id: "x", name: "X", versions: [] }), []);
+});
+
+test("the projector key's rows, and what the playlist calls them", () => {
+  const points = { start_s: 14, end_s: 214, story_s: [20, 50] };
+  const edit = { ...song, checkpoints: song.checkpoints.map(one => ({ ...one, ...points })) };
+  // the story was made from a checkpoint that was there already
+  edit.videos = edit.videos.map(video => (video.format === "story" ? { ...video, name: "Reel", checkpoint: "e" } : video));
+  const items = historyRows(edit).map(row => playlistItem("T", "track-1", row));
+  assert.deepEqual(items.filter(Boolean), ["T/track-1/c", "T/track-1/e/story", "T/track-1/b/story", "T/track-1/g", "T/track-1/f",
+    "T/track-1/e", "T/track-1/a", "T/track-1/d"]);
+  assert.equal(playlistItem("T", "track-1", { kind: "latest" }), "T/track-1/latest");
+  const ingest = { takes: { T: { audio: { songs: [edit] } } } };
+  assert.deepEqual(describeItem("T/track-1/a", ingest), { take: "T", edit: "Track 1", version: "Video 1", part: "0:14 to 3:34" });
+  assert.deepEqual(describeItem("T/track-1/e/story", ingest), { take: "T", edit: "Track 1", version: "Story 1 · Reel", part: "0:20 to 0:50" });
+  assert.equal(describeItem("T/track-1/latest", ingest).version, "latest changes");
+  for (const known of [ingest, null]) assert.equal(describeItem("T/track-1/gone", known).version, "");
 });

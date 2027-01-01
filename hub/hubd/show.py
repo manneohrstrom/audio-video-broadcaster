@@ -1,8 +1,9 @@
 """The show: what the screens in the room show, and the look (docs/runbook.md, "Show").
 
 There are five feeds (user, 2026-12-31), each on auto-cut or fixed to one camera (feed.py), and
-every screen (/screen) is on one of them. The look, black and how to change camera (cut or
-dissolve) are the same for all.
+every screen (/screen) is on one of them, or on none: one the hub has never seen shows the logo
+until it's put on a feed in the show view. A screen is known by an id its browser keeps, so the hub
+remembers its name, its feed and its sound's delay while it's away (user, 2027-01-01).
 
 The hub decides, so it doesn't depend on any page being open. The show view sends choices; every
 screen follows its feed and fetches one camera's video at a time (relay.py). A change is
@@ -28,6 +29,7 @@ import time
 from feed import LEAD_S, LOST_FOR_S, SETTINGS as FEED_SETTINGS, Feed
 
 FEEDS = 5
+NO_FEED = 0
 FAILED_FOR_S = 6.0          # a camera that couldn't be fetched is passed over for this long
 MESSAGE_FOR_S = 30.0
 SCREEN_SEEN_S = 15.0        # a screen asks at least every WAIT_S
@@ -37,11 +39,13 @@ LOOK_EVERY_S = 1.0          # how often to ask which cameras are on air
 SHOT_S = (2, 120)
 SOUND_MS = (-500, 1000)
 
-SETTINGS = {"black": False, "dissolve": False, "look": {"filter": "normal", "strength": 1.0, "effects": {}}}
+SCREENS_KEPT = 50
+KEPT_OF_A_SCREEN = ("name", "label", "device", "feed", "sound_ms")
+NAME_LENGTH = 32
 
 
 class Show:
-    """The five feeds, the screens on them, and what they share."""
+    """The five feeds and the screens on them."""
 
     def __init__(self, path, list_cameras, received=lambda camera: None, clock=time.time, rng=None,
                  lead=lambda: LEAD_S, sound=lambda: None):
@@ -56,13 +60,14 @@ class Show:
         self.clock, self.rng = clock, rng or random.Random()
         self.changed = threading.Condition(threading.RLock())
         self.version = int(clock() * 1000)              # a restarted hubd never repeats one
-        self.settings, feeds = read_settings(path)
+        feeds, screens = read_settings(path)
         self.cameras = []                               # on air now or earlier in this LIVE, in the order they came
         self.on_air_since = {}
         self.failed_at = {}
         self.lost_since = None
         self.message, self.message_at = "", 0.0
-        self.screens = {}         # id -> {"feed", "device", "sound_ms", "seen"}, the one opened first in front
+        # id -> KEPT_OF_A_SCREEN and "seen": every screen that's remembered, the one known longest in front
+        self.screens = {screen: dict(kept, seen=float("-inf")) for screen, kept in screens.items()}
         self.feeds = [Feed(self, number, feeds[number - 1]) for number in range(1, FEEDS + 1)]
         self.looked_at = float("-inf")
 
@@ -70,7 +75,7 @@ class Show:
 
     def shared_state(self):
         """What the show view and every screen need to know."""
-        return dict(self.settings, version=self.version, now=self.clock(), lead=self.lead())
+        return {"version": self.version, "now": self.clock(), "lead": self.lead()}
 
     def state(self):
         """Everything the show view needs to know."""
@@ -78,41 +83,69 @@ class Show:
             return dict(self.shared_state(), feeds=[feed.state() for feed in self.feeds],
                         cameras=[dict(camera, picture=self.usable(camera["id"])) for camera in self.cameras],
                         live=self.is_live(), message=self.message,
-                        screens=[{"id": screen, **{key: seen[key] for key in ("feed", "device", "sound_ms")}}
+                        screens=[{"id": screen, "open": self.is_open(screen),
+                                  **{key: seen[key] for key in KEPT_OF_A_SCREEN}}
                                  for screen, seen in self.screens.items()])
+
+    def is_open(self, screen):
+        """Is this screen here now, or only remembered?"""
+        return self.clock() - self.screens[screen]["seen"] < SCREEN_SEEN_S
+
+    def screen_names(self):
+        """{id: name}, for the monitor."""
+        with self.changed:
+            return {screen: seen["name"] or seen["label"] for screen, seen in self.screens.items()}
 
     def screen_state(self, screen):
         """What one screen needs to know: its feed, and when its turn is."""
         with self.changed:
             seen = self.screens[screen]
+            if seen["feed"] == NO_FEED:
+                return dict(self.shared_state(), feed=NO_FEED, program=None, since=0.0, next=None, delay=0.0,
+                            look=FEED_SETTINGS["look"], dissolve=False, sound=None, sound_ms=seen["sound_ms"])
             feed = self.feed(seen["feed"])
             return dict(self.shared_state(), feed=feed.number, program=feed.program, since=feed.since, next=feed.next,
-                        delay=feed.delay(screen), sound=self.sound() if feed.settings["sound"] else None,
-                        sound_ms=seen["sound_ms"])
+                        delay=feed.delay(screen), look=feed.settings["look"], dissolve=feed.settings["dissolve"],
+                        sound=self.sound() if feed.settings["sound"] else None, sound_ms=seen["sound_ms"])
 
-    def wait(self, version, screen=None, timeout=WAIT_S, feed=None, device=None, sound_ms=0):
+    def wait(self, version, screen=None, timeout=WAIT_S, feed=None, device=None):
         """The state for this page, as soon as it differs from the version the page has.
 
-        feed, sound_ms: what a screen had before, for a screen the hub doesn't know (it was just
-        opened, or hubd has restarted).
+        feed: the one to start on, for a screen the hub has never seen.
         """
         with self.changed:
-            self.saw(screen, feed, device, sound_ms)
+            self.saw(screen, feed, device)
             self.changed.wait_for(lambda: self.version != version, timeout)
-            self.saw(screen, feed, device, sound_ms)
+            if screen not in self.screens:                      # forgotten meanwhile. Only asking counts as being here
+                self.saw(screen, feed, device)
             return self.screen_state(screen) if screen else self.state()
 
-    def saw(self, screen, feed=None, device=None, sound_ms=0):
+    def saw(self, screen, feed=None, device=None):
         """A screen has just asked: remember that it is there."""
         if not screen:
             return
         known = self.screens.get(screen)
         if known:
+            came_back = not self.is_open(screen)
             known["seen"] = self.clock()
-        else:
-            self.screens[screen] = {"feed": feed if feed in range(1, FEEDS + 1) else 1, "device": device or "screen",
-                                    "sound_ms": sound_ms if is_number(sound_ms, *SOUND_MS) else 0, "seen": self.clock()}
-            self.announce()
+            if came_back:
+                self.announce()
+            return
+        device = device[:NAME_LENGTH - 3] if device and is_name(device[:NAME_LENGTH - 3]) else "screen"
+        self.screens[screen] = {"name": "", "label": self.free_label(device), "device": device,
+                                "feed": feed if feed in range(1, FEEDS + 1) else NO_FEED, "sound_ms": 0,
+                                "seen": self.clock()}
+        longest_away = sorted(self.screens, key=lambda one: self.screens[one]["seen"])
+        for old in longest_away[:max(0, len(self.screens) - SCREENS_KEPT)]:
+            del self.screens[old]
+        self.save()
+        self.announce()
+
+    def free_label(self, device):
+        """What a screen is called until it has a name: "Mac", and the next one "Mac 2"."""
+        taken = {seen["label"] for seen in self.screens.values()}
+        return next(label for label in [device] + ["%s %d" % (device, number) for number in range(2, SCREENS_KEPT + 3)]
+                    if label not in taken)
 
     def announce(self):
         """Tell everyone waiting that something changed (called with the lock held)."""
@@ -128,49 +161,48 @@ class Show:
     # -- choices
 
     def change(self, wanted):
-        """From the show view. Three kinds:
+        """From the show view. Two kinds:
 
-        {"screen": id, "feed": number}: put a screen on a feed, and/or "sound_ms": how much later
-        (below 0: earlier) its sound is, for a TV or speaker with a delay of its own. {"feed": number, ...}: a feed's
-        "camera" (go there and stay) and/or any of feed.SETTINGS; no "feed" means the first one.
-        Any of SETTINGS: for all feeds.
+        {"screen": id, ...}: a screen's "feed" (0: none), "name", and/or "sound_ms": how much later (below 0:
+        earlier) its sound is, for a TV or speaker with a delay of its own. Or "forget": true, for one that isn't
+        open. {"feed": number, ...}: a feed's "camera" (go there and stay) and/or any of feed.SETTINGS; no "feed"
+        means the first one.
         """
         with self.changed:
             now = self.clock()
-            feed = self.feed(wanted.get("feed", 1))
             if "screen" in wanted:
-                if wanted["screen"] not in self.screens:
-                    raise ValueError("that screen isn't open any more")
-                screen = self.screens[wanted["screen"]]
-                if not is_number(wanted.get("sound_ms", 0), *SOUND_MS):
-                    raise ValueError("bad sound_ms")
-                screen["sound_ms"] = wanted.get("sound_ms", screen["sound_ms"])
-                if "feed" in wanted:
-                    screen["feed"] = feed.number
+                self.change_screen(wanted["screen"], {key: value for key, value in wanted.items() if key != "screen"})
+                self.save()
                 self.announce()
                 return self.state()
+            feed = self.feed(wanted.get("feed", 1))
             checked = check_settings({key: value for key, value in wanted.items() if key != "feed"})
             if "camera" in checked and checked["camera"] not in [camera["id"] for camera in self.cameras]:
                 raise ValueError("no such camera on air")
-            shared = {key: value for key, value in checked.items() if key in SETTINGS}
-            own = {key: value for key, value in checked.items() if key not in SETTINGS}
-            self.settings.update(shared)
-            if "camera" in own:
+            if "camera" in checked:
                 self.message = ""
-            if own:
-                feed.change(own, now)
-            if "black" in shared:
-                for one in self.feeds:
-                    if one.settings["auto"]:
-                        one.plan(now)
             if checked:
+                feed.change(checked, now)
                 self.save()
             self.announce()
             return self.state()
 
+    def change_screen(self, screen, wanted):
+        """A screen's new name, feed or delay, or forget it (called with the lock held)."""
+        if screen not in self.screens:
+            raise ValueError("the hub doesn't know that screen any more")
+        if "forget" in wanted:
+            if self.is_open(screen):
+                raise ValueError("that screen is open: close it first")
+            del self.screens[screen]
+            return
+        self.screens[screen].update(check_screen(wanted))
+
     def save(self):
-        """Keep the settings for the next show."""
-        write_settings(self.path, dict(self.settings, feeds=[feed.settings for feed in self.feeds]))
+        """Keep the feeds' settings and the screens for the next show."""
+        write_settings(self.path, {"feeds": [feed.settings for feed in self.feeds],
+                                   "screens": {screen: {key: seen[key] for key in KEPT_OF_A_SCREEN}
+                                               for screen, seen in self.screens.items()}})
 
     def failed(self, camera):
         """The hub couldn't get this camera's video for a screen."""
@@ -231,7 +263,6 @@ class Show:
         for feed in self.feeds:
             if feed.program in received:
                 feed.watch_flow(received[feed.program], now)
-        self.screens = {screen: seen for screen, seen in self.screens.items() if now - seen["seen"] < SCREEN_SEEN_S}
         if self.message and now - self.message_at > MESSAGE_FOR_S:
             self.message = ""
         sound = self.sound()
@@ -245,16 +276,14 @@ class Show:
         return [dict(camera) for camera in state["cameras"]], state["screens"], state["message"]
 
     def end(self, now):
-        """LIVE has ended: black, and ready for the next one (called with the lock held)."""
+        """LIVE has ended: nothing on, and ready for the next one (called with the lock held)."""
         if self.lost_since is None:
             self.lost_since = now
         if self.cameras and now - self.lost_since >= LOST_FOR_S:
             self.cameras, self.message = [], ""
             self.on_air_since = {}
-            self.settings["black"] = False
             for feed in self.feeds:
                 feed.start_over()
-            self.save()
             self.announce()
 
     def start_over(self):
@@ -268,10 +297,10 @@ class Show:
 
     def say_lost(self, feed, other, now):
         """Say which camera went away, if anyone watches that feed (or nobody watches any)."""
-        if feed.screens() or feed.number == 1 and not self.screens:
+        if feed.screens() or feed.number == 1 and not any(map(self.is_open, self.screens)):
             names = {camera["id"]: camera["name"] for camera in self.cameras}
             self.message, self.message_at = (
-                "%s lost its picture, so %s is on in feed %d." % (names[feed.program], names[other], feed.number), now)
+                "%s lost its picture, so %s is on in %s." % (names[feed.program], names[other], feed.label()), now)
 
     def is_live(self):
         """Is any camera on air or on its way?"""
@@ -289,10 +318,10 @@ class Show:
 # -- settings
 
 def check_settings(wanted):
-    """The settings in `wanted`, checked; ValueError for anything else."""
+    """A feed's settings in `wanted`, checked; ValueError for anything else."""
     checked = {}
     for key, value in wanted.items():
-        if key in ("auto", "black", "dissolve", "sound"):
+        if key in ("auto", "dissolve", "sound"):
             good = isinstance(value, bool)
         elif key == "camera":
             good = isinstance(value, str) and len(value) <= 40
@@ -303,12 +332,29 @@ def check_settings(wanted):
                                                                         for c in value)
         elif key == "look":
             good = is_look(value)
+        elif key == "name":
+            good = is_name(value)
         else:
             good = False
         if not good:
             raise ValueError("bad %s" % str(key)[:40])
         checked[key] = value
     return checked
+
+
+def check_screen(wanted):
+    """What the hub keeps of a screen, checked; ValueError for anything else."""
+    good = {"name": is_name, "label": is_name, "device": is_name, "sound_ms": lambda value: is_number(value, *SOUND_MS),
+            "feed": lambda value: isinstance(value, int) and is_number(value, NO_FEED, FEEDS)}
+    for key, value in wanted.items():
+        if key not in good or not good[key](value):
+            raise ValueError("bad %s" % str(key)[:40])
+    return wanted
+
+
+def is_name(value):
+    """Is it a name for a feed or a screen ("": none)?"""
+    return isinstance(value, str) and len(value) <= NAME_LENGTH and value.isprintable()
 
 
 def is_number(value, low, high):
@@ -325,21 +371,26 @@ def is_look(value):
 
 
 def read_settings(path):
-    """(the shared settings, [each feed's]), checked; the defaults for what can't be read.
+    """([each feed's settings], {id: a screen}), checked; the defaults for what can't be read.
 
-    Before there were feeds, one list held everything: its cutting is the first feed's now.
+    Until 2027-01-01 the feeds shared a look and cut or dissolve: all get those. Before there were
+    feeds, one list held everything: its cutting is the first feed's now.
     """
-    shared, feeds = dict(SETTINGS), [{} for _ in range(FEEDS)]
+    feeds, screens = [{} for _ in range(FEEDS)], {}
     try:
         with open(path) as f:
             saved = json.load(f)
-        listed = saved.pop("feeds", None) or [{key: saved.pop(key) for key in list(saved) if key in FEED_SETTINGS}]
-        shared.update(check_settings(saved))
-        for number, settings in enumerate(listed[:FEEDS]):
-            feeds[number] = check_settings({key: value for key, value in settings.items() if value is not None})
+        shared = {key: saved.pop(key) for key in ("look", "dissolve") if key in saved}
+        listed = saved.get("feeds") or [{key: value for key, value in saved.items() if key in FEED_SETTINGS}]
+        for number, settings in enumerate((listed + [{}] * FEEDS)[:FEEDS]):
+            feeds[number] = check_settings({key: value for key, value in {**shared, **settings}.items()
+                                            if value is not None})
+        for screen, kept in saved.get("screens", {}).items():
+            screens[screen] = {"name": "", "label": "screen", "device": "screen", "feed": NO_FEED, "sound_ms": 0,
+                               **check_screen(kept)}
     except (OSError, ValueError, AttributeError, TypeError):
         pass
-    return shared, feeds
+    return feeds, screens
 
 
 def write_settings(path, settings):

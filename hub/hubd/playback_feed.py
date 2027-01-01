@@ -28,6 +28,7 @@ import time
 GETS_READY_S = 1.2          # finding the keyframe and opening the file on the drive
 STARTS_S = 0.06             # from the signal to the picture at a screen, on the hub (2026-12-31)
 SEARCH_S = 6.0              # keyframes are at most 2 s apart
+BEFORE_S = 2.2              # so the last one before a moment is always among them
 AROUND_S = 0.002            # much less than a frame
 EARLY_S = 0.1               # a loop may begin this much early: cameras that started together, to the frame
 LOOPS_FOR_S = 24 * 3600     # the list is this long; a screen that is still there then connects again
@@ -54,12 +55,12 @@ def next_keyframe(times, from_s):
     return next((at for at in times if at >= from_s), None)
 
 
-def first_keyframe(path, begin_s):
-    """The keyframe a camera's loop begins at, for a take that begins at this second of its file; None without any."""
+def keyframes_around(path, at_s):
+    """The keyframes a loop that should begin at this second of the file can begin at; none when it can't be read."""
     try:
-        return next_keyframe(keyframes(path, begin_s - EARLY_S), begin_s - EARLY_S)
+        return keyframes(path, at_s - BEFORE_S)
     except (OSError, ValueError, subprocess.TimeoutExpired):
-        return None
+        return []
 
 
 def where_to_start(path, since_s, from_s, length_s):

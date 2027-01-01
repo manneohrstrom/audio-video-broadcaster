@@ -228,10 +228,10 @@ code { font-size: 13px; color: var(--color-text-muted); }
 .take > header .take-facts { order: 1; flex-basis: 100%; display: grid; grid-template-columns: auto 1fr; gap: 4px; align-items: start; color: var(--color-text-muted); }
 .take-light { display: grid; place-items: center; width: 22px; height: 20px; margin-left: -6px; }
 .take-state { margin-left: auto; font-size: 13px; color: var(--color-text-muted); }
-.take .in-playlist { flex: none; align-self: flex-start; width: 40px; height: 40px; }
+.take .in-playlist { flex: none; width: 30px; height: 30px; }
 .take .in-playlist.lit { background: var(--color-good); color: #0d1a0b; }
 .take.absent { opacity: 0.5; }
-.take.absent .key { pointer-events: none; }
+.take.absent :is(.key, .round-key) { pointer-events: none; }
 .camera-row { display: grid; grid-template-columns: minmax(52px, max-content) 1fr; gap: 8px; align-items: start; }
 .camera-name { font-weight: 600; font-size: 13px; padding-top: 4px; }
 .sending { display: inline-flex; align-items: center; gap: 8px; vertical-align: middle; color: var(--color-lcd); font-size: 13px; font-variant-numeric: tabular-nums; }

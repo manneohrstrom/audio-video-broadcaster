@@ -61,6 +61,28 @@ class CheckpointsTest(unittest.TestCase):
         self.assertEqual(len(self.checkpoints.list(TAKE, SONG)), 1)
         self.assertNotEqual(self.checkpoints.make(TAKE, SONG, name="Another")["id"], one["id"])
 
+    def test_what_plays_on_the_screens(self):
+        """The in and out points and the audio of the edit now, of a checkpoint, and of its story."""
+        self.assertEqual([self.editor.part(TAKE, SONG)[point] for point in ("in_ns", "out_ns")], [None, None])
+        self.save(5)
+        kept = self.checkpoints.make(TAKE, SONG, "video")
+        begin = self.edit_now()["range_ns"][0]
+        self.save(0, story={"framing": {}, "range_ns": [30 * SECOND, 42 * SECOND]})
+
+        def points(*which):
+            part = self.editor.part(TAKE, SONG, *which)
+            self.assertEqual(part["audio_start_ns"], self.editor.project(TAKE, SONG)["bounce"]["start_ns"])
+            self.assertTrue(part["audio"].startswith(self.editor._version_dir(TAKE, SONG, 1)))
+            return [at and (at - begin) / SECOND for at in (part["in_ns"], part["out_ns"])]
+        checkpoint = self.checkpoints.get(TAKE, SONG, kept["id"])
+        self.assertEqual(points(), [None, 20])
+        self.assertEqual(points(None, True), [30, 42])
+        self.assertEqual(points(checkpoint), [5, 25])
+        self.assertEqual(points(checkpoint, True), [5, 25])                # no story set: 30 s from the video's start
+        self.assertEqual(kept["story_s"], [5, 25])
+        with self.assertRaises(ep.ProjectError):
+            self.editor.part(TAKE, "other")
+
     def test_two_in_one_second(self):
         self.save(5)
         self.checkpoints.make(TAKE, SONG)

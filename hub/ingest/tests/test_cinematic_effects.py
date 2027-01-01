@@ -96,6 +96,32 @@ class CinematicEffectsTest(unittest.TestCase):
         self.assertGreater(clear[W // 2:W // 2 + 20].max(), plain[W // 2:W // 2 + 20].max() + 5)  # lighter side lighter
         self.assertLess(abs(clear[200] - plain[200]), 3)                                         # flat areas untouched
 
+    def test_tv_frame_is_black_around_a_rounded_glass(self):
+        frame = np.zeros((H, W, 3), np.uint8)
+        frame[:] = (200, 90, 60)                                     # a colour: the black must have none of it
+        for effects in ({"tvframe": 1.0}, {"tvframe": 1.0, "grain": 1.0}):
+            out = render([frame] * 2, effects, self.folder)[1]
+            self.assertLess(out[:, :220].max(), 8)                   # 4:3: 240 px less on both sides
+            self.assertLess(out[:30, 240:275].max(), 8)              # its corners
+        middle = render([frame] * 2, {"tvframe": 1.0}, self.folder)[1, 540, 960]
+        self.assertLess(np.abs(middle - (200, 90, 60)).max(), 4)
+        wide = render([frame] * 2, {"tvframe": 0.01}, self.folder)[1]
+        self.assertGreater(wide[540, 30].max(), 100)
+
+    def test_tv_tube_is_soft_across_with_an_echo_lines_and_a_rolling_bar(self):
+        frame = grey(20)
+        frame[:, 960:964] = 250
+        plain, tube = (render([frame] * 2, effects, self.folder)[1, 300:800, :, 1].mean(axis=0)
+                       for effects in ({}, {"tube": 1.0}))
+        self.assertGreater(tube[954:958].mean(), tube[900:940].mean() + 10)
+        self.assertLess(tube[961], plain[961] * 0.8)
+        self.assertGreater(tube[977], tube[995] + 15)                # 16 pixels to the right
+        rows = render([grey(180)] * 61, {"tube": 1.0}, self.folder)[:, :, 400:1500]\
+            .mean(axis=(2, 3))
+        self.assertAlmostEqual(np.abs(np.fft.rfft(rows[1] - rows[1].mean()))[100:].argmax() + 100, 270, delta=1)
+        smooth = [np.convolve(rows[n], np.ones(40) / 40, "valid") for n in (0, 60)]
+        self.assertAlmostEqual((smooth[1].argmin() - smooth[0].argmin()) % H, 0.15 * 2 * H, delta=30)     # in 2 s
+
     def test_light_trails_follow_a_moving_light(self):
         frames = [disc(centre=(400 + 60 * k, 540), radius=20) for k in range(6)]
         out = render(frames, {"trails": 1.0}, self.folder)

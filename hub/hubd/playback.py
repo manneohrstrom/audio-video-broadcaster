@@ -1,14 +1,22 @@
 """Playing a take on the screens, as if it were LIVE (user, 2026-12-31).
 
+What plays is one edit of a take, as it is now or as a checkpoint kept it: the part between its in
+and out points, with its audio (user, 2027-01-01). Its cuts and look aren't used: the show has its own.
+
 The take's cameras take the place of the live ones: the show cuts between them, fixes a feed to
 one and applies the look, without knowing the difference. Nothing is decoded or encoded: the
 recordings are H.264 that a browser can show, so the hub only reads the files and sends them on.
-A take loops without a break until it is stopped, or gives way to the next one of the playlist
+It loops without a break until it is stopped, or gives way to the next one of the playlist
 (playlist.py; user, 2026-12-31).
 
 The cameras' files don't begin together: a phone starts up to a few seconds before the Pis.
-take.json says when each one did, on the hub's clock. The take is played from the moment they were
-all recording to the moment the first of them stopped, and second 0 is the same moment for all.
+take.json says when each one did, on the hub's clock. Without an in or out point it is played from
+the moment they were all recording, or to the moment the first of them stopped. Second 0 is the same
+moment for all.
+
+A camera's picture can only begin at a keyframe. The Pis have theirs at the same moments, 2 s apart
+(measured on five takes, 2027-01-01), the phones one a second. So a round begins at the in point or
+up to 2 s before it, where most have one (best_begin), and is silent until the in point.
 
 Every camera has a path of its own on the hub's MediaMTX, which starts playback_feed.py when the
 first screen asks for it and ends it a few seconds after the last one leaves. All of them, and the
@@ -41,6 +49,7 @@ SHORTEST_S = 1.0
 TAIL_S = 4.0                    # a camera that left the take half way isn't cut to in its last seconds
 FRAME_S = 1 / 30
 NS_PER_SECOND = 1_000_000_000
+EARLY_COSTS = 0.1               # beginning a second early is as bad as pictures that are this much late
 TIMES_FILE = "playback.json"    # beside the light copies: when each camera recorded, for when the drive is out
 # How long before a change a screen connects: a picture can only start at a keyframe, 2 s apart in
 # the Pis' recordings and 0.5 s in the light copies.
@@ -58,7 +67,7 @@ class Playback:
     """Which take is playing, and where in it."""
 
     def __init__(self, relay, take_folder, proxies_dir, read_times, wait_for_drive, drive_mounted, touch_lease,
-                 sound=None, started=lambda: None, clock=time.time, first_keyframe=None):
+                 sound=None, started=lambda: None, clock=time.time, keyframes=playback_feed.keyframes_around):
         """relay: relay.Relay, for the paths. sound: playback_sound.Sound. started(): another take is on.
 
         read_times(take): {camera: [its file's second 0, its first frame, its last]} on the hub's
@@ -67,46 +76,60 @@ class Playback:
         self.relay, self.take_folder, self.proxies_dir, self.read_times = relay, take_folder, proxies_dir, read_times
         self.wait_for_drive, self.drive_mounted, self.touch_lease = wait_for_drive, drive_mounted, touch_lease
         self.sound, self.started, self.clock = sound, started, clock
-        self.first_keyframe = first_keyframe or playback_feed.first_keyframe
+        self.keyframes = keyframes
         self.lock = threading.RLock()
         self.now_playing = None         # what prepare() gives, plus "started_at"
         self.leased_at = self.drive_seen_at = 0.0
 
     # -- start and stop
 
-    def prepare(self, take_id, quality="full"):
-        """Everything needed to play this take, for play(); PlaybackError when it can't be. Takes a second or two."""
+    def prepare(self, part, quality="full"):
+        """Everything needed to play this, for play(); PlaybackError when it can't be. Takes a second or two.
+
+        part: what editor_projects.part gives, with "take" and "item", its name in the playlist.
+        """
+        take_id = part["take"]
         if quality not in LEAD_S:
             raise PlaybackError("bad quality")
         found, missing = self.find_files(take_id, quality)
         times = {camera: spans for camera, spans in self.camera_times(take_id, quality).items() if camera in found}
         if not times:
             raise PlaybackError(missing)
-        begin_ns, end_ns = common_span([spans[1] for spans in times.values()], [spans[2] for spans in times.values()])
+        firsts, lasts = [spans[1] for spans in times.values()], [spans[2] for spans in times.values()]
+        sound_from_ns, end_ns = played_span(part, firsts, lasts)
+        times = {camera: spans for camera, spans in times.items() if spans[1] < end_ns and spans[2] > sound_from_ns}
 
-        def file_of(camera):
-            zero_ns, first_ns, last_ns = times[camera]
-            shift_s = (begin_ns - zero_ns) / NS_PER_SECOND
-            from_s = self.first_keyframe(found[camera], max(0.0, shift_s))
-            return from_s is not None and {
-                "path": found[camera], "shift_s": shift_s, "from_s": from_s,
-                "start_s": max((first_ns - begin_ns) / NS_PER_SECOND, 0.0),
-                "end_s": (last_ns - begin_ns) / NS_PER_SECOND + FRAME_S}
+        def keyframes_of(camera):
+            zero_ns = times[camera][0]
+            at_s = max(0.0, (sound_from_ns - zero_ns) / NS_PER_SECOND)
+            return [zero_ns + int(at * NS_PER_SECOND) for at in self.keyframes(found[camera], at_s)]
         with concurrent.futures.ThreadPoolExecutor(4) as pool:
-            files = {camera: file for camera, file in zip(times, pool.map(file_of, times)) if file}
+            keyframes = {camera: listed for camera, listed in zip(times, pool.map(keyframes_of, times)) if listed}
+        begin_ns = best_begin(sound_from_ns, min(sound_from_ns, common_span(firsts, lasts)[0]),
+                              [listed for camera, listed in keyframes.items() if times[camera][1] <= sound_from_ns])
+        files = {}
+        for camera, listed in keyframes.items():
+            zero_ns, first_ns, last_ns = times[camera]
+            from_ns = next_picture(listed, max(begin_ns, zero_ns))
+            if from_ns is not None:
+                files[camera] = {"path": found[camera], "shift_s": (begin_ns - zero_ns) / NS_PER_SECOND,
+                                 "from_s": (from_ns - zero_ns) / NS_PER_SECOND,
+                                 "start_s": max((first_ns - begin_ns) / NS_PER_SECOND, 0.0),
+                                 "end_s": (last_ns - begin_ns) / NS_PER_SECOND + FRAME_S}
         if not files:
             raise PlaybackError(missing)
-        return {"take": take_id, "quality": quality, "files": files, "begin_ns": begin_ns,
+        return {"item": part["item"], "take": take_id, "part": part, "quality": quality, "files": files,
+                "begin_ns": begin_ns, "silent_s": (sound_from_ns - begin_ns) / NS_PER_SECOND,
                 "length_s": (end_ns - begin_ns) / NS_PER_SECOND}
 
     def play(self, prepared):
-        """Play this take from its beginning, instead of whatever is playing.
+        """Play this from its beginning, instead of whatever is playing.
 
         When it's playing already, it goes on from where it is, in this quality.
         """
         with self.lock:
             now, before = self.clock(), self.now_playing
-            same = before and before["take"] == prepared["take"]
+            same = before and before["item"] == prepared["item"]
             self.stop()
             self.leased_at = self.drive_seen_at = now
             self.now_playing = dict(prepared, started_at=before["started_at"] if same else now)
@@ -179,15 +202,15 @@ class Playback:
             if not self.now_playing:
                 return None
             playing = self.now_playing
-            return {"take": playing["take"], "quality": playing["quality"], "length_s": round(playing["length_s"], 1),
-                    "position_s": round(max(self.position(), 0.0), 1),
+            return {"item": playing["item"], "take": playing["take"], "quality": playing["quality"],
+                    "length_s": round(playing["length_s"], 1), "position_s": round(max(self.position(), 0.0), 1),
                     "cameras": len(playing["files"])}
 
     def sound_now(self):
         """For the screens that play it: {"url", "zero_at", "length_s"}; None without any, or while it's made."""
         with self.lock:
             playing = self.now_playing
-            url = playing and self.sound and self.sound.url(playing["take"])
+            url = playing and self.sound and self.sound.url(playing["item"])
             return {"url": url, "zero_at": self.zero_at(), "length_s": playing["length_s"]} if url else None
 
     def lead(self):
@@ -269,12 +292,41 @@ class Playback:
 def common_span(firsts, lasts):
     """(begin, end) of what is played, in ns: from when all were recording until the first one stopped.
 
-    A camera that joined much later or left much earlier doesn't count: it's off air for the rest.
+    What plays when there is no in or out point. A camera that joined much later or left much
+    earlier doesn't count: it's off air for the rest.
     """
     together = TOGETHER_S * NS_PER_SECOND
     begin = max(first for first in firsts if first <= min(firsts) + together)
     end = min(last for last in lasts if last >= max(lasts) - together) + int(FRAME_S * NS_PER_SECOND)
     return (begin, end) if end - begin >= SHORTEST_S * NS_PER_SECOND else (min(firsts), max(lasts))
+
+
+def played_span(part, firsts, lasts):
+    """(begin, end) of what is heard, in ns: from the edit's in point to its out point, where there is video."""
+    begin, end = common_span(firsts, lasts)
+    begin = max(part["audio_start_ns"], min(firsts), begin if part["in_ns"] is None else part["in_ns"])
+    end = min(part["audio_end_ns"], max(lasts), end if part["out_ns"] is None else part["out_ns"])
+    if end - begin < SHORTEST_S * NS_PER_SECOND:
+        raise PlaybackError("there is no video between its in and out points")
+    return begin, end
+
+
+def next_picture(keyframes, at_ns):
+    """The keyframe a camera begins at when the round begins at this moment, or None."""
+    return playback_feed.next_keyframe(keyframes, at_ns - playback_feed.EARLY_S * NS_PER_SECOND)
+
+
+def best_begin(wanted_ns, earliest_ns, keyframes):
+    """When a round should begin: at a keyframe that most cameras share, at most a little before the moment wanted.
+
+    A camera without a keyframe there shows its first picture later, and that much of the end of
+    the round before it. keyframes: each camera's, in ns.
+    """
+    def cost(begin_ns):
+        late = [max(0, next_picture(listed, begin_ns) - begin_ns) for listed in keyframes
+                if next_picture(listed, begin_ns) is not None]
+        return sum(late) / max(1, len(late)) + EARLY_COSTS * (wanted_ns - begin_ns)
+    return min([wanted_ns] + [at for listed in keyframes for at in listed if earliest_ns <= at < wanted_ns], key=cost)
 
 
 def has_picture(file, at, length_s):
