@@ -119,6 +119,8 @@ The grey patch of the old calibration card, red over blue; higher is warmer (202
 - **MediaMTX** uses about 1 % of the hub's CPU, because nothing is re-encoded.
 - **A take's recordings as live streams** (2026-12-31, from the drive, watched on one Mac on 5 GHz Wi-Fi at −65 dBm): one and two at 16 Mbps were perfect, three lost some packets, five broke up. Two screens in full quality lost up to 24 % for a moment around a cut, when a third stream was on its way. Five 540p copies at 2 Mbps each were perfect. The hub used about 26 MB for each camera and little CPU.
 - **Screens differ in how they like the look drawn** (2026-12-28 and 12-29). A Fire TV stick flickers black unless the video plays outside the page; a Samsung TV freezes if it does. `show/js/device.js` chooses.
+- **Smaller pictures on a Samsung TV** (2027-01-01): 11 to 13 of 30 pictures a second with a look at 1080 lines, 25 at 540.
+- **What effects cost in a render** (2027-01-01, the hub, ms for each picture; x264 alone takes 86): to RGB and back 13 (with any effect); light leak 29 (was 197), TV tube 59 (was 107), halation 39 (was 47), glow 32, film overlay 17, projector 15, VHS 13, trails 12, clarity 9, vignette 6, the others 1 to 3. The masks cost next to nothing.
 
 ## Power and heat
 

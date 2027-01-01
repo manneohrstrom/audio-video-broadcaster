@@ -122,6 +122,16 @@ class CinematicEffectsTest(unittest.TestCase):
         smooth = [np.convolve(rows[n], np.ones(40) / 40, "valid") for n in (0, 60)]
         self.assertAlmostEqual((smooth[1].argmin() - smooth[0].argmin()) % H, 0.15 * 2 * H, delta=30)     # in 2 s
 
+    def test_tv_tube_blurs_as_the_shader_does(self):
+        for strength in (0.05, 0.3, 0.6, 1.0):
+            row = look_render.tube_blur(strength).split("'")[1]
+            weights = [int(number) for number in row.split()]
+            reach = len(weights) // 2
+            self.assertEqual((sum(weights), weights), (4096, weights[::-1]))
+            spread = sum(weight / 4096 * (place - reach) ** 2 for place, weight in enumerate(weights)) ** 0.5
+            self.assertAlmostEqual(spread, 2.88 * strength, delta=0.25 if strength > 0.1 else 0.5)
+            self.assertLessEqual(len(weights), 25)                       # the filter takes 25 in a row at most
+
     def test_light_trails_follow_a_moving_light(self):
         frames = [disc(centre=(400 + 60 * k, 540), radius=20) for k in range(6)]
         out = render(frames, {"trails": 1.0}, self.folder)

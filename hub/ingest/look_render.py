@@ -10,7 +10,7 @@ The render gives the same picture with ffmpeg, following that shader step by ste
     vhs       red and blue shifted sideways (3 px x strength at 1080p)        rgbashift
     glow      the picture blurred (quarter size), brightened, screened on top gblur + blend
     leak      warm light from the left, drifting with song time: the shader's
-              formula, generated at quarter size by geq, screened on top     geq + blend
+              formula, generated very small by geq, screened on top          geq + blend
     vignette  darker towards the corners: the shader's formula as a mask     blend multiply
     vhs       scanlines (every third row): the shader's pattern as a mask    blend multiply
     grain     random luma noise per frame, the same amount (not the same grains)  noise
@@ -177,6 +177,31 @@ def tv_frame_mask(strength):
     return (1.0 - 0.4 * smoothstep(-0.16, 0.0, edge)) * (1.0 - smoothstep(-0.012, 0.004, edge))
 
 
+TUBE_TAPS = ((0.0, 0.4026), (1.0, 0.2442), (-1.0, 0.2442), (2.0, 0.0545), (-2.0, 0.0545))      # the shader's
+
+
+def tube_blur(strength):
+    """The shader's blur along the lines, as an ffmpeg convolution filter.
+
+    It takes the picture at five places up to 6 pixels away, mostly between two pixels, which then share
+    the weight. gblur did nearly the same and took the hub twice as long (2027-01-01).
+    """
+    reach = int(np.ceil(6.0 * strength))
+    weights = np.zeros(2 * reach + 1)
+    for place, weight in TUBE_TAPS:
+        at = reach + place * 3.0 * strength
+        left = min(int(np.floor(at)), 2 * reach - 1)
+        weights[left] += weight * (1.0 - (at - left))
+        weights[left + 1] += weight * (at - left)
+    whole = np.round(weights / weights.sum() * 4096).astype(int)           # the filter wants whole numbers
+    whole[reach] += 4096 - whole.sum()
+    row = " ".join(str(number) for number in whole)
+    return "convolution=" + ":".join("%dm='%s':%drdiv=1/4096:%dmode=row" % (plane, row, plane, plane) for plane in range(3))
+
+
+LEAK_SIZE = (120, 68)       # so soft that no larger is needed; geq is slow: at quarter size it took 0.2 s a picture
+
+
 def leak_expression(strength, channel_weight, width, height):
     """The shader's light leak for one colour channel, as an ffmpeg geq expression of X, Y, T."""
     aspect = WIDTH / HEIGHT
@@ -335,7 +360,7 @@ def effect_filter_graph(effects, work_dir, first_extra_input, overlays_dir="/var
         # Blurred across the lines only, and mixed with itself 16 pixels to the right (the echo).
         a, b, soft, echo, out = label(), label(), label(), label(), label()
         chains.append("%ssplit%s%s" % (current, a, b))
-        chains.append("%sgblur=sigma=%.4f:sigmaV=0%s" % (a, 3.0 * effects["tube"], soft))
+        chains.append("%s%s%s" % (a, tube_blur(effects["tube"]), soft))
         chains.append("%scrop=%d:%d:0:0,pad=%d:%d:16:0%s" % (b, WIDTH - 16, HEIGHT, WIDTH, HEIGHT, echo))
         chains.append("%s%sblend=all_mode=normal:all_opacity=%.4f%s" % (echo, soft, 0.14 * effects["tube"], out))
         current = out
@@ -345,11 +370,11 @@ def effect_filter_graph(effects, work_dir, first_extra_input, overlays_dir="/var
         k = 1.4 * effects["halation"]
         bright = "255*st(0,clip((val/255-0.6)/0.4,0,1))*ld(0)*(3-2*ld(0))"
         chains.append("%ssplit%s%s" % (current, a, b))
-        chains.append("%scolorchannelmixer=rr=0.2126:rg=0.7152:rb=0.0722:gr=0.2126:gg=0.7152:gb=0.0722:"
+        chains.append("%sscale=%d:%d,colorchannelmixer=rr=0.2126:rg=0.7152:rb=0.0722:gr=0.2126:gg=0.7152:gb=0.0722:"
                       "br=0.2126:bg=0.7152:bb=0.0722,lutrgb=r='%s':g='%s':b='%s',"
-                      "scale=%d:%d,gblur=sigma=2.5,scale=%d:%d,"
+                      "gblur=sigma=2.5,scale=%d:%d,"
                       "colorchannelmixer=rr=%.4f:gg=%.4f:bb=%.4f,format=gbrp%s"
-                      % (b, bright, bright, bright, WIDTH // 4, HEIGHT // 4, WIDTH, HEIGHT, k, 0.38 * k, 0.12 * k,
+                      % (b, WIDTH // 4, HEIGHT // 4, bright, bright, bright, WIDTH, HEIGHT, k, 0.38 * k, 0.12 * k,
                          halo))
         chains.append("%s%sblend=all_mode=screen%s" % (a, halo, out))
         current = out
@@ -363,7 +388,7 @@ def effect_filter_graph(effects, work_dir, first_extra_input, overlays_dir="/var
         chains.append("%s%sblend=all_mode=screen:all_opacity=%.4f%s" % (a, halo, 0.75 * effects["glow"], out))
         current = out
     if effects.get("leak"):
-        w, h = WIDTH // 4, HEIGHT // 4
+        w, h = LEAK_SIZE
         light, out = label(), label()
         chains.append("color=black:s=%dx%d:r=30,format=rgb24,geq=r='%s':g='%s':b='%s',scale=%d:%d,format=gbrp%s" % (
             w, h, leak_expression(effects["leak"], 1.0, w, h), leak_expression(effects["leak"], 0.43, w, h),
@@ -392,7 +417,7 @@ def effect_filter_graph(effects, work_dir, first_extra_input, overlays_dir="/var
         current = multiplied_by("tube.ppm", tube_mask(effects["tube"]))
         bar, out = label(), label()
         level = tube_bar(effects["tube"], HEIGHT // 4)
-        chains.append("color=black:s=2x%d:r=%d,format=gbrp,geq=r='%s':g='%s':b='%s',scale=%d:%d,format=gbrp%s"
+        chains.append("color=black:s=2x%d:r=%d,format=gbrp,geq=r='%s':g='%s':b='%s',scale=%d:%d:flags=neighbor,format=gbrp%s"
                       % (HEIGHT // 4, FPS, level, level, level, WIDTH, HEIGHT, bar))
         chains.append("%s%sblend=all_mode=multiply:shortest=1%s" % (current, bar, out))
         current = out
