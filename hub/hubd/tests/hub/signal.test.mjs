@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { copyingFrom, describeCamera, describeScreen, gauges, otherTraffic, verdict } from "../../static/hub/js/signal.js";
+import { copyingFrom, describeCamera, describeScreen, gauges, networkOf, otherTraffic, verdict } from "../../static/hub/js/signal.js";
 
 const screen = { mbps: 8.9, silent: false, lost_percent: 0, sent_fps: 30, shown_fps: 30 };
 const traffic = { in_mbps: 20, out_mbps: 28, link_mbps: 1000, video_in_mbps: 19, video_out_mbps: 26.7,
@@ -38,6 +38,21 @@ test("a screen: its network or the device itself", () => {
   assert.equal(describeScreen({ ...screen, silent: true }).tone, "bad");
   assert.deepEqual(describeScreen({ ...screen, shown_fps: 0, hidden: true }), { tone: "idle", text: "8.9 Mbit/s · window hidden", mbps: 8.9 });
   assert.equal(describeScreen({ ...screen, mbps: 0 }).text, "waiting");
+});
+
+test("the screens' own Wi-Fi", () => {
+  const there = { ...screen, on_screens_wifi: true }, elsewhere = { ...screen, on_screens_wifi: false };
+  const own = { ...traffic, screens_wifi: "Screens", screens: [there, elsewhere, { ...screen, on_screens_wifi: null }],
+                cameras: { ...traffic.cameras, "phone-aaaa": { ...traffic.cameras["phone-aaaa"], on_screens_wifi: true } } };
+  assert.deepEqual(networkOf(there, own, true), { name: "Screens", own: true });
+  assert.deepEqual(networkOf(elsewhere, own, true), { name: "main network", own: false });
+  assert.equal(networkOf(elsewhere, own, false), null);                      // a phone that films may be on either
+  assert.equal(networkOf(own.screens[2], own, true), null);                  // not known
+  assert.equal(networkOf(there, { ...own, screens_wifi: null }, true), null);
+  const [, wifi, others] = gauges(own);
+  assert.deepEqual([wifi.label, wifi.note, wifi.of, Math.round(wifi.mbps * 10)], ["Screens Wi-Fi", "2 devices", null, 179]);
+  assert.equal(Math.round((wifi.mbps + others.mbps) * 10), Math.round(gauges(traffic)[1].mbps * 10));      // the same total, in two
+  assert.equal(verdict(own).text, "plenty of room");
 });
 
 test("how full it is", () => {

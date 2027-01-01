@@ -49,8 +49,24 @@ export function describeScreen({ mbps, silent, hidden, lost_percent: lost, sent_
   return { tone: "good", text: speed(mbps) + (shown == null ? "" : ` · ${Math.round(shown)} fps`), mbps };
 }
 
+/** The Wi-Fi a device is on, in a word or two: { name, own } with own for the screens' own Wi-Fi, or null when
+ *  there's nothing to say. A screen that isn't on it is worth a word; a phone that films may be on either. */
+export function networkOf(device, traffic, isScreen) {
+  if (!traffic.screens_wifi || device?.on_screens_wifi == null) return null;
+  if (device.on_screens_wifi) return { name: traffic.screens_wifi, own: true };
+  return isScreen ? { name: "main network", own: false } : null;
+}
+
+/** What goes over the screens' own Wi-Fi (hub/hubd/screens_wifi.py): { mbps, devices }. */
+function onScreensWifi(traffic) {
+  const there = [...traffic.screens.filter(screen => screen.on_screens_wifi).map(screen => screen.silent ? 0 : screen.mbps || 0),
+                 ...Object.values(traffic.cameras).filter(camera => camera.on_screens_wifi).map(sentBy)];
+  return { mbps: there.reduce((sum, mbps) => sum + mbps, 0), devices: there.length };
+}
+
 /** How full each part of the network is: [{ label, mbps, of, share, note, tone, says }]. The Wi-Fi's
- *  real limits aren't known, so those two are measured against the most they have carried well. */
+ *  real limits aren't known, so those two are measured against the most they have carried well. The screens'
+ *  own Wi-Fi has no such number yet (of: null). */
 export function gauges(traffic) {
   const cameras = Object.entries(traffic.cameras), sum = wanted => cameras.reduce((total, [id, camera]) => total + (wanted(id) ? sentBy(camera) : 0), 0);
   const wifi = (label, mbps, carried) => {
@@ -60,9 +76,13 @@ export function gauges(traffic) {
   };
   const cable = Math.max(traffic.in_mbps || 0, traffic.out_mbps || 0), share = traffic.link_mbps ? cable / traffic.link_mbps : 0;
   const cableTone = share >= 0.9 ? "bad" : share >= 0.6 ? "warn" : "";
+  const room = sum(isPhone) + traffic.video_out_mbps, own = onScreensWifi(traffic);
   return [
     wifi("Pis' Wi-Fi", sum(id => !isPhone(id)), PI_WIFI_CARRIED_MBPS),
-    wifi("phones' and screens' Wi-Fi", sum(isPhone) + traffic.video_out_mbps, ROOM_WIFI_CARRIED_MBPS),
+    ...(traffic.screens_wifi ? [
+      { label: `${traffic.screens_wifi} Wi-Fi`, mbps: own.mbps, of: null, share: 0, note: `${own.devices} device${own.devices === 1 ? "" : "s"}`, tone: "", says: "" },
+      wifi("other devices", Math.max(0, room - own.mbps), ROOM_WIFI_CARRIED_MBPS),
+    ] : [wifi("phones' and screens' Wi-Fi", room, ROOM_WIFI_CARRIED_MBPS)]),
     { label: "hub cable", mbps: cable, of: traffic.link_mbps, share, note: "", tone: cableTone,
       says: cableTone && `hub cable is ${cableTone === "bad" ? "full" : "filling up"}` },
   ];

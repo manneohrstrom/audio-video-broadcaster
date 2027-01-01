@@ -42,6 +42,7 @@ import request_guard  # noqa: E402
 import sharpness  # noqa: E402
 import scratch  # noqa: E402
 import show  # noqa: E402
+import screens_wifi  # noqa: E402
 import traffic  # noqa: E402
 import editor_projects  # noqa: E402
 import health_history  # noqa: E402
@@ -111,6 +112,8 @@ DEFAULT_CONFIG = {
                "warn_s": 300, "min_rec_s": 120, "auto_stop": True, "drive_reserve_gb": 0.5},
     # Recording light (lamp.py). type null = no bulb. See lamp.DEFAULT_LAMP.
     "lamp": {"type": None},
+    # The access point that makes the Wi-Fi of the screens. type null = none. See screens_wifi.DEFAULT_SCREENS_WIFI.
+    "screens_wifi": {"type": None},
     # Bounce uploads and the hub mic recording (audio.py, scratch.py),
     # staged here per take and copied to the drive by hub-ingest. Default <state_dir>/audio.
     "audio_dir": None,
@@ -488,9 +491,13 @@ class Hub:
         self.live_stills = relay.Stills(cfg, self.phones, playing=self.playback.still)
         self.show = show.Show(os.path.join(cfg["state_dir"], "show.json"), self.show_cameras, self.video_received,
                               lead=lambda: self.playback.lead() or show.LEAD_S, sound=self.playback.sound_now)
+        self.screens_wifi = screens_wifi.ScreensWifi(
+            cfg["screens_wifi"], os.path.join(cfg["state_dir"], "screens_wifi", "password"),
+            wanted=lambda: self.traffic.anybody() or self.phones.anybody(), log=log)
         self.traffic = traffic.Traffic(lambda what: self.relay.api("GET", what), self.live_cameras,
                                        wifi_sent=lambda n: (self.status.get(n) or {}).get("wifi_sent"),
-                                       playing=lambda: self.playback.status() is not None)
+                                       playing=lambda: self.playback.status() is not None,
+                                       screens_wifi=self.screens_wifi)
         self.sharpness_lock = threading.Lock()   # one at a time: OpenCV on a full-HD still uses ~50 MB
         self.snaps_in_flight = 0            # camera snapshots running (REC waits for them)
         # The camera icon on the page: the hub starts every still itself, so it says when a
@@ -704,12 +711,13 @@ class Hub:
                     "playback": self.playback.status(), "playlist": self.playlist.status()}
 
     # -- phones
-    def phone_poll(self, body):
+    def phone_poll(self, body, address=None):
         """Answer a phone page's poll: what the rig is doing, and what the phone should do."""
         with self.lock:
             rig = {"state": self.state, "take_id": (self.take or {}).get("take_id")}
             live = self.phones_live
         answer = self.phones.poll(body, rig)
+        self.traffic.seen_at(answer["id"], address)
         answer["name"] = self.names.camera(answer["id"])     # given on the hub page, or None
         answer["shutter_us"] = self.cfg["phone_shutter_us"]  # a tripod phone's exposure during a take
         answer["live"] = live                                # stream; None: not known yet, carry on
@@ -2394,7 +2402,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path.startswith("/api/ai-cut/"):
                 return self._ai_cut("POST", b)
             if self.path == "/api/phone/poll":
-                return self._send(200, h.phone_poll(b))
+                return self._send(200, h.phone_poll(b, self.client_address[0]))
             if self.path == "/api/phone/bye":      # sendBeacon from a page going away
                 return self._send(200, h.phones.bye(b))
             m = self.P_FINISH.match(self.path)
@@ -2415,7 +2423,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/playlist":       # the edits for the screens (playlist.py)
                 return self._send(200, h.playlist.change(b))
             if self.path == "/api/show/screen":    # what a screen gets and shows (traffic.py)
-                return self._send(200, h.traffic.report(b) or {})
+                return self._send(200, h.traffic.report(b, self.client_address[0]) or {})
             if self.path == "/api/picture":        # {"gain", "awb_gains"}: the same for every Pi
                 return self._send(200, h.set_picture(b))
             m = self.P_PHONE_DO.match(self.path)
@@ -2592,6 +2600,7 @@ def main():
     threading.Thread(target=hub.show.run, args=(stop, log), daemon=True).start()
     threading.Thread(target=hub.playlist.run, args=(stop,), daemon=True).start()
     threading.Thread(target=hub.traffic.run, args=(stop, log), daemon=True).start()
+    threading.Thread(target=hub.screens_wifi.run, args=(stop,), daemon=True).start()
     srv = make_server(cfg["bind"], cfg["port"])
 
     def shutdown(*_):

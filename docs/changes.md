@@ -9,6 +9,7 @@ The detailed session log up to 2026-12-31, and the plans and test reports from b
 ## January 2027
 
 ### 2027-01-01
+- **The screens have a Wi-Fi of their own,** and the signal map shows who is on it. The hub asks the access point (a NETGEAR R6800), because its devices look like all the others from outside. Tried with one phone as a screen; how much that Wi-Fi can carry isn't measured.
 - **The playlist holds edits, not takes.** The projector key is in the edit's table, on every row with an edit: the latest changes, a video, a story or a checkpoint. So what plays has the edit's in and out points and its own audio, and the list no longer asks which edit's sound to use. Its cuts and look aren't used: the show has its own. A take without an edit can't be played.
 - **Up to 2 s of silent picture comes before the in point** in full quality, because a recording can only be joined at a keyframe. The sound starts exactly at the in point.
 - **The playlist is greyed and disabled during LIVE,** and while a take is recorded.

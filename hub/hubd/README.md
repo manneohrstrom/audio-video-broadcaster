@@ -30,6 +30,7 @@ Plain Python from Raspberry Pi OS, no framework. Ansible copies the modules by n
 | `playback.py`, `playback_feed.py`, `playback_sound.py` | One edit on the screens; one camera's file sent to MediaMTX; its sound |
 | `relay.py` | LIVE's video through the hub's MediaMTX, and the small stills on the show's buttons |
 | `live_record.py` | LIVE saved as a take |
+| `screens_wifi.py` | Who is on the screens' own Wi-Fi: asks its access point (for the signal map) |
 | `traffic.py` | What each camera sends and each screen gets (the monitor's signal map) |
 
 ## Edits

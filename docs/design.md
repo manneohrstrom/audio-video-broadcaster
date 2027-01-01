@@ -106,7 +106,7 @@ Recording and LIVE come before all of it. A render that needs more memory slows 
 ## Network, power and heat
 
 - **Wi-Fi:** aim for −60 dBm or better at each camera, on a quiet 2.4 GHz channel. Power saving must be off on the Pis; with it on, sync messages arrive late and frames are lost. The router has to pass multicast.
-- **Phones and screens belong on 5 GHz**, out of the cameras' way.
+- **Phones and screens belong on 5 GHz**, out of the cameras' way. The screens have an access point of their own (see the [runbook](runbook.md#a-wi-fi-for-the-screens)).
 - **Power:** a proper supply for every Pi. Two supplies that were too weak crashed the hub during renders.
 - **Heat:** the Pis throttle at 80 °C. The cameras stay in the 40s and 50s; the hub needs its fan for renders.
 - **Everything is installed by Ansible** with pinned versions, so an update can't change how the cameras behave. See [versions.md](versions.md).

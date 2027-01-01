@@ -4,9 +4,10 @@ What each camera sends, what each screen gets, and how full the hub's network co
 
 Counters only: the live server's (its API), the network port's, each Pi's own (everything it
 sends over Wi-Fi: stills and takes too, not only live video), the pieces of the phones' recordings
-as they come in, and what every screen reports about itself. The hub can't see how
-busy the Wi-Fi is. A screen that shows fewer pictures than the camera sends, or loses some on
-the way, is the sign of that.
+as they come in, what every screen reports about itself, and which of them are on the
+screens' own Wi-Fi (screens_wifi.py). The hub can't see how busy the Wi-Fi
+is. A screen that shows fewer pictures than the camera sends, or loses some on the way, is the
+sign of that.
 
 Standard library only.
 """
@@ -27,15 +28,19 @@ class Traffic:
     """Reads the counters every few seconds and keeps the speeds between two readings."""
 
     def __init__(self, live_server, cameras, wifi_sent=lambda camera: None, port=PORT, clock=time.monotonic,
-                 playing=lambda: False):
+                 playing=lambda: False, screens_wifi=None):
         """Where the counters come from.
 
         live_server(what): MediaMTX's API answer (relay.Relay.api with GET).
 
-        cameras(): hubd's live_cameras(). playing(): is a take playing on the screens? wifi_sent(camera): a Pi's {"bytes", "time_ns"} from its status,
-        or None.
+        cameras(): hubd's live_cameras(). playing(): is a take playing on the screens?
+
+        wifi_sent(camera): a Pi's {"bytes", "time_ns"} from its status, or None.
+
+        screens_wifi: who is on the screens' Wi-Fi (ScreensWifi), or None without one.
         """
-        self.playing = playing
+        self.playing, self.screens_wifi = playing, screens_wifi
+        self.addresses = {}                             # a phone's or a screen's id -> its IP address
         self.wifi_sent, self.wifi = wifi_sent, {}       # camera -> (its last reading, the rate up to it)
         self.pieces = collections.deque()               # (when, phone, bytes) of the last PIECES_OVER_S
         self.live_server, self.list_cameras, self.port, self.clock = live_server, cameras, port, clock
@@ -131,8 +136,13 @@ class Traffic:
         self.wifi[camera] = (reading, rate)
         return rate
 
-    def report(self, body):
-        """What a screen says about itself (static/show/js/report.js)."""
+    def seen_at(self, device, address):
+        """A phone (by its id) asked for something from this IP address."""
+        with self.lock:
+            self.addresses[device] = address
+
+    def report(self, body, address=None):
+        """What a screen says about itself (static/show/js/report.js), and the IP address it came from."""
         screen = body.get("screen")
         if not isinstance(screen, str) or not 0 < len(screen) <= 40:
             raise ValueError("bad screen")
@@ -146,17 +156,33 @@ class Traffic:
             kept[key] = value
         with self.lock:
             self.reports[screen] = (kept, self.clock())
+            self.addresses[screen] = address
             for old in sorted(self.reports, key=lambda one: self.reports[one][1])[:-SCREENS_AT_MOST]:
                 del self.reports[old]
+                self.addresses.pop(old, None)
 
     def snapshot(self, names=None):
         """For /api/status. names: what the screens are called, by id (show.py)."""
         with self.lock:
             now = self.clock()
             self.reports = {screen: kept for screen, kept in self.reports.items() if now - kept[1] < REPORT_KEPT_S}
-            return dict(self.now, screens=[dict(report, id=screen, name=(names or {}).get(screen) or report["device"],
-                                                silent=now - at > REPORT_SEEN_S)
-                                           for screen, (report, at) in self.reports.items()])
+            seen, reports, addresses = self.now, dict(self.reports), dict(self.addresses)
+        wifi = self.screens_wifi
+
+        def on_wifi(device):
+            """Is it on the screens' Wi-Fi? None: not known, or there is none."""
+            return wifi.has(addresses.get(device)) if wifi else None
+        return dict(seen, screens_wifi=wifi.name() if wifi else None,
+                    cameras={camera: dict(numbers, on_screens_wifi=on_wifi(camera))
+                             for camera, numbers in seen["cameras"].items()},
+                    screens=[dict(report, id=screen, name=(names or {}).get(screen) or report["device"],
+                                  silent=now - at > REPORT_SEEN_S, on_screens_wifi=on_wifi(screen))
+                             for screen, (report, at) in reports.items()])
+
+    def anybody(self):
+        """Has a screen reported lately?"""
+        with self.lock:
+            return any(self.clock() - at < REPORT_KEPT_S for _, at in self.reports.values())
 
     def totals(self):
         """For the charts of the last 30 minutes (health_history.py)."""

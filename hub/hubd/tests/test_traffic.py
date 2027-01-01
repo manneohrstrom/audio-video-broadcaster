@@ -53,7 +53,8 @@ class TrafficTest(unittest.TestCase):
         self.traffic.sample()
         seen = self.traffic.snapshot()
         self.assertEqual(seen["cameras"]["cam1"], {"on_air": True, "mbps": 5.0, "sent_mbps": None,
-                                                   "recording_mbps": 0.0, "lost_percent": 0.0})
+                                                   "recording_mbps": 0.0, "lost_percent": 0.0,
+                                                   "on_screens_wifi": None})
         self.assertEqual(seen["cameras"]["phone-aaaa"]["lost_percent"], 5.0)
         self.assertEqual((seen["in_mbps"], seen["out_mbps"], seen["link_mbps"]), (10.0, 20.0, 1000))
         self.assertEqual((seen["video_in_mbps"], seen["video_out_mbps"]), (5.0, 10.0))
@@ -74,7 +75,8 @@ class TrafficTest(unittest.TestCase):
         self.traffic.report(report)
         self.assertEqual(self.traffic.snapshot()["screens"],
                          [{"id": "a", "name": "Fire TV", "device": "Fire TV", "camera": "cam1", "mbps": 5.1, "sent_fps": 30,
-                           "shown_fps": 18, "lost_percent": 0, "height": None, "hidden": False, "silent": False}])
+                           "shown_fps": 18, "lost_percent": 0, "height": None, "hidden": False, "silent": False,
+                           "on_screens_wifi": None}])
         self.assertEqual(self.traffic.snapshot({"a": "Kitchen"})["screens"][0]["name"], "Kitchen")
         self.now += traffic.REPORT_SEEN_S + 1
         self.assertTrue(self.traffic.snapshot()["screens"][0]["silent"])
@@ -87,6 +89,26 @@ class TrafficTest(unittest.TestCase):
         for i in range(100):
             self.traffic.report(dict(report, screen="s%d" % i))
         self.assertEqual(len(self.traffic.snapshot()["screens"]), traffic.SCREENS_AT_MOST)
+
+    def test_who_is_on_the_screens_wifi(self):
+        class Wifi:
+            def name(self):
+                return "Screens"
+
+            def has(self, address):
+                return {"10.0.0.1": True, "10.0.0.2": False}.get(address)
+        self.traffic.screens_wifi = Wifi()
+        self.assertFalse(self.traffic.anybody())
+        self.traffic.sample()
+        self.traffic.seen_at("phone-aaaa", "10.0.0.1")
+        self.traffic.report({"screen": "a"}, "10.0.0.2")
+        self.traffic.report({"screen": "b"})
+        seen = self.traffic.snapshot()
+        self.assertEqual(seen["screens_wifi"], "Screens")
+        self.assertEqual({name: camera["on_screens_wifi"] for name, camera in seen["cameras"].items()},
+                         {"cam1": None, "phone-aaaa": True})
+        self.assertEqual([screen["on_screens_wifi"] for screen in seen["screens"]], [False, None])
+        self.assertTrue(self.traffic.anybody())
 
     def test_a_pis_own_count_of_what_it_sends(self):
         def reading(n_bytes, seconds):

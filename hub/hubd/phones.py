@@ -350,6 +350,12 @@ class Phones:
         with self.lock:
             return sorted(self.recorded.get(take_id, ()))
 
+    def anybody(self):
+        """Is any phone connected?"""
+        with self.lock:
+            now = self.clock()
+            return any(self._online(p, now) for p in self.phones.values())
+
     def snapshot(self, free_gb):
         """Every phone seen in the last two minutes, for the hub page."""
         now = self.clock()

@@ -26,3 +26,6 @@ ai_studio_key
 
 # ntfy topic for the phone notifications: the topic name is the secret; copied to the hub by Ansible, never in git
 ntfy_topic
+
+# Admin password of the access point that makes the screens' Wi-Fi: copied to the hub by Ansible, never in git
+screens_wifi_password
