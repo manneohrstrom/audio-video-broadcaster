@@ -22,10 +22,8 @@ export function Feeds({ store, open }) {
 }
 
 function FeedBox({ store, feed, open, pictures }) {
-  const { cameras, screens } = store.hub;
+  const { screens } = store.hub;
   const { number, auto, sound } = feed, name = feedName(feed);
-  const camera = auto ? feed.program : feed.camera || feed.program;
-  const cameraName = (cameras.find(one => one.id === camera) || { name: camera }).name;
   const still = feed.program && store.stills[feed.program];
   const own = screens.filter(screen => screen.feed === number), others = screens.length > own.length;
   return html`
@@ -33,7 +31,6 @@ function FeedBox({ store, feed, open, pictures }) {
       ${still && html`<${Picture} store=${store} still=${still} look=${feed.look} pictures=${pictures} />`}
       <header><${EditableName} kind="show" id=${`feed ${number}`} given=${feed.name} fallback=${`feed ${number}`} showId=${false}
                                save=${async wanted => { store.change({ name: wanted }, number); return wanted; }} /></header>
-      <p>${auto ? "auto-cut" : "fixed"}${camera ? ` · ${cameraName}` : ""}</p>
       <div class="show-feed-keys">
         <button class="round-key" aria-pressed=${String(auto)} aria-label=${`Auto-cut of ${name}`} title=${auto ? "Changes camera by itself. Press to stay on this one" : "Stays on one camera. Press for the auto-cut"}
                 onClick=${() => store.toggle("auto", number)}><${Icon} name="autoCut" size=${18} /></button>
