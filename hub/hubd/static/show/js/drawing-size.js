@@ -1,19 +1,20 @@
 // How large a screen draws a picture with a look. Full size for as long as the device keeps up;
 // a slow one (a Samsung TV drew 15 of 30 pictures a second, 2026-12-29) gets a smaller picture,
-// which the browser scales up. When smaller doesn't help, the drawing wasn't the problem, and
-// it goes back to the size before.
+// which the browser scales up. One that is still slow goes on to the smallest before anything is
+// decided: that TV drew 13 pictures a second at 1080 lines, 15 at 720 and 25 at 540 (2027-01-01).
+// When none helps, the drawing wasn't the problem, and it goes back to full size.
 export const SIZES = [{ width: 1920, height: 1080 }, { width: 1280, height: 720 }, { width: 960, height: 540 }];
 const WINDOW_MS = 2500;               // measured over this long
 const FRAMES_AT_LEAST = 30;           // of the video in it: with fewer, the network is the problem
 const TOO_FEW = 0.7;                  // of the video's pictures drawn
-const HELPED = 1.15;                  // a smaller size must draw this much more to be kept
+const HELPED = 1.15;                  // a smaller size must draw this much more to be worth it
 const PAUSE_MS = 500;                 // no call for so long: the page was hidden or busy, measure again
 
 export class DrawingSize {
   constructor() {
     this.step = 0;
-    this.settled = false;             // smaller didn't help: leave it
-    this.before = null;               // the share that was drawn at the size before
+    this.settled = false;             // all sizes were tried: leave it
+    this.shares = [];                 // of the video's pictures, drawn at each size that was too slow
     this.slow = 0;                    // slow windows in a row
     this.start = null;
     this.lastCall = -Infinity;
@@ -40,16 +41,16 @@ export class DrawingSize {
     const came = frames - this.start.frames, share = came ? (painted - this.start.painted) / came : 1;
     this.start = null;
     if (came < FRAMES_AT_LEAST) return;
-    if (this.before !== null && share < this.before * HELPED) {
-      this.step--;
-      this.settled = true;
+    this.slow = share < TOO_FEW ? this.slow + 1 : 0;
+    if (!this.slow || (this.slow < 2 && this.step === 0)) return;       // one slow moment is no reason
+    this.slow = 0;
+    this.shares[this.step] = share;
+    if (this.step < SIZES.length - 1) {
+      this.step++;
       return;
     }
-    this.before = null;
-    this.slow = share < TOO_FEW ? this.slow + 1 : 0;
-    if (this.slow < 2 || this.step === SIZES.length - 1) return;       // one slow moment is no reason
-    this.slow = 0;
-    this.before = share;
-    this.step++;
+    const best = Math.max(...this.shares);
+    this.step = this.shares.findIndex(one => one * HELPED >= best);     // the largest that is about as quick
+    this.settled = true;
   }
 }

@@ -21,6 +21,13 @@ test("a slow one gets a smaller picture, as small as needed", () => {
   assert.equal(run(new DrawingSize(), 30, height => 6 * (1080 / height) ** 2), 540);
 });
 
+test("the first step hardly helps, the second does: the small picture (a Samsung TV)", () => {
+  const drawing = new DrawingSize(), draws = height => ({ 1080: 13, 720: 14, 540: 20 })[height];
+  assert.equal(run(drawing, 30, draws), 540);
+  assert.equal(run(drawing, 60, draws), 540);
+  assert.equal(run(new DrawingSize(), 30, height => ({ 1080: 8, 720: 19, 540: 20 })[height]), 720);      // no smaller than needed
+});
+
 test("smaller doesn't help: back to full size, for good", () => {
   const drawing = new DrawingSize();
   assert.equal(run(drawing, 30, () => 15), 1080);
