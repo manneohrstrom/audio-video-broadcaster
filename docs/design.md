@@ -51,7 +51,7 @@ The render puts frames onto an exact 30 fps grid, locked to the mix. That happen
 
 - **The Pis stream** RTSP over TCP at about 5 Mbps from MediaMTX; phones send WebRTC, up to 8 Mbps. A MediaMTX on the hub passes it on untouched.
 - **Five feeds** (user, 2026-12-31). Each cuts by itself, with its own cameras and shot lengths, or is fixed to one camera. Every screen is on one feed, or on none the first time it's opened. Each has its own name, look, and cut or dissolve (user, 2027-01-01).
-- **The hub knows each screen** by an id its browser keeps, one per window (`static/show/js/screen-id.js`), and remembers its name, feed and sound delay while it's away (user, 2027-01-01).
+- **The hub knows each screen** by an id its browser keeps, one per window (`static/show/js/screen-id.js`), and remembers its name, feed and sound delay while it's away. The pages list only the open ones (user, 2027-01-01).
 - **The hub decides** which camera each feed is on, when it changes and the look (`hub/hubd/show.py`, `feed.py`). You steer it from the show view, usually on a phone, or leave it to the auto-cut. No page has to stay open.
 - **Screens** (`/screen`, any browser, any number) fetch one camera at a time and apply the look themselves. The hub fetches each Pi's stream once, however many screens show it.
 - **Screens take turns at a change**, about a second apart, so that only one at a time needs two streams. The auto-cuts of different feeds avoid each other's changes for the same reason. A straight cut needs the second stream too: a new camera takes up to a second to give a picture.

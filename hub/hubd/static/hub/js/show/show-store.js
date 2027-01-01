@@ -1,19 +1,20 @@
 // The show view's copy of the show, and its choices on their way to the hub. A choice shows
 // at once; the hub's answer then confirms it.
 //
-// The camera buttons work on one feed at a time, `feed`; `state` has that feed's settings and camera
-// beside the cameras and screens.
+// The settings (behind a feed's cog) are for one feed at a time, `feed`; `state` has that feed's
+// settings and camera beside the cameras and screens.
 import { followShow } from "/show/js/follow-show.js";
 import { loadLooks } from "/show/js/looks.js";
 import { withChoice } from "./with-choice.js";
 
-const STILLS_EVERY_MS = 4000;
-const FEED_KEY = "show-view-feed";     // the feed last worked on, in this browser
+const STILLS_EVERY_MS = 5000;
+const STILL_MISSING_MS = 1000;        // a picture is missing: try again sooner
 
 export class ShowStore {
   constructor() {
     this.hub = null;                   // the hub's state, with the choices it hasn't had yet on top
-    this.feed = Number(localStorage.getItem(FEED_KEY)) || 1;
+    this.feed = 1;
+    this.settingsOpen = false;         // the cog: it shows every camera
     this.hubLost = false;
     this.problem = "";
     this.looks = null;                 // the filters and effects
@@ -28,8 +29,13 @@ export class ShowStore {
 
   chooseFeed(feed) {
     this.feed = feed;
-    localStorage.setItem(FEED_KEY, String(feed));
     this.notify();
+  }
+
+  /** The cog's dialog opens or closes. */
+  setSettingsOpen(open) {
+    this.settingsOpen = open;
+    if (open && !this.fetching) this.refreshStills();
   }
 
   start() {
@@ -65,10 +71,10 @@ export class ShowStore {
     this.notify();
   }
 
-  /** A choice for a feed, usually the one the view works on. */
+  /** A choice for a feed, usually the one whose settings are open. */
   change(choice, feed = this.feed) { this.queue({ ...choice, feed }); }
 
-  /** A choice for a screen: its feed (0: none), name, sound_ms, or forget. */
+  /** A choice for a screen: its feed (0: none), name or sound_ms. */
   changeScreen(screen, choice) { this.queue({ screen, ...choice }); }
 
   queue(choice) {
@@ -127,9 +133,9 @@ export class ShowStore {
     return next ? Math.max(0, next.at - this.show.clock.time(performance.now() / 1000)) : null;
   }
 
-  /** 1-9: cameras, A: auto-cut. True when it was one of ours. */
+  /** While a feed's settings are open: 1-9: its camera, A: its auto-cut. True when it was one of ours. */
   key({ key, metaKey, ctrlKey, altKey, repeat }) {
-    if (metaKey || ctrlKey || altKey || repeat || !this.state) return false;
+    if (metaKey || ctrlKey || altKey || repeat || !this.state || !this.settingsOpen) return false;
     if (/^[1-9]$/.test(key)) {
       const camera = this.state.cameras[Number(key) - 1];
       if (camera) this.pick(camera.id);
@@ -138,11 +144,19 @@ export class ShowStore {
     return true;
   }
 
-  /** A small picture for every button, one camera after the other, while the page is in view. */
+  /** The cameras whose small picture is wanted: what the feeds show now and next, or all of them. */
+  get camerasToPicture() {
+    const shown = new Set(this.hub.feeds.flatMap(feed => [feed.program, feed.next && feed.next.camera]));
+    return this.hub.cameras.filter(camera => camera.on_air && (this.settingsOpen || shown.has(camera.id))).map(camera => camera.id);
+  }
+
+  /** The small pictures, one camera after the other, while the page is in view. */
   async refreshStills() {
+    clearTimeout(this.nextStills);
+    this.fetching = true;
     const started = performance.now();
-    if (this.state && !document.hidden) {
-      for (const { id } of this.state.cameras.filter(camera => camera.on_air)) {
+    if (this.hub && !document.hidden) {
+      for (const id of this.camerasToPicture) {
         try {
           const response = await fetch(`/api/show/still/${id}.jpg`, { signal: AbortSignal.timeout(12000) });
           if (!this.running) return;
@@ -154,6 +168,8 @@ export class ShowStore {
         } catch { /* the last one stays */ }
       }
     }
-    if (this.running) this.nextStills = setTimeout(() => this.refreshStills(), Math.max(500, STILLS_EVERY_MS - (performance.now() - started)));
+    this.fetching = false;
+    const every = !this.hub || this.camerasToPicture.some(id => !this.stills[id]) ? STILL_MISSING_MS : STILLS_EVERY_MS;
+    if (this.running) this.nextStills = setTimeout(() => this.refreshStills(), Math.max(500, every - (performance.now() - started)));
   }
 }

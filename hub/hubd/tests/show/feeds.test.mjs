@@ -48,5 +48,4 @@ test("names: the user's, or the hub's", () => {
   assert.deepEqual(named.feeds.map(feedName), ["feed 1", "Garden"]);
   assert.equal(screenName(named.screens[0]), "Kitchen");
   assert.equal(screenName({ name: "", label: "Mac 2" }), "Mac 2");
-  assert.deepEqual(withChoice(state, { screen: "a", forget: true }).screens.map(screen => screen.id), ["b"]);
 });

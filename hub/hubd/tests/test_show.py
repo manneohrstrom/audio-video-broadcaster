@@ -229,12 +229,15 @@ class ShowTest(unittest.TestCase):
         waiting.join(2)
         self.assertEqual(heard and heard[0]["feed"], 2)
         self.go(1)
-        here = {"id": "screen-a", "open": True, "name": "", "label": "Mac", "device": "Mac", "feed": 2, "sound_ms": 0}
+        here = {"id": "screen-a", "name": "", "label": "Mac", "device": "Mac", "feed": 2, "sound_ms": 0}
         self.assertEqual(self.state()["screens"], [here])
+        for one in self.show.feeds:
+            self.show.change({"feed": one.number, "auto": False})              # nothing else to tell
+        self.go(2)
         version = self.state()["version"]
         self.go(show.SCREEN_SEEN_S + 1)
-        self.assertEqual(self.state()["screens"], [dict(here, open=False)])
-        self.assertNotEqual(self.state()["version"], version)                  # the show view hears that it closed
+        self.assertEqual(self.state()["screens"], [])                          # it has closed
+        self.assertNotEqual(self.state()["version"], version)                  # and the show view hears of it
         self.assertEqual(self.show.feeds[1].screens(), [])                     # no turn for one that isn't there
 
     def test_a_screen_keeps_its_name_feed_and_delay_while_its_away(self):
@@ -243,15 +246,12 @@ class ShowTest(unittest.TestCase):
         self.show.change({"screen": "b", "feed": 3, "name": "Kitchen", "sound_ms": 90})
         self.now += 86400
         for again in (self.show, self.new()):                                  # also when hubd was restarted
-            self.assertEqual([(s["id"], s["label"], s["name"], s["open"]) for s in again.state()["screens"]],
-                             [("a", "Mac", "", False), ("b", "Mac 2", "Kitchen", False)])
+            self.now += show.SCREEN_SEEN_S
+            self.assertEqual(again.state()["screens"], [])                     # only those that are open are listed
             self.assertEqual(again.wait(None, "b", timeout=0, device="Mac", feed=5)["feed"], 3)
-            self.assertEqual(again.state()["screens"][1]["sound_ms"], 90)
+            self.assertEqual([(s["label"], s["name"], s["sound_ms"]) for s in again.state()["screens"]],
+                             [("Mac 2", "Kitchen", 90)])
             self.assertEqual(again.screen_names(), {"a": "Mac", "b": "Kitchen"})
-        with self.assertRaises(ValueError):
-            self.show.change({"screen": "b", "forget": True})                  # it's open
-        self.show.change({"screen": "a", "forget": True})
-        self.assertEqual([s["id"] for s in self.new().state()["screens"]], ["b"])
         for bad in ({"feed": 6}, {"feed": True}, {"name": 3}, {"name": "x" * 33}, {"seen": 1}, {"look": {}}):
             with self.assertRaises(ValueError):
                 self.show.change(dict(bad, screen="b"))

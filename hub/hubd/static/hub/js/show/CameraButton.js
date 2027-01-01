@@ -1,5 +1,5 @@
 // One camera: its name on a small picture that is renewed every few seconds. Press it and the
-// feed's screens change to it a moment later and stay on it. Small: the other feeds showing it.
+// feed's screens change to it a moment later and stay on it. Small: the other feeds showing it. In the feed's settings.
 import { html } from "shared/html.js";
 import { feedName } from "./with-choice.js";
 
@@ -7,7 +7,7 @@ export function CameraButton({ store, camera, number }) {
   const { program, next, left_out: leftOut, auto } = store.state;
   const on = program === camera.id;
   const coming = next && next.camera === camera.id;
-  const elsewhere = store.hub.feeds.filter(feed => feed.number !== store.feed && feed.program === camera.id && store.hub.screens.some(screen => screen.open && screen.feed === feed.number));
+  const elsewhere = store.hub.feeds.filter(feed => feed.number !== store.feed && feed.program === camera.id && store.hub.screens.some(screen => screen.feed === feed.number));
   const still = store.stills[camera.id];
   const classes = ["show-camera", on && "on", coming && (auto ? "next" : "coming"), !camera.picture && "dark"].filter(Boolean).join(" ");
   return html`

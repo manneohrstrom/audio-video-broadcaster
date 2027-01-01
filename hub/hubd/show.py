@@ -3,7 +3,8 @@
 There are five feeds (user, 2026-12-31), each on auto-cut or fixed to one camera (feed.py), and
 every screen (/screen) is on one of them, or on none: one the hub has never seen shows the logo
 until it's put on a feed in the show view. A screen is known by an id its browser keeps, so the hub
-remembers its name, its feed and its sound's delay while it's away (user, 2027-01-01).
+remembers its name, its feed and its sound's delay while it's away. The pages only hear of the
+screens that are open (user, 2027-01-01).
 
 The hub decides, so it doesn't depend on any page being open. The show view sends choices; every
 screen follows its feed and fetches one camera's video at a time (relay.py). A change is
@@ -69,6 +70,7 @@ class Show:
         # id -> KEPT_OF_A_SCREEN and "seen": every screen that's remembered, the one known longest in front
         self.screens = {screen: dict(kept, seen=float("-inf")) for screen, kept in screens.items()}
         self.feeds = [Feed(self, number, feeds[number - 1]) for number in range(1, FEEDS + 1)]
+        self.told_open = []       # the screens that were open when the pages last heard
         self.looked_at = float("-inf")
 
     # -- what the pages see
@@ -83,9 +85,8 @@ class Show:
             return dict(self.shared_state(), feeds=[feed.state() for feed in self.feeds],
                         cameras=[dict(camera, picture=self.usable(camera["id"])) for camera in self.cameras],
                         live=self.is_live(), message=self.message,
-                        screens=[{"id": screen, "open": self.is_open(screen),
-                                  **{key: seen[key] for key in KEPT_OF_A_SCREEN}}
-                                 for screen, seen in self.screens.items()])
+                        screens=[{"id": screen, **{key: seen[key] for key in KEPT_OF_A_SCREEN}}
+                                 for screen, seen in self.screens.items() if self.is_open(screen)])
 
     def is_open(self, screen):
         """Is this screen here now, or only remembered?"""
@@ -164,9 +165,8 @@ class Show:
         """From the show view. Two kinds:
 
         {"screen": id, ...}: a screen's "feed" (0: none), "name", and/or "sound_ms": how much later (below 0:
-        earlier) its sound is, for a TV or speaker with a delay of its own. Or "forget": true, for one that isn't
-        open. {"feed": number, ...}: a feed's "camera" (go there and stay) and/or any of feed.SETTINGS; no "feed"
-        means the first one.
+        earlier) its sound is, for a TV or speaker with a delay of its own. {"feed": number, ...}: a feed's
+        "camera" (go there and stay) and/or any of feed.SETTINGS; no "feed" means the first one.
         """
         with self.changed:
             now = self.clock()
@@ -188,14 +188,9 @@ class Show:
             return self.state()
 
     def change_screen(self, screen, wanted):
-        """A screen's new name, feed or delay, or forget it (called with the lock held)."""
+        """A screen's new name, feed or delay (called with the lock held)."""
         if screen not in self.screens:
             raise ValueError("the hub doesn't know that screen any more")
-        if "forget" in wanted:
-            if self.is_open(screen):
-                raise ValueError("that screen is open: close it first")
-            del self.screens[screen]
-            return
         self.screens[screen].update(check_screen(wanted))
 
     def save(self):
@@ -266,14 +261,15 @@ class Show:
         if self.message and now - self.message_at > MESSAGE_FOR_S:
             self.message = ""
         sound = self.sound()
-        if self.news() != before or sound != self.told_sound:
-            self.told_sound = sound
+        is_open = [screen for screen in self.screens if self.is_open(screen)]      # one goes by not asking any more
+        if self.news() != before or sound != self.told_sound or is_open != self.told_open:
+            self.told_sound, self.told_open = sound, is_open
             self.announce()
 
     def news(self):
         """What the pages want to hear about when it changes, besides the feeds."""
         state = self.state()
-        return [dict(camera) for camera in state["cameras"]], state["screens"], state["message"]
+        return [dict(camera) for camera in state["cameras"]], state["message"]
 
     def end(self, now):
         """LIVE has ended: nothing on, and ready for the next one (called with the lock held)."""
