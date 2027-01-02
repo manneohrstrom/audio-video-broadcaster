@@ -9,6 +9,7 @@ The detailed session log up to 2026-12-31, and the plans and test reports from b
 ## January 2027
 
 ### 2027-01-02
+- **The signal map no longer says who is on the screens' Wi-Fi, and the code for it is gone.** The hub asked the Netgear about every 20 seconds while a hub page was open, and each time the Netgear sent some 80 broadcasts to find its devices. The studio's Wi-Fi couldn't pass them on fast enough, the start signal between the Pis came up to 15 seconds late, and a plain REC started 9 seconds apart after three tries. Without it, the signal takes about 0.1 s, and the Pis start within 8 ms.
 - **STOP reaches a camera that missed it.** The hub asked each Pi once to end LIVE; one request got lost after a 17-minute session, and that Pi streamed on until STOP was pressed again. The hub now asks again every few seconds until it has stopped, says so, and logs why it failed.
 - **Chrome no longer lowers a phone's frame rate by itself** in LIVE. In that session both Pixel 3a's went down to 20 fps again and again, one for a quarter of the time and the other for more than half. Chrome judges by how long a frame takes to encode, which on a 3a is just at its limit. Not yet tried on a 3a since.
 - **The monitor and cameras views show a Pi's light red while it saves LIVE.** It was blue, as if it only streamed; the deck had it right. In the cameras view a recording phone was green.

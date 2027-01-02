@@ -160,16 +160,11 @@ On top of the monitor: what comes into the hub on the left, what goes out on the
 
 The screens can have a Wi-Fi of their own, so that they don't share the air with the phones and the cameras. Here it's a NETGEAR R6800 in **access point mode**, between the house's main router and the cable to the studio. It must be in that mode: as a router it would put the screens on a network where they can't find the hub.
 
-On the signal map, the screens and phones on it are a group with the Wi-Fi's name, apart from those on the "main network" (phones and laptops like to drift back: have them forget the other Wi-Fi). A device gets its group within about 20 s of joining. For this the hub asks the access point who is on it (`hub/hubd/screens_wifi.py`), only while somebody has the hub page open; the first answer takes some 10 s.
+Setting it up (once), in the access point's settings: access point mode, and 5 GHz on a fixed channel the main router doesn't use. 2.4 GHz can stay on when it's in another building than the cameras; near them, turn it off. Put the screens on the 5 GHz name either way.
 
-Setting it up (once):
-1. In the access point's settings: access point mode, 5 GHz on a fixed channel the main router doesn't use. 2.4 GHz can stay on when it's in another building than the cameras; near them, turn it off. Put the screens on the 5 GHz name either way.
-2. Give it a DHCP reservation on the router. The hub sends the password to that address.
-3. In `deploy/group_vars/hub.yml` set `hubd_screens_wifi`: `type: netgear` and `address: <ip>`. Optional: `user` (default `admin`) and `name`, what the map calls it (default: the Wi-Fi's own name without "-5G").
-4. Put its admin password in a file called `screens_wifi_password` in the repo folder on the Mac (it's in `.gitignore`; the repo is public). It crosses the home network unencrypted, as the R6800 drops these requests over HTTPS, so use one you have nowhere else.
-5. Deploy the hub.
+The hub knows nothing about this Wi-Fi, and the signal map doesn't say who is on it. Phones and laptops like to drift back to the main one: have them forget it.
 
-With `type: null`, or without the password file, the map just doesn't say who is on which Wi-Fi. Another make needs a small class of its own in `screens_wifi.py`, next to `Netgear`. A wrong password is tried again after 10 minutes, and said in hubd's log.
+**The Pis start seconds apart?** They start on a multicast from the first one, and our Deco mesh passes on only a few multicasts and broadcasts a second over Wi-Fi, all devices in the house together. With more than that, a queue builds up and the signal comes up to 15 seconds late. Look for a device that sends many (`tcpdump -i eth0 broadcast or multicast` on the hub), or restart the mesh.
 
 ## Phone notifications (ntfy)
 

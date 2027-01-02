@@ -41,16 +41,14 @@ test("a screen: its network or the device itself", () => {
   assert.equal(describeScreen({ ...screen, mbps: 0 }).text, "waiting");
 });
 
-test("groups by network, with the other traffic last", () => {
-  const device = (id, kind, mbps, on) => ({ id, kind, mbps, seen: { on_screens_wifi: on } });
-  const devices = [device("a", "screens", 9, true), device("b", "screens", 8, false), device("c", "screens", 7, true), device("d", "screens", 0, null)];
-  const other = { in: [], out: [{ what: "youtube", mbps: 20 }, { what: "new thing", mbps: 3 }, { what: "archive", mbps: 4, on_screens_wifi: true }] };
+test("groups by kind, with the other traffic last", () => {
+  const device = (id, kind, mbps) => ({ id, kind, mbps });
+  const devices = [device("a", "screens", 9), device("p", "phones", 8), device("b", "screens", 7)];
+  const other = { in: [], out: [{ what: "youtube", mbps: 20 }, { what: "new thing", mbps: 3 }] };
   const shape = (...args) => groupsOf(...args).map(group => [group.name, group.mbps, group.devices.map(one => one.name || one.id)]);
-  assert.deepEqual(shape(devices, { screens_wifi: "Gallery", other, others_on_screens_wifi: 2 }, "out"), [
-    ["screens · Gallery", 16, ["a", "c"]], ["screens · main network", 8, ["b"]], ["screens", 0, ["d"]],       // d: not known yet
-    ["other", 23, ["YouTube", "something else"]], ["other · Gallery", 4, ["archive, editor", "2 more devices"]]]);
-  assert.deepEqual(shape(devices, { screens_wifi: null, other }, "in"), [["screens", 24, ["a", "b", "c", "d"]]]);
-  assert.deepEqual(groupsOf([], { screens_wifi: null }, "in"), []);
+  assert.deepEqual(shape(devices, { other }, "out"), [["screens", 16, ["a", "b"]], ["phones", 8, ["p"]], ["other", 23, ["YouTube", "something else"]]]);
+  assert.deepEqual(shape(devices, { other }, "in"), [["screens", 16, ["a", "b"]], ["phones", 8, ["p"]]]);
+  assert.deepEqual(groupsOf([], {}, "in"), []);
 });
 
 test("a screen's video and audio are two streams", () => {

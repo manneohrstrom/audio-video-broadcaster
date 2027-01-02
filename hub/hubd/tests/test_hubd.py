@@ -533,13 +533,11 @@ class HubTest(unittest.TestCase):
         self.hub.take_sound.path = lambda name: sound
         get("/api/status")                                     # the hub's own services: nobody is looking
         get("/media/20261115-171313/cam1.mov")
-        self.assertFalse(self.hub.screens_wifi.wanted())
         self.assertEqual(self.hub.traffic.counted["out"], 0)
         with mock.patch.object(hubd.Handler, "from_the_network", lambda handler: True):
             get("/api/status")
             self.assertEqual(get("/media/20261115-171313/cam1.mov")[0], 200)
             self.assertEqual(get("/media-playback/20261207-0a.pcm?screen=k-7")[0], 200)
-        self.assertTrue(self.hub.screens_wifi.wanted())
         self.assertEqual(self.hub.traffic.counted["out"], 1010240)
         self.assertEqual(self.hub.traffic.pieces_rate(("sound", "k-7")), 1.0)
 

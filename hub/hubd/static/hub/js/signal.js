@@ -1,5 +1,5 @@
 // What the monitor's signal map says, from the hub's numbers (hub/hubd/traffic.py): every camera
-// and screen in words, grouped by the network it's on, and one verdict. Plain numbers, not shares:
+// and screen in words, grouped by kind, and one verdict. Plain numbers, not shares:
 // how much the Wi-Fi can carry isn't known. No pictures in here, so it can be tested.
 
 const LOSING_PERCENT = 1, SMOOTH = 0.8;        // a screen shows at least this share of the pictures it is sent
@@ -56,12 +56,6 @@ export function describeScreen({ mbps, silent, hidden, lost_percent: lost, sent_
   return { tone: "good", text: speed(mbps) + (shown == null ? "" : ` · ${Math.round(shown)} fps`), mbps };
 }
 
-/** Which network, after the kind of device: " · Gallery". Nothing when it isn't known. */
-function networkOf(seen, traffic) {
-  if (!traffic.screens_wifi || seen?.on_screens_wifi == null) return "";
-  return ` · ${seen.on_screens_wifi ? traffic.screens_wifi : "main network"}`;
-}
-
 const OTHER = {
   audio: { name: "audio file", icon: "note", says: "coming in" },
   archive: { name: "archive, editor", icon: "play", says: "playing" },
@@ -70,21 +64,18 @@ const OTHER = {
 };
 
 /** The devices on one side of the map as groups: [{ name, mbps, devices }], with mbps the group's total. way: "in" (cameras) or "out" (screens), for the group of the other traffic.
- *  devices: { id, kind, seen, mbps, ... }, kind the group's name without its network. */
+ *  devices: { id, kind, mbps, ... }, kind the group's name. */
 export function groupsOf(devices, traffic, way) {
   const groups = [];
   const add = (name, device) => {
     const group = groups.find(one => one.name === name) || groups[groups.push({ name, devices: [] }) - 1];
     group.devices.push(device);
   };
-  for (const device of devices) add(device.kind + networkOf(device.seen, traffic), device);
-  for (const { what, mbps, on_screens_wifi: on } of traffic.other?.[way] || []) {
+  for (const device of devices) add(device.kind, device);
+  for (const { what, mbps } of traffic.other?.[way] || []) {
     const { name, icon, says } = OTHER[what] || OTHER.rest;
-    add("other" + networkOf({ on_screens_wifi: on }, traffic), { id: `other-${what}-${on}`, name, icon, tone: "other", text: `${speed(mbps)} · ${says}`, mbps });
+    add("other", { id: `other-${what}`, name, icon, tone: "other", text: `${speed(mbps)} · ${says}`, mbps });
   }
-  const more = way === "out" && traffic.screens_wifi ? traffic.others_on_screens_wifi || 0 : 0;      // they send the hub nothing
-  if (more) add(`other · ${traffic.screens_wifi}`, { id: "other-devices", name: more === 1 ? "1 more device" : `${more} more devices`,
-                                                     icon: "antenna", tone: "off", text: "not using the hub", mbps: 0 });
   return groups.map(group => ({ ...group, mbps: group.devices.reduce((sum, device) => sum + device.mbps, 0) }));
 }
 
