@@ -13,20 +13,21 @@ import { SendingBar } from "./Sending.js";
 import { Chip } from "shared/chip.js";
 import { Download, DriveChip, ListenKey } from "./Chip.js";
 import { SongHistory } from "./SongHistory.js";
+import { StorageTrail } from "./StorageTrail.js";
 import { TakeMoment } from "./TakeMoment.js";
 import { newSong, renameSong } from "../api.js";
-import { clockAhead, fmtBytes, fmtDur, fmtEta, takeStart } from "../format.js";
+import { clockAhead, fmtDur, fmtEta, takeStart } from "../format.js";
 import { STEPS, PREP_STEPS, camerasOf, allCamerasOf, isPhone, notIngested, labelOf, prepOf, prepUnfinished, readyForEdits } from "../takes.js";
 import { EditableName, takeName } from "../names.js";
 
 /** The take's heading: its name (click the pencil to change it), the id in brackets once named. */
 /** The take's name, big, and under it its light (the tooltip says what the colour means) and the
- * plain facts: its id (when it has a name), when, how long, how much. */
-function TakeTitle({ id, names, say, led, meaning, facts }) {
+ * plain facts: its id (when it has a name), when, how long, and where its video is. */
+function TakeTitle({ id, take, names, say, led, meaning, facts }) {
   const name = takeName(names, id);
   return html`<h3><${EditableName} kind="takes" id=${id} given=${name} fallback=${id} say=${say} showId=${false} /></h3>
     <small class="take-facts"><span class="take-light" role="img" aria-label=${meaning} title=${meaning}><i class=${"led " + led}></i></span>
-      <span>${[name && id, ...facts].filter(Boolean).join(" · ")}</span></small>`;
+      <span>${[name && id, ...facts].filter(Boolean).join(" · ")}<${StorageTrail} take=${take} /></span></small>`;
 }
 
 /** A phone's files are already on the hub: its "pull" takes them in from where they were
@@ -171,7 +172,7 @@ function WaitingTake({ id, take, queued, names, ...rest }) {
   const dropped = rows.reduce((sum, [, v]) => sum + (v.dropped || 0), 0);
   return html`
     <article class="take waiting">
-      <header><${TakeTitle} id=${id} names=${names} say=${rest.say}
+      <header><${TakeTitle} id=${id} take=${take} names=${names} say=${rest.say}
                  led="amber" meaning=${queued ? "Amber: waiting for its turn to be copied to the drive" : "Amber: still on the cameras, not copied to the drive yet"}
                  facts=${[takeStart(id), length ? fmtDur(length) : "", rows.length + (rows.length === 1 ? " camera" : " cameras")]} />
         <span class="take-state warn">${queued ? "queued for ingest" : "on the cameras · not ingested yet"}</span></header>
@@ -209,10 +210,6 @@ function TakeCard({ id, take, paused, driveOk, names, quiet, ...rest }) {
   const failed = cameras.some(([, v]) => v.error) || prepSteps.some(step => step.state === "failed");
   const length = Math.max(recorded ? recorded.length_s : 0, ...cameras.map(([, v]) => v.duration_s || 0));
   const etas = cameras.map(([, v]) => v.eta_s).concat(prepRunning ? [activity.eta_s] : []).filter(x => x != null);
-  // Size: what's on the drive once written, otherwise what will be pulled from the cameras.
-  const onDrive = cameras.reduce((sum, [, v]) => sum + (v.mov_bytes || 0), 0);
-  const toPull = cameras.reduce((sum, [, v]) => sum + ((v.done || []).includes("written") ? 0 : v.src_bytes || 0), 0);
-  const size = [onDrive ? fmtBytes(onDrive) + " on drive" : "", toPull ? fmtBytes(toPull) + " from cameras" : ""].filter(Boolean).join(" + ");
   const tone = take.drive_absent || take.deleting ? "absent" : allDone ? "done" : failed ? "error" : active ? "active" : "";
   const led = { done: "green", error: "red", active: "blue", absent: "off" }[tone] || "amber";
   const meaning = {
@@ -231,8 +228,8 @@ function TakeCard({ id, take, paused, driveOk, names, quiet, ...rest }) {
   return html`
     <article class=${"take " + tone}>
       <${TakeMoment} id=${id} cameras=${withPreview} quiet=${quiet} />
-      <header><${TakeTitle} id=${id} names=${names} say=${rest.say} led=${led} meaning=${meaning}
-                 facts=${[takeStart(id), length ? fmtDur(length) + " of video" : "", size]} />${state}</header>
+      <header><${TakeTitle} id=${id} take=${take} names=${names} say=${rest.say} led=${led} meaning=${meaning}
+                 facts=${[takeStart(id), length ? fmtDur(length) + " of video" : ""]} />${state}</header>
       ${allDone
         ? html`<p class="note">${cameras.map(([c, v], i) => html`${i ? " · " : ""}${label(c)}: ${v.frames_out != null ? v.frames_out + " frames" : "done"}${v.repeated > 0 ? ` (${v.repeated} repeated)` : v.repeated < 0 ? ` (${-v.repeated} skipped to fit 30 fps)` : ""}${v.dropped ? `, ${v.dropped} dropped on camera` : ""}<${RoughNote} camera=${v} />`)}</p>`
         : cameras.map(([c, v]) => html`

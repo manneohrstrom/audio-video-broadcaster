@@ -39,8 +39,7 @@ export function ShowView({ go, say, unsay, status, ingest, refreshStatus }) {
   return html`
     <section class="show-view" aria-label="Show">
       <${Feeds} store=${store} open=${open} />
-      ${!state.cameras.length && html`<p class="empty">${status && status.playback ? "The edit is about to start…"
-        : html`Nothing is on air. Press live on the <button class="link" onClick=${() => go("deck")}>deck</button>, or play the playlist.`}</p>`}
+      ${!state.cameras.length && status && status.playback && html`<p class="empty">The edit is about to start…</p>`}
       ${status && status.playlist && html`<${Playlist} status=${status} ingest=${ingest} say=${say} go=${go} refreshStatus=${refreshStatus} />`}
       ${opened && html`<${ShowDialog} store=${store} opened=${opened} close=${() => open(null)} />`}
     </section>`;

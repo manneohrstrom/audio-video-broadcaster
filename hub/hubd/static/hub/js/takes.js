@@ -63,6 +63,30 @@ export function readyForEdits(take) {
   return cameras.some(onDrive) && cameras.every(camera => onDrive(camera) || camera.gave_up || camera.lost || camera.stuck);
 }
 
+/** Where a take's video is now, in bytes: on the cameras (phones too), on the hub's SD card, or on the
+ *  STUDIO drive (user, 2027-01-02). Each recording counts once, at the furthest place it has reached: a
+ *  camera keeps its copy until the one on the drive is checked. unknown: one whose size nobody told. */
+export function whereItIs(take) {
+  const recorded = (take.recorded && take.recorded.cameras) || {};
+  const at = { cameras: 0, hub: 0, drive: 0, unknown: false };
+  for (const [id, camera] of allCamerasOf(take)) {
+    const told = recorded[id] || {}, done = camera.done || [];
+    const size = camera.src_bytes || told.bytes || 0;
+    if (done.includes("written")) at.drive += camera.mov_bytes || size;
+    else if (told.uploading) {
+      at.hub += told.hub_bytes || 0;
+      if (!told.lost) at.cameras += told.phone_bytes || 0;
+      if (told.phone_bytes == null && !told.lost) at.unknown = true;
+    } else {
+      const pulled = isPhone(take, id) || done.includes("pulled") ? 1 : camera.step === "pulled" ? camera.progress || 0 : 0;
+      at.hub += size * pulled;
+      at.cameras += size * (1 - pulled);
+      if (!size) at.unknown = true;
+    }
+  }
+  return at;
+}
+
 /** A camera's name: the one given on the hub page, else a phone's own label, else its id. */
 export function labelOf(take, cameraId, names) {
   return givenCameraName(names, cameraId) || (take[cameraId] && take[cameraId].label) ||

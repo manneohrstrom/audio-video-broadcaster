@@ -3,7 +3,7 @@
 import { html } from "shared/html.js";
 import { SendingBar, sendingOf } from "./Sending.js";
 import { Icon } from "shared/icons.js";
-import { fmt, hms, shownMode, when } from "../format.js";
+import { fmt, hms, isRecording, shownMode, when } from "../format.js";
 import { pictureText } from "../picture.js";
 import { identifyPhone, reloadPhone } from "../api.js";
 import { SignalMap } from "./SignalMap.js";
@@ -63,7 +63,7 @@ function CameraPanel({ name, node, settings, history, names, say, refresh }) {
   }
   const st = node.status || {};
   const mode = shownMode(st.mode);
-  const tone = mode === "recording" ? "recording" : mode === "live" ? "live" : (node.problems || []).length || node.slow ? "warn" : "ok";
+  const tone = isRecording(node) ? "recording" : mode === "live" ? "live" : (node.problems || []).length || node.slow ? "warn" : "ok";
   const take = st.take;
   const dropped = take ? take.dropped_so_far || 0 : 0;
   const syncUs = take && take.sync_difference_us;

@@ -47,7 +47,7 @@ import traffic  # noqa: E402
 import editor_projects  # noqa: E402
 import health_history  # noqa: E402
 
-VERSION = "0.104.1"
+VERSION = "0.107.0"
 LOOK_TABLE_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")         # a colour table's file name
 YOUTUBE_CHANNEL_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")   # a channel login's file name
 SHOT_LINGER_S = 1.5         # the camera icon stays on this long after a still
@@ -342,6 +342,7 @@ def take_summary(take_id, manifests, errors, limit_us=1000):
         cams[name] = {k: m.get(k) for k in ("frames", "duration_s", "dropped_frames", "exit_code",
                                             "pts_source", "sync_role", "first_frame_wallclock_ns",
                                             "sync_difference_us", "ended_early")}
+        cams[name]["bytes"] = (m.get("files") or {}).get("video.h264")
         if m.get("first_frame_wallclock_ns"):
             wcs.append(m["first_frame_wallclock_ns"])
     frames = [c["frames"] for c in cams.values() if c["frames"] is not None]
@@ -474,6 +475,8 @@ class Hub:
         # The Pis that should be on air: one that restarts during LIVE is put back (keep_live).
         # None until the first poll, like phones_live.
         self.nodes_live, self.relive_at = None, {}
+        self.stop_owed = set()      # Pis that LIVE's end didn't reach: asked again until they stop
+        self.restop_at = {}
         self.record_too = live_record.Switch(os.path.join(cfg["state_dir"], "live_record.json"))
         self.names = names.Names(os.path.join(cfg["state_dir"], "names.json"))   # user's names: cameras, takes
         # What each camera shows (docs/smart-cut.md): current ones, and per take.
@@ -715,8 +718,8 @@ class Hub:
     def phone_poll(self, body, address=None):
         """Answer a phone page's poll: what the rig is doing, and what the phone should do."""
         with self.lock:
-            rig = {"state": self.state, "take_id": (self.take or {}).get("take_id")}
             live = self.phones_live
+            rig = {"state": self.state, "take_id": (self.take or {}).get("take_id"), "live": bool(live)}
         answer = self.phones.poll(body, rig)
         self.traffic.seen_at(answer["id"], address)
         answer["name"] = self.names.camera(answer["id"])     # given on the hub page, or None
@@ -1284,6 +1287,7 @@ class Hub:
         return result
 
     RELIVE_EVERY_S = 30
+    RESTOP_EVERY_S = 4.0        # a Pi that LIVE's end didn't reach is asked again this often
 
     def keep_live(self):
         """Every poll: a Pi that restarted during LIVE (power, a crash) goes back on air.
@@ -1298,6 +1302,13 @@ class Hub:
                         and now - self.relive_at.get(n, 0) >= self.RELIVE_EVERY_S):
                     self.relive_at[n] = now
                     self.spawn(self._relive, n)
+            for n in sorted(self.stop_owed):
+                st = self.status[n]
+                if st and not self.misses[n] and st.get("mode") == "idle":
+                    self.stop_owed.discard(n)
+                elif st and not self.misses[n] and now - self.restop_at.get(n, 0) >= self.RESTOP_EVERY_S:
+                    self.restop_at[n] = now
+                    self.spawn(self._stop_late, n)
 
     def _relive(self, n):
         if not self.op_lock.acquire(blocking=False):
@@ -1310,6 +1321,21 @@ class Hub:
             self.push_live(n)
         except Exception as e:  # noqa: BLE001 - tried again
             log("%s not back on air: %s" % (n, e))
+        finally:
+            self.op_lock.release()
+
+    def _stop_late(self, n):
+        """LIVE is off, but the request to stop didn't reach this Pi (2027-01-02: it streamed on until STOP was pressed again)."""
+        if not self.op_lock.acquire(blocking=False):
+            return                                  # REC, STOP or LIVE is at it: next time
+        try:
+            if n not in self.stop_owed or self.state != "idle":
+                return
+            log("%s didn't get LIVE's stop: asking again" % n)
+            self.nodes.post(n, "/live/stop", timeout=25)
+            self.stop_owed.discard(n)
+        except Exception as e:  # noqa: BLE001 - tried again
+            log("%s still not stopped: %s" % (n, e))
         finally:
             self.op_lock.release()
 
@@ -1429,14 +1455,16 @@ class Hub:
                 "problems": problems,
                 "started_at": min(wc) / 1e9 if wc else e.get("started_at"),
                 "length_s": max([c.get("duration_s") or 0 for c in cams.values()] or [0]),
-                "cameras": {n: {"frames": c.get("frames"), "dropped": c.get("dropped_frames") or 0}
+                "cameras": {n: {"frames": c.get("frames"), "dropped": c.get("dropped_frames") or 0,
+                                "bytes": c.get("bytes")}
                             for n, c in sorted(cams.items())},
             }
             for part, m in self.phones.manifests(tid).items():
                 done = bool(m and m.get("complete"))            # every piece on the hub (ingest joins them)
                 takes[tid]["recorded"]["cameras"][part] = {
                     "label": (m or {}).get("label"), "frames": m.get("frames") if done else None,
-                    "dropped": (m.get("dropped_frames") or 0) if done else 0, "phone": True, "uploading": not done}
+                    "dropped": (m.get("dropped_frames") or 0) if done else 0, "phone": True, "uploading": not done,
+                    "bytes": m.get("bytes") if done else None}
                 if not done:
                     takes[tid]["recorded"]["cameras"][part].update(self.phones.sending(tid, part))
                 if done:
@@ -1940,6 +1968,12 @@ class Hub:
                 self.phones_live = False
             with self.holding_cameras():
                 ok, err = self._parallel(names, lambda n: self.nodes.post(n, path, timeout=25))
+            self.stop_owed -= set(names)
+            if not on:
+                self.stop_owed |= set(err)
+                for n, e in sorted(err.items()):
+                    log("%s: LIVE's stop failed: %s" % (n, e))
+                err = {n: "%s. It may still be live; the hub keeps asking it to stop." % e for n, e in err.items()}
             if on:
                 self.nodes_live = (self.nodes_live or set()) | set(ok)
                 # MediaMTX starts from mediamtx.yml: give each stream the hub's settings
@@ -2338,7 +2372,9 @@ class Handler(BaseHTTPRequestHandler):
         # the hub page (static/hub, Preact like the editor); /snap opens its focus view
         if path in ("/", "/index.html", "/snap"):
             return self._app_static("hub", "index.html")
-        name = {"/phone": "phone.html", "/phone/tripod": "phone.html"}.get(path, path.lstrip("/"))
+        if path in ("/phone", "/phone/tripod"):
+            return self._send(200, h.phones.page.html(), STATIC_TYPES[".html"])
+        name = path.lstrip("/")
         if "/" in name or name.startswith("."):
             return self._send(404, {"error": "not found"})
         p = os.path.join(h.cfg["static_dir"], name)

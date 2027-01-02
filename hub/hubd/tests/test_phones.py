@@ -49,16 +49,63 @@ class PhonesTest(unittest.TestCase):
     def poll(self, name="phone-aaaa", page="pageAAAAAAAA", **st):
         return self.ph.poll(dict({"device": name, "page": page, "state": "ready"}, **st), self.rig)
 
+    def test_a_phone_with_an_older_page_is_pointed_out(self):
+        path = os.path.join(tempfile.mkdtemp(), "phone.html")
+        with open(path, "w") as f:
+            f.write('const CODE = "__PAGE_CODE__";')
+        page = self.ph.page = phones.PhonePage(path)
+        self.assertEqual(page.html().decode(), 'const CODE = "%s";' % page.code())
+
+        def old():
+            phone = self.ph.snapshot(None)["phone-aaaa"]
+            self.assertEqual(phone["old_page"], any("older version" in p for p in phone["problems"]))
+            return phone["old_page"]
+        self.poll()                                     # a page from before they told their code
+        self.assertTrue(old())
+        self.poll(code=page.code())
+        self.assertFalse(old())
+        with open(path, "a") as f:                      # a new page, without a restart of hubd
+            f.write("// new")
+        self.assertTrue(old())
+        self.poll(code=page.code())
+        self.assertFalse(old())
+        self.now[0] += 30                               # gone: nothing to reload
+        self.assertFalse(self.ph.snapshot(None)["phone-aaaa"]["old_page"])
+
+    def test_an_older_tripod_page_is_refreshed_when_nothing_is_going_on(self):
+        code = self.ph.page.code()
+        tripod = {"mode": "tripod", "code": "older"}
+        self.assertFalse(self.poll(mode="handheld", code="older")["reload"])   # it would need a tap to start again
+        for busy in ({"state": "recording"}, {"state": "live", "on_air": True}, {"queue": 2}, {"sending": {"left": 1, "total": 3}}):
+            self.assertFalse(self.poll(**dict(tripod, **busy))["reload"], busy)
+        for rig in ({"state": "recording", "take_id": "20261115-120000"}, {"state": "idle", "take_id": None, "live": True}):
+            self.rig = rig
+            self.assertFalse(self.poll(**tripod)["reload"], rig)
+        self.rig = {"state": "idle", "take_id": None, "live": False}
+        self.assertTrue(self.poll(**tripod)["reload"])
+        self.assertFalse(self.poll(page="pageBBBBBBBB", **tripod)["reload"])   # still old: not round and round
+        self.now[0] += phones.UPDATE_RETRY_S
+        self.assertTrue(self.poll(page="pageBBBBBBBB", **tripod)["reload"])
+        self.now[0] += phones.UPDATE_RETRY_S
+        self.assertFalse(self.poll(page="pageCCCCCCCC", mode="tripod", code=code)["reload"])
+
+    def test_the_real_page_has_a_place_for_its_code(self):
+        page = phones.PhonePage(os.path.join(self.cfg["static_dir"], "phone.html"))
+        self.assertIn(('const CODE = "%s";' % page.code()).encode(), page.html())
+        self.assertNotIn(page.MARK, page.html())
+
     def test_how_far_a_recording_kept_on_the_phone_has_come(self):
         take = "20261116-100000"
         # recorded on air: nothing sent yet
         self.ph.finish(take, "phone-aaaa", {"clock": clock_samples(), "chunks": 4})
         self.poll(state="live", on_air=True)
-        self.assertEqual(self.ph.sending(take, "phone-aaaa"), {"sent": 0, "stuck": False, "held": True, "lost": False})
+        self.assertEqual(self.ph.sending(take, "phone-aaaa"), {"sent": 0, "stuck": False, "held": True, "lost": False,
+                                                                "hub_bytes": 0, "phone_bytes": None})
         chunks(self.ph, take, "phone-aaaa", n=3)
         self.poll()
         self.assertEqual(self.ph.sending(take, "phone-aaaa"),
-                         {"sent": 75, "stuck": False, "held": False, "lost": False})
+                         {"sent": 75, "stuck": False, "held": False, "lost": False,
+                          "hub_bytes": 162, "phone_bytes": 54})
         self.poll(leftovers_checked=True, sending={"left": 1, "total": 4})
         self.assertFalse(self.ph.sending(take, "phone-aaaa")["lost"])
         self.poll(leftovers_checked=True, sending=None)
@@ -278,6 +325,24 @@ class HubPhonesTest(unittest.TestCase):
         cams = self.hub.ingest_state()["takes"][take["take_id"]]["recorded"]["cameras"]
         self.assertEqual((cams["phone-0001"]["frames"], cams["phone-0001"]["uploading"]), (180, False))
         self.assertIn("cam1", cams)
+
+    def test_take_list_says_how_much_of_a_phones_recording_is_where(self):
+        ph, take = self.hub.phones, self.hub.rec()["take_id"]
+        self.hub.phone_poll({"device": "phone-0001", "page": "pageAAAAAAAA", "state": "recording", "take": take})
+        self.hub.stop()
+
+        def phone():
+            told = self.hub.ingest_state()["takes"][take]["recorded"]["cameras"]["phone-0001"]
+            return told.get("hub_bytes"), told.get("phone_bytes"), told["bytes"]
+        chunks(ph, take, "phone-0001", n=2)                     # 54 bytes each
+        self.assertEqual(phone(), (108, None, None))            # the phone hasn't finished: nobody knows yet
+        ph.finish(take, "phone-0001", {"clock": clock_samples(), "chunks": 5})
+        self.assertEqual(phone(), (108, 162, None))             # an older page: guessed from the pieces
+        ph.finish(take, "phone-0001", {"clock": clock_samples(), "chunks": 5, "bytes": 300})
+        self.assertEqual(phone(), (108, 192, None))
+        chunks(ph, take, "phone-0001", n=5)
+        ph.finish(take, "phone-0001", {"clock": clock_samples(), "chunks": 5, "bytes": 270})
+        self.assertEqual(phone(), (None, None, 270))
 
     def test_phones_never_block_rec(self):
         self.hub.phone_poll({"device": "phone-0001", "page": "pageAAAAAAAA", "state": "off", "charging": False})

@@ -33,6 +33,7 @@ false, frames and length from the pieces' frame lists). Joining the pieces into 
 camera layout, with the phone's timing, is ingest's first step for a phone
 (hub/ingest/phone_join.py; user, 2026-11-28), as pulling is for a Pi.
 """
+import hashlib
 import json
 import os
 import re
@@ -52,6 +53,7 @@ PAGE = re.compile(r"^[A-Za-z0-9]{8,40}$")
 NOMINAL_MS = 1000 / 30.0
 MAX_CHUNK = 64 << 20           # ~2 s at 16 Mbps is ~4 MB; anything this big is a mistake
 BYTES_PER_HOUR = 7.2e9         # 16 Mbps cap
+UPDATE_RETRY_S = 300.0         # an older tripod page that stays old after a refresh: try again after this
 SNAP_WINDOW_S = 10.0           # a snapshot request stays open this long
 
 
@@ -125,6 +127,18 @@ def missing_chunks(d, meta):
     return seqs, [s for s in want if s not in skip]
 
 
+def staged_bytes(d):
+    """How much video of a phone's recording is on the hub: its pieces, or the joined file."""
+    total = 0
+    for folder in (d, os.path.join(d, "chunks")):
+        try:
+            with os.scandir(folder) as files:
+                total += sum(f.stat().st_size for f in files if f.name.endswith(".h264"))
+        except OSError:
+            pass
+    return total
+
+
 def quick_summary(d, seqs):
     """What the phone shows when the hub has every piece: frames, length, dropped.
 
@@ -154,7 +168,7 @@ def stage(d, meta):
     man = {"schema": 1, "camera": meta.get("phone"), "label": meta.get("label"), "take_id": meta.get("take_id"),
            "source": "phone",
            "phone_model": (meta.get("info") or {}).get("model"), "complete": not missing, "joined": False,
-           "chunks": len(seqs), "missing_chunks": missing,
+           "chunks": len(seqs), "missing_chunks": missing, "bytes": staged_bytes(d), "phone_bytes": meta.get("bytes"),
            "lost_chunks": [s for s in lost_chunks(meta) if s not in set(seqs)],
            "mount": meta.get("mount"),     # tripod | handheld: the page the phone was on
            "capture_delay_ms": meta.get("capture_delay_ms"),
@@ -166,6 +180,41 @@ def stage(d, meta):
         man.update(quick_summary(d, seqs))
     write_json(os.path.join(d, "manifest.json"), man)
     return man
+
+
+class PhonePage:
+    """The phone page as the hub sends it now, and its code: a short fingerprint of its files.
+
+    A page stays open on a phone for days. Each one reports the code it was sent with, so the hub
+    can tell which phones still run an older page. The file can change without a restart of hubd.
+    """
+
+    MARK = b"__PAGE_CODE__"
+
+    def __init__(self, path, *scripts):
+        self.path = path
+        self.files = (path,) + scripts
+        self.known = None       # (time and size of each file, the code)
+
+    def code(self):
+        """Of the page as it is now, or None if it can't be read."""
+        try:
+            stamp = [(s.st_mtime_ns, s.st_size) for s in map(os.stat, self.files)]
+            if not self.known or self.known[0] != stamp:
+                found = hashlib.sha256()
+                for path in self.files:
+                    with open(path, "rb") as f:
+                        found.update(f.read())
+                self.known = (stamp, found.hexdigest()[:10])
+            return self.known[1]
+        except OSError:
+            return None
+
+    def html(self):
+        """The page, with its code written in."""
+        with open(self.path, "rb") as f:
+            page = f.read()
+        return page.replace(self.MARK, (self.code() or "").encode(), 1)
 
 
 class Phones:
@@ -191,6 +240,8 @@ class Phones:
                 self.mounts = json.load(f)  # name -> "tripod" | "handheld": the page it was last on
         except (OSError, ValueError):
             self.mounts = {}
+        self.page = PhonePage(*(os.path.join(cfg.get("static_dir") or "", name) for name in ("phone.html", "phone-sent.js")))
+        self.updated = {}      # (phone, the page's code) -> when its older page was told to refresh by itself
         self.identify_until = {}    # device id -> time: flash its screen until then
         os.makedirs(self.dir, exist_ok=True)
 
@@ -234,11 +285,25 @@ class Phones:
                 p["cmd"] = None     # stale: the phone can't act on it any more
             want_snap = (now < self.snap_wanted and rig.get("state") == "idle"
                          and self.snaps.get(name, (None, 0))[1] < self.snap_wanted - SNAP_WINDOW_S)
-            reload = bool(p.pop("reload", False))
+            reload = bool(p.pop("reload", False)) or self._update_due(name, mode, body, rig, now)
             if reload:
                 p["released"] = True        # its next page may take over at once
             return {"id": name, "cmd": p["cmd"], "rig": rig, "hub_ns": time.time_ns(), "snap": want_snap,
                     "identify": now < self.identify_until.get(name, 0), "reload": reload}
+
+    def _update_due(self, name, mode, status, rig, now):
+        """Whether to refresh a phone's page by itself, because it's an older version.
+
+        Only a tripod page (it starts its camera again by itself) that has nothing to do, on a rig that
+        has nothing to do. Not over and over, should the phone keep getting the older page.
+        """
+        code = self.page.code()
+        if (mode != "tripod" or not code or status.get("code") == code or rig.get("state") != "idle" or rig.get("live")
+                or status.get("state") != "ready" or on_air(status) or status.get("queue") or status.get("sending")
+                or now - self.updated.get((name, code), -UPDATE_RETRY_S) < UPDATE_RETRY_S):
+            return False
+        self.updated[(name, code)] = now
+        return True
 
     @staticmethod
     def me(name):
@@ -352,7 +417,7 @@ class Phones:
 
     def snapshot(self, free_gb):
         """Every phone seen in the last two minutes, for the hub page."""
-        now = self.clock()
+        now, code = self.clock(), self.page.code()
         with self.lock:
             live = {n: p for n, p in self.phones.items() if now - p["seen"] < 120}
             n_on = sum(1 for p in live.values() if self._online(p, now)) or 1
@@ -360,16 +425,19 @@ class Phones:
             for n, p in sorted(live.items()):
                 online = self._online(p, now)
                 st = p["status"] or {}
+                old = bool(online and code and st.get("code") != code)
                 out[n] = {"label": n, "mode": p.get("mode"),
                           "online": online, "age_s": round(now - p["seen"], 1), "status": st,
-                          "mount": self.mounts.get(n, "tripod"),
-                          "problems": self.problems(n, st, free_gb, n_on) if online else []}
+                          "mount": self.mounts.get(n, "tripod"), "old_page": old,
+                          "problems": self.problems(n, st, free_gb, n_on, old) if online else []}
             return out
 
-    def problems(self, name, st, free_gb, n_phones):
+    def problems(self, name, st, free_gb, n_phones, old_page=False):
         """Warnings only: a phone never blocks REC."""
         p = []
         name = self.given_name(name) or name
+        if old_page:
+            p.append("%s runs an older version of its page: reload it" % name)
         if st.get("state") not in ("ready", "recording", "live"):
             p.append("%s camera not started" % name)
         if st.get("charging") is False:
@@ -446,7 +514,7 @@ class Phones:
 
         How far a recording still partly on the phone has come: {"sent": percent, "stuck": the phone
         is gone, "held": it is on air and sends later, "lost": the phone looked, and doesn't have it
-        any more}.
+        any more, "hub_bytes": on the hub, "phone_bytes": still on the phone, None when it can't be told}.
         """
         man, here = self.manifest(take_id, part) or {}, len(self.have(take_id, part)["have"])
         chunks = (man.get("chunks") or 0) + len(man.get("missing_chunks") or [])   # there at the phone's STOP + not yet
@@ -458,7 +526,11 @@ class Phones:
             held = on_air(st)
             lost = (st.get("state") == "ready" and st.get("leftovers_checked") is True
                     and not st.get("sending") and not held)
-        return {"sent": min(99, 100 * here // chunks) if chunks else 0, "stuck": not online, "held": held, "lost": lost}
+        on_hub, recorded = staged_bytes(self.take_dir(take_id, part)), man.get("phone_bytes")
+        if not isinstance(recorded, (int, float)):      # an older page didn't say: the pieces are much alike
+            recorded = on_hub * chunks / here if here and chunks else None
+        return {"sent": min(99, 100 * here // chunks) if chunks else 0, "stuck": not online, "held": held, "lost": lost,
+                "hub_bytes": on_hub, "phone_bytes": None if recorded is None else max(0, int(recorded) - on_hub)}
 
     def finish(self, take_id, phone, meta):
         """phone is the part folder (phone1, phone1-2 …).

@@ -7,7 +7,8 @@ Everything a browser gets from the hub. There's no build step: the files are ser
 | `hub/` | `/` | The hub page: the deck, show, monitor, cameras and archive views |
 | `editor/` | `/editor/` | The editor: the Cut, Look, Video and Story steps |
 | `show/` | `/screen` | The screens in the room |
-| `phone.html` | `/phone`, `/phone/tripod` | The phone camera page, handheld and in a bracket (plain JavaScript, one file) |
+| `phone.html` | `/phone`, `/phone/tripod` | The phone camera page, handheld and in a bracket (plain JavaScript) |
+| `phone-sent.js` | | Its recording in LIVE: a copy of what the phone sends |
 | `shared/` | `/shared/` | What the pages have in common |
 
 The hub page and the editor are made with Preact and `htm` (templates in plain JavaScript). Each file starts with a comment that says what it's for.

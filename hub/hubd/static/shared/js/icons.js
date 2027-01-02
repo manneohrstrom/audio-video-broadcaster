@@ -53,6 +53,10 @@ const PATHS = {
   upload: () => html`<path d="M12 15V4m-4.5 4.5L12 4l4.5 4.5" /><path d="M5 19.5h14" />`,
   warning: () => html`<path d="M12 4 2.8 20h18.4z" /><path d="M12 10v4.5M12 17.2v.1" />`,
   trash: () => html`<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13" /><path d="M10 11v5.5M14 11v5.5" />`,
+  // Where a recording is: a camera (above), the hub's SD card, the STUDIO drive
+  sdCard: () => html`<path d="M6.5 3h7.8L18 6.8V19.5A1.5 1.5 0 0 1 16.5 21h-9A1.5 1.5 0 0 1 6 19.5v-16z" /><path d="M9.3 6v3M12 6v3M14.7 7v2" />`,
+  drive: () => html`<path d="M3.5 13.5 6.3 5.5h11.4l2.8 8" /><rect x="3.5" y="13.5" width="17" height="6" rx="1.5" /><circle cx="16.8" cy="16.5" r="0.9" fill="currentColor" stroke="none" /><path d="M7 16.5h5" />`,
+  arrowRight: () => html`<path d="M4 12h15M13.5 6.5 19 12l-5.5 5.5" />`,
   eject: () => html`<path d="M5 14 12 6l7 8z" /><path d="M5 18.5h14" />`,
   note: () => html`<path d="M9 17V5l10-2v12" /><circle cx="6.5" cy="17" r="2.5" /><circle cx="16.5" cy="15" r="2.5" />`,
   pencil: () => html`<path d="M4 20l1-4L16 5l3 3L8 19z" /><path d="M14 7l3 3" />`,

@@ -218,9 +218,13 @@
   </div>
 </div>
 <div id="identify"><span id="iname"></span></div>
+<script src="/phone-sent.js"></script>
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
+// Which version of this page is open: the hub writes it in as it sends the page (phones.PhonePage), and
+// warns when a phone still has an older one.
+const CODE = "__PAGE_CODE__";
 const PAGE = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => (b % 36).toString(36)).join("");
 const TRIPOD = document.documentElement.classList.contains("tripod");
 // The phone's id, made once and kept by Chrome (user, 2026-11-21): like a Pi camera's
@@ -238,6 +242,7 @@ const S = {
   encoded: 0, missing: 0, lastTs: null, pendingMeta: new Map(), encoder: null, encCfg: null, reader: null,
   clock: [], doneCmd: null, queue: [], uploaded: 0, bytesUp: 0, uploading: false, chunkDir: null,
   lost: [],               // this take's pieces given up on: unreadable here and not on the hub
+  bytesRecorded: 0,       // this take, for the hub's "where is it" line
   bytesSinceLoad: 0,      // video recorded since the page loaded (RELOAD_AFTER_BYTES)
   battery: null, lastErr: "", hidden: 0, wake: null, opfs: null, maxGapMs: 0, lastArr: null,
   exposureLocked: false,  // a tripod phone's exposure, locked for the take or LIVE (holdExposure)
@@ -245,6 +250,8 @@ const S = {
   onAir: false,           // streaming (LIVE); state says what else goes on ("live" = nothing else)
   liveRun: 0, live: null, // LIVE: which run is current, and what's going out ({width, height, fps, kbps, ...})
   liveSlow: 0,            // seconds in a row the phone was too slow to stream and record
+  sent: null,             // this take is a copy of what LIVE sends: the PhoneSent.SentRecording that makes it (recordSent)
+  encodingMs: null,       // LIVE: how long Chrome takes to encode a frame
   gaveUp: null,           // the take whose recording this phone ended for the stream's sake: not started again
   shutterUs: 30000,       // the rig's shutter, from the hub
   model: null, storageFreeGb: null, rig: null, hubOk: false, recStart: 0,
@@ -511,6 +518,8 @@ document.addEventListener("visibilitychange", () => {
 });
 
 // ---------- recording (driven by the hub)
+// A take without LIVE is encoded here, at 16 Mbit/s. With LIVE the phone encodes once, for the stream,
+// and the recording is a copy of that (phone-sent.js; user, 2027-01-02): up to 8 Mbit/s.
 async function pickEncoder(w, h) {
   for (const codec of ["avc1.640028", "avc1.4d0028", "avc1.42e028"]) {
     for (const hw of ["prefer-hardware", "no-preference"]) {
@@ -523,30 +532,93 @@ async function pickEncoder(w, h) {
 }
 /** Where the page goes when a take is over: LIVE may still be on. */
 function restState() { return S.onAir ? "live" : "ready"; }
-async function startRec(takeId, part) {
+/** withLive: LIVE is on, or comes on with the take. */
+async function startRec(takeId, part, withLive = false) {
   if (S.state !== "ready" && S.state !== "live") return;
   Object.assign(S, {take: takeId, part: part || S.id, seq: 0, buf: [], bufFrames: [], encoded: 0, missing: 0, lastTs: null,
-                    uploaded: 0, bytesUp: 0, clock: [], hidden: 0, maxGapMs: 0, lastArr: null, queue: [], lastErr: "", lost: [], saveErr: null, liveSlow: 0});
+                    uploaded: 0, bytesUp: 0, bytesRecorded: 0, clock: [], hidden: 0, maxGapMs: 0, lastArr: null, queue: [], lastErr: "", lost: [], saveErr: null, liveSlow: 0, sent: null, encCfg: null});
   S.pendingMeta.clear();
   msg("");
   setState("recording");
   await holdExposure();                                    // a tripod phone holds its exposure through the take
   if (S.state !== "recording") return;                     // the take stopped meanwhile
   await pingBurst(8);
-  const ts = S.track.getSettings();
-  S.encCfg = await pickEncoder(ts.width, ts.height);     // before reading frames: configuring later stalls capture
-  if (!S.encCfg) { msg("No H.264 encoder on this phone", true); S.gaveUp = S.take; setState(restState()); return; }
-  S.encoder = new VideoEncoder({output: onChunk, error: e => { S.lastErr = "encoder: " + e.message; hublog({ev: "enc_err", err: String(e)}); liveFirst("the phone's encoder failed"); }});
-  S.encoder.configure(S.encCfg);
+  if (!withLive || !COPIES_SENT) {
+    if (!await startEncoder()) { msg("No H.264 encoder on this phone", true); S.gaveUp = S.take; setState(restState()); return; }
+  } else recordSent();
   S.chunkDir = null;
   if (S.opfs) { try { S.chunkDir = await S.opfs.getDirectoryHandle(S.take + "_" + S.part, {create: true}); } catch (e) {} }
   S.settingsAtRec = S.track.getSettings();
   const proc = new MediaStreamTrackProcessor({track: S.track.clone()});
   S.reader = proc.readable.getReader();
   S.recStart = performance.now();
-  hublog({ev: "rec", settings: S.settingsAtRec, encoder: S.encCfg, exposure_locked: S.exposureLocked});
+  hublog({ev: "rec", settings: S.settingsAtRec, encoder: S.encCfg, from_live: !!S.sent, exposure_locked: S.exposureLocked});
+  if (S.sent) fallBackIfNothingIsSent(S.sent);
   readLoop().catch(e => { S.lastErr = "capture: " + e.message; hublog({ev: "capture_err", err: String(e)}); });
 }
+/** This take's own encoder; false if the phone has none. */
+async function startEncoder() {
+  const {width, height} = S.track.getSettings();
+  const config = await pickEncoder(width, height);       // before reading frames: configuring later stalls capture
+  if (!config) return false;
+  const encoder = new VideoEncoder({output: onChunk, error: e => { S.lastErr = "encoder: " + e.message; hublog({ev: "enc_err", err: String(e)}); liveFirst("the phone's encoder failed"); }});
+  encoder.configure(config);
+  Object.assign(S, {encCfg: config, encoder});
+  return true;
+}
+
+// ---------- the recording of what LIVE sends
+const COPIES_SENT = "RTCRtpScriptTransform" in window && "MediaStreamTrackProcessor" in window;
+const SENT_KEY_EVERY_MS = 1000;        // as the Pis' streams: so that a take can be cut and played from anywhere
+const SENT_NOTHING_MS = 15000;         // no frame to keep for this long into the take: LIVE doesn't connect, or gives no copies
+let sentWorker = null, sentRun = 0;
+/** Have every frame this connection sends copied, while a take wants it. LIVE goes on without when that fails. */
+function copySent(sender) {
+  if (!COPIES_SENT) return;
+  try {
+    if (!sentWorker) {
+      sentWorker = new Worker(URL.createObjectURL(new Blob([PhoneSent.WORKER], {type: "text/javascript"})));
+      sentWorker.onmessage = ({data}) => {
+        if (!S.sent || S.state !== "recording") return;
+        if (data.error) { if (!S.sent.failed) hublog({ev: "sent_err", err: S.sent.failed = data.error}); return; }
+        if (data.key) S.sent.keyAt = performance.now();
+        S.sent.sent({...data, at: data.at - performance.timeOrigin}, S.encodingMs);
+      };
+      sentWorker.postMessage({wanted: !!S.sent});
+    }
+    sender.transform = new RTCRtpScriptTransform(sentWorker, {run: ++sentRun});
+  } catch (e) { hublog({ev: "sent_err", err: String(e)}); }
+}
+function recordSent() {
+  S.sent = new PhoneSent.SentRecording({log: hublog, keep: (data, ts, arr, key) => { S.encoded++; keepFrame(new Uint8Array(data), ts, arr, key); }});
+  S.encCfg = {source: "live stream", codec: "avc1", bitrate: LIVE_MAX_BPS, framerate: 30};
+  if (sentWorker) sentWorker.postMessage({wanted: true});
+}
+function endSent() {
+  if (sentWorker) sentWorker.postMessage({wanted: false});
+  if (S.sent) S.sent.settle(S.encodingMs);               // a very short take: not matched yet
+}
+/** A key frame, when the last one is a while ago (the hub asks for one every 2 s). */
+async function keepKeysComing(sender) {
+  if (!S.sent || S.state !== "recording" || performance.now() - (S.sent.keyAt || 0) < SENT_KEY_EVERY_MS - 100) return;
+  try {
+    const settings = sender.getParameters();
+    await sender.setParameters(settings, {encodingOptions: settings.encodings.map(() => ({keyFrame: true}))});
+  } catch (e) { if (!S.sent.noKeys) hublog({ev: "sent_key_err", err: S.sent.noKeys = String(e)}); }
+}
+/** Nothing of LIVE arrives here: encode for the recording after all. */
+async function fallBackIfNothingIsSent(recording) {
+  for (let without = 0; without < SENT_NOTHING_MS; without += 1000) {
+    await wait(1000);
+    if (S.sent !== recording || S.state !== "recording" || recording.kept) return;
+  }
+  hublog({ev: "sent_nothing", waiting: recording.waiting.length, camera: recording.camera.length});
+  endSent();
+  if (recording.kept) return;                            // that settled it
+  S.sent = null;
+  if (!await startEncoder()) liveFirst("no copy of the stream");
+}
+
 async function readLoop() {
   const reader = S.reader;
   while (true) {
@@ -556,6 +628,8 @@ async function readLoop() {
     if (arr - S.recStart < 500) { f.close(); continue; }     // the camera pipeline settles after REC
     if (S.lastArr !== null) S.maxGapMs = Math.max(S.maxGapMs, arr - S.lastArr);
     S.lastArr = arr;
+    if (S.sent) S.sent.arrived(f.timestamp, arr);
+    if (!S.encoder) { f.close(); continue; }                 // the stream's copy is the recording
     if (S.encoder.encodeQueueSize > 8) { f.close(); continue; }   // shows up as a gap
     S.pendingMeta.set(f.timestamp, arr);
     S.encoder.encode(f, {keyFrame: S.encoded % 30 === 0});
@@ -566,12 +640,15 @@ async function readLoop() {
 function onChunk(chunk) {
   const data = new Uint8Array(chunk.byteLength); chunk.copyTo(data);
   const arr = S.pendingMeta.get(chunk.timestamp); S.pendingMeta.delete(chunk.timestamp);
-  if (S.lastTs !== null && chunk.timestamp - S.lastTs > 50000) S.missing += Math.round((chunk.timestamp - S.lastTs) / 33333) - 1;
-  S.lastTs = chunk.timestamp;
-  const key = chunk.type === "key";
+  keepFrame(data, chunk.timestamp, arr, chunk.type === "key");
+}
+/** An encoded frame for the recording: its time on the camera's clock (µs), and when it arrived in the page. */
+function keepFrame(data, ts, arr, key) {
+  if (S.lastTs !== null && ts - S.lastTs > 50000) S.missing += Math.round((ts - S.lastTs) / 33333) - 1;
+  S.lastTs = ts;
   if (key && S.bufFrames.length >= 60) flushChunk();
   S.buf.push(data);
-  S.bufFrames.push({ts_us: chunk.timestamp, arr_ms: arr, key});
+  S.bufFrames.push({ts_us: ts, arr_ms: arr, key});
 }
 // A piece is one plain byte array, never a Blob (2026-12-07). Chrome frees a Blob's bytes only
 // when the page's garbage collector gets round to the Blob, which it doesn't see as big: pages
@@ -585,6 +662,7 @@ function flushChunk() {
   const item = {take: S.take, part: S.part, seq: S.seq++, data, size: data.byteLength, dir: S.chunkDir,
                 meta: JSON.stringify({frames: S.bufFrames})};
   S.bytesSinceLoad += data.byteLength;
+  S.bytesRecorded += data.byteLength;
   S.buf = []; S.bufFrames = [];
   S.queue.push(item);
   saveLocal(item);
@@ -608,8 +686,7 @@ async function saveLocal(item) {
     if (item.seq % 15 === 0) await writeMeta(item.dir, finishBody());
   } catch (e) { if (!S.saveErr) { S.saveErr = String(e); hublog({ev: "opfs_err", err: S.saveErr}); } }
 }
-// LIVE comes first (user, 2026-12-27): a phone on air gives up its recording, never the
-// stream, when it can't do both or runs out of room. What it has so far stays part of the take.
+// LIVE comes first (user, 2026-12-27): a phone on air gives up its recording, never // stream, when it runs out of room (or can't do both, when it has to encode twice after all). What it has so far stays part of the take.
 const KEEP_FREE_GB = 0.5, MAX_UNSAVED_BYTES = 150e6;
 function liveFirst(why) {
   if (!S.onAir || S.state !== "recording") return;
@@ -687,16 +764,18 @@ function giveUp(seq, err) {
   hublog({ev: "chunk_lost", seq, err: String(err)});
 }
 function finishBody() {
-  return {label: shownName(), clock: S.clock, settings: S.settingsAtRec, settings_end: S.track && S.track.getSettings(), encoder: S.encCfg, chunks: S.seq, lost: S.lost.slice(),
+  return {label: shownName(), clock: S.clock, settings: S.settingsAtRec, settings_end: S.track && S.track.getSettings(), encoder: S.encCfg, chunks: S.seq, bytes: S.bytesRecorded, lost: S.lost.slice(),
           info: {model: S.model, ua: navigator.userAgent, battery: S.battery && {level: S.battery.level, charging: S.battery.charging}},
           stats: {encoded: S.encoded, missing: S.missing, max_arrival_gap_ms: Math.round(S.maxGapMs), hidden: S.hidden, exposure_locked: S.exposureLocked}};
 }
 async function stopRec() {
   if (S.state !== "recording") return;
+  endSent();
   setState("finishing");
   try { await S.reader.cancel(); } catch (e) {}
   if (S.encoder) { try { await S.encoder.flush(); } catch (e) {} try { S.encoder.close(); } catch (e) {} S.encoder = null; }   // closed already after an error
   flushChunk();
+  S.sent = null;
   await pingBurst(8);
   const body = finishBody();
   if (S.chunkDir) { try { await writeMeta(S.chunkDir, body); } catch (e) {} }
@@ -823,9 +902,10 @@ async function sendLeftovers() {
 // ---------- LIVE (user, 2026-12-27): while the hub is live, stream. WebRTC to the
 // hub's MediaMTX, which hands the same video on to the show's screens (hub/hubd/relay.py). H.264 only:
 // that's what goes on without re-encoding. The size is held at the camera's: when the Wi-Fi
-// or the phone can't keep up it drops frames rather than sharpness, and the bitrate falls.
+// or the phone can't keep up it drops frames rather than size, and the bitrate falls.
 // If the connection breaks it's made again, for as long as the hub is live.
-const LIVE_MAX_BPS = 8e6;
+const LIVE_MAX_BPS = 8e6, LIVE_START_KBPS = 5000;
+const LIVE_LOG_S = 30;                              // how it goes, in the phone's log
 const LIVE_SLOW_S = 15;                             // too slow for this long while recording: the recording goes
 const LIVE_RETRY_MS = 2000, LIVE_LOST_MS = 5000;   // no video out for this long: connect again
 async function startLive() {
@@ -862,22 +942,31 @@ async function streamLive(isCurrent) {
   try {
     const link = peer.addTransceiver(S.track, {direction: "sendonly", streams: [S.stream],
                                                sendEncodings: [{maxBitrate: LIVE_MAX_BPS, maxFramerate: 30}]});
+    copySent(link.sender);
     const h264 = RTCRtpSender.getCapabilities("video").codecs.filter(c => c.mimeType.toLowerCase() === "video/h264");
     if (!h264.length) throw new Error("this Chrome can't send H.264");
     link.setCodecPreferences(h264);
-    const settings = link.sender.getParameters();
-    settings.degradationPreference = "maintain-resolution";
-    await link.sender.setParameters(settings);
+    await keepRateAndSize(link.sender);
     await peer.setLocalDescription(await peer.createOffer());
     await addressesFound(peer);
     const r = await fetch("/api/phone/live/" + DEVICE, {method: "POST", headers: {"Content-Type": "application/sdp"}, body: peer.localDescription.sdp});
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "hub " + r.status);
     if (!isCurrent()) return;
-    await peer.setRemoteDescription({type: "answer", sdp: await r.text()});
+    await peer.setRemoteDescription({type: "answer", sdp: PhoneSent.startAt(await r.text(), LIVE_START_KBPS)});
     await watchLive(peer, link.sender, isCurrent);
   } finally {
     peer.close();
     if (S.peer === peer) S.peer = null;
+  }
+}
+/** Chrome must not lower the frame rate by itself. It does when it thinks the phone is too slow, which it judges by
+ *  how long a frame takes to encode; a phone's encoder works on two at a time, and on a Pixel 3a that came out at
+ *  just the limit: 20 fps for 5 s and more at a time, half of a 15-minute session (2027-01-02). */
+async function keepRateAndSize(sender) {
+  for (const preference of ["maintain-framerate-and-resolution", "maintain-resolution"]) {      // an older Chrome has only the second
+    const settings = sender.getParameters();
+    settings.degradationPreference = preference;
+    try { await sender.setParameters(settings); return; } catch (e) { if (preference === "maintain-resolution") throw e; }
   }
 }
 /** The offer carries this phone's addresses, so wait for them (on the LAN: a moment). */
@@ -888,7 +977,7 @@ function addressesFound(peer) {
 }
 /** Once a second: what's going out, for the hub page. Throws when nothing has for a while. */
 async function watchLive(peer, sender, isCurrent) {
-  let before = null, lastSentAt = performance.now();
+  let before = null, lastSentAt = performance.now(), seconds30 = [];
   while (isCurrent()) {
     await wait(1000);
     if (!isCurrent()) return;
@@ -903,17 +992,32 @@ async function watchLive(peer, sender, isCurrent) {
                 limited: out.qualityLimitationReason || "none"};      // none | cpu | bandwidth
       if (S.lastErr.startsWith("live:")) S.lastErr = "";
       lastSentAt = now;
-      S.liveSlow = S.live.limited === "cpu" && S.live.fps < 25 ? S.liveSlow + 1 : 0;
+      const encoded = out.framesEncoded - before.out.framesEncoded;
+      if (encoded > 0) S.encodingMs = 1000 * (out.totalEncodeTime - before.out.totalEncodeTime) / encoded;
+      seconds30.push(S.live);
+      if (seconds30.length >= LIVE_LOG_S) { logLive(seconds30, out); seconds30 = []; }
+      S.liveSlow = S.encoder && S.live.limited !== "bandwidth" && S.live.fps < 25 ? S.liveSlow + 1 : 0;
       if (S.liveSlow >= LIVE_SLOW_S) liveFirst("the phone can't stream and record at once");
     } else if (now - lastSentAt > LIVE_LOST_MS) throw new Error("no video getting out");
     if (out) before = {out, at: now};
+    await keepKeysComing(sender);
   }
+}
+
+/** How LIVE went in these seconds, for finding out later why a phone struggled. */
+function logLive(seconds, out) {
+  const of = key => seconds.map(one => one[key]);
+  hublog({ev: "live_stats", fps_min: Math.min(...of("fps")), fps: Math.round(of("fps").reduce((a, b) => a + b) / seconds.length),
+          kbps_min: Math.min(...of("kbps")), kbps: Math.round(of("kbps").reduce((a, b) => a + b) / seconds.length),
+          slow_s: seconds.filter(one => one.limited === "cpu").length, wifi_s: seconds.filter(one => one.limited === "bandwidth").length,
+          encoding_ms: S.encodingMs && +S.encodingMs.toFixed(1), encoder: out.encoderImplementation, hardware: out.powerEfficientEncoder,
+          keys: out.keyFramesEncoded, kept: S.encoded, missing: S.missing, battery: S.battery && S.battery.level});
 }
 
 // ---------- the hub tells this page what to do
 async function pollHub() {
   if (S.state === "off" && !TRIPOD) return;      // the tripod page checks in from the start: the hub can see and name it
-  const st = {device: DEVICE, mode: TRIPOD ? "tripod" : "handheld", page: PAGE, state: S.state, take: S.take, part: S.part, frames: S.encoded, dropped: S.missing,
+  const st = {device: DEVICE, mode: TRIPOD ? "tripod" : "handheld", page: PAGE, code: CODE, state: S.state, take: S.take, part: S.part, frames: S.encoded, dropped: S.missing,
               queue: S.queue.length, uploaded: S.uploaded, battery: S.battery && Math.round(S.battery.level * 100),
               charging: S.battery ? S.battery.charging : null, rtt_ms: bestRtt() && Math.round(bestRtt()),
               visible: document.visibilityState, done_cmd: S.doneCmd, err: S.lastErr, exposure_locked: S.exposureLocked, model: S.model, live: S.live, on_air: S.onAir, sending: S.sending, leftovers_checked: S.leftoversChecked, storage_kept: S.storageKept, gave_up: S.gaveUp,
@@ -936,7 +1040,7 @@ async function pollHub() {
     if (j.snap && (S.state === "ready" || S.state === "live")) sendSnap().catch(e => hublog({ev: "snap_err", err: String(e)}));
     if (j.cmd && j.cmd.id !== S.doneCmd) {
       S.doneCmd = j.cmd.id;
-      if (j.cmd.action === "rec") { if (j.live !== true) stopLive(true); startRec(j.cmd.take_id, j.cmd.part); }
+      if (j.cmd.action === "rec") { if (j.live !== true) stopLive(true); startRec(j.cmd.take_id, j.cmd.part, j.live === true || S.onAir); }
       if (j.cmd.action === "stop") stopRec();
     } else if (j.live === true && !reopening) startLive();
     else if (j.live === false) stopLive();

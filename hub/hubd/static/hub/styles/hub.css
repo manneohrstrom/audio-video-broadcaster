@@ -226,6 +226,11 @@ code { font-size: 13px; color: var(--color-text-muted); }
 .take h3 { flex: 1 1 240px; min-width: 0; margin: 0; font-family: var(--font-display); font-size: clamp(26px, 3.2vw, 38px); font-weight: 700; font-synthesis: none; line-height: 1.1; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .take > header .take-facts { order: 1; flex-basis: 100%; display: grid; grid-template-columns: auto 1fr; gap: 4px; align-items: start; color: var(--color-text-muted); }
 .take-light { display: grid; place-items: center; width: 22px; height: 20px; margin-left: -6px; }
+.take-facts > :last-child { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 16px; }
+.storage-trail { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 7px; font-variant-numeric: tabular-nums; }
+.trail-place { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.trail-place.nothing, .trail-arrow { opacity: 0.45; }
+.trail-arrow { display: inline-flex; }
 .take-state { margin-left: auto; font-size: 13px; color: var(--color-text-muted); }
 .take .in-playlist { flex: none; width: 30px; height: 30px; }
 .take .in-playlist.lit { background: var(--color-good); color: #0d1a0b; }
@@ -245,6 +250,9 @@ code { font-size: 13px; color: var(--color-text-muted); }
 .sending-all .sending { display: flex; font-size: 15px; }
 .sending-all .sending .meter { flex: 1; height: 10px; border-radius: 5px; }
 .sending-all p { margin: 0; font-weight: 500; }
+.old-pages { display: flex; align-items: center; justify-content: space-between; gap: 6px 16px; padding: 12px 16px; border-radius: var(--radius); background: var(--color-panel); }
+.old-pages p { margin: 0; font-weight: 500; }
+.old-pages small { display: block; font-weight: 400; color: var(--color-text-muted); }
 .sending-list { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 6px 0 0; }
 .sending-list span { white-space: normal; }
 @keyframes lift { 0%, 100% { transform: translateY(1px); } 50% { transform: translateY(-2px); } }

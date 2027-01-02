@@ -85,6 +85,38 @@ class HubTest(unittest.TestCase):
         self.rig = FakeRig(self.cfg["nodes"])
         self.hub = hubd.Hub(self.cfg, nodes=self.rig, sleep=lambda s: None, mic=WorkingMic())
 
+    def test_a_camera_that_lives_stop_didnt_reach_is_asked_again(self):
+        self.hub.spawn = lambda fn, *args: fn(*args)
+        now = [5000.0]
+        self.hub.clock = lambda: now[0]
+        self.hub.live(True)
+        post, unreachable = self.rig.post, [True]
+
+        def lossy(n, path, *args, **more):
+            if (n, path) == ("cam3", "/live/stop") and unreachable[0]:
+                raise hubd.NodeError("cam3: no answer")
+            return post(n, path, *args, **more)
+        self.rig.post = lossy
+        self.assertIn("keeps asking", self.hub.live(False)["errors"]["cam3"])
+        self.assertTrue(self.hub.is_live())                     # it does still stream
+        self.hub.keep_live()
+        self.assertEqual(self.rig.st["cam3"]["mode"], "live")   # asked, in vain
+        unreachable[0] = False
+        self.hub.keep_live()                                    # not at every poll
+        self.assertEqual(self.rig.st["cam3"]["mode"], "live")
+        now[0] += self.hub.RESTOP_EVERY_S
+        self.hub.keep_live()
+        self.hub.poll_once()
+        self.assertEqual((self.rig.st["cam3"]["mode"], self.hub.is_live(), self.hub.stop_owed), ("idle", False, set()))
+
+    def test_live_again_forgets_a_stop_that_was_owed(self):
+        self.hub.spawn = lambda fn, *args: fn(*args)
+        self.hub.live(True)
+        self.hub.stop_owed = {"cam3"}
+        self.hub.live(True)
+        self.hub.keep_live()
+        self.assertEqual(self.rig.st["cam3"]["mode"], "live")
+
     def test_rec_stop_order_and_summary(self):
         t = self.hub.rec()
         self.assertEqual(t["server"], "cam1")

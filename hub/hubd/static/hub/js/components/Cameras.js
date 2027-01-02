@@ -13,7 +13,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { html } from "shared/html.js";
 import { Icon } from "shared/icons.js";
-import { focusDistance, focusParts, shownMode } from "../format.js";
+import { focusDistance, focusParts, isRecording, shownMode } from "../format.js";
 import { identifyPhone } from "../api.js";
 import { EditableName, Name, givenCameraName } from "../names.js";
 import { RoleButton } from "./CameraRole.js";
@@ -51,7 +51,7 @@ function drawLoupe(canvas, image) {
 
 /** The status light's colour for a Pi camera. */
 function ledColour(node, mode) {
-  return !node.online ? "off" : mode === "recording" ? "red" : mode.startsWith("live") ? "blue" : "green";
+  return !node.online ? "off" : isRecording(node) ? "red" : mode.startsWith("live") ? "blue" : "green";
 }
 
 /** One Pi camera: a tile in the grid; "adjust" opens its focus panel (same state, so the
@@ -210,7 +210,7 @@ function PhoneStill({ id, phone, shotRequest, names, roles, say, refreshStatus }
     <article class="camera-tile">
       <${Picture} still=${still} />
       <footer class="tile-bar">
-        <i class=${"led " + ((phone.status || {}).state === "live" ? "blue" : "green")} aria-hidden="true"></i>
+        <i class=${"led " + ({ recording: "red", live: "blue" }[(phone.status || {}).state] || "green")} aria-hidden="true"></i>
         <b><${EditableName} kind="cameras" id=${id} given=${givenCameraName(names, id)} fallback=${phone.label || id}
                             say=${say} onSaved=${refreshStatus} /></b>
         <span class="tile-note">${phone.mode === "tripod" ? "tripod phone" : "phone"}${still ? ` · automatic picture · ${still.info.age_s} s old` : ""}</span>

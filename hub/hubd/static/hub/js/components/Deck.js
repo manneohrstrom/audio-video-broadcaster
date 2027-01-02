@@ -2,7 +2,9 @@
 // one per camera and phone (tap it to see that device on the monitor), and how much fits.
 import { html } from "shared/html.js";
 import { Icon } from "shared/icons.js";
-import { hms, hoursMinutes, shownMode } from "../format.js";
+import { hms, hoursMinutes, isRecording, shownMode } from "../format.js";
+import { reloadPhone } from "../api.js";
+import { oldPages } from "../old-pages.js";
 import { SendingBar, sendingOf } from "./Sending.js";
 import { Name, cameraName, givenCameraName, nameWithId } from "../names.js";
 
@@ -49,7 +51,7 @@ function deviceLeds(status) {
   const nodes = Object.entries(status.nodes || {}).map(([id, node]) => {
     const mode = node.online ? shownMode((node.status || {}).mode) : "offline";
     const onAirTake = ((node.status || {}).take || {}).on_air;
-    const colour = !node.online ? "off" : mode === "recording" || onAirTake ? "red" : mode === "live" ? "blue"
+    const colour = !node.online ? "off" : isRecording(node) ? "red" : mode === "live" ? "blue"
       : (node.problems || []).length || node.slow ? "amber" : "green";
     return { id, label: cameraName(status.names, id), colour, says: !node.online ? "offline" : onAirTake ? "live and recording" : mode };
   });
@@ -71,7 +73,26 @@ function PhonesSending({ devices }) {
     <${SendingBar} percent=${percent} /></div>`;
 }
 
-export function Deck({ status, busy, act, openDialog, go }) {
+/** Phones with an older version of their page (user, 2027-01-02): the hub's own page may be newer than theirs. */
+function OldPages({ status, say, refreshStatus }) {
+  const old = oldPages(status.phones);
+  if (!old.length) return null;
+  const nameOf = ({ id }) => cameraName(status.names, id, status.phones[id].label);
+  const byHand = old.filter(phone => !phone.tripod), tripods = old.filter(phone => phone.tripod), free = tripods.filter(phone => phone.free);
+  async function refresh() {
+    const answers = await Promise.allSettled(free.map(phone => reloadPhone(phone.id)));
+    const failed = answers.find(answer => answer.status === "rejected");
+    say(failed ? failed.reason.message : `Refreshing ${free.map(nameOf).join(", ")}…`, !!failed);
+    refreshStatus();
+  }
+  return html`<div class="old-pages" role="status">
+    <p>${old.map(nameOf).join(", ")} ${old.length === 1 ? "has an older version of its page" : "have an older version of their page"}.
+      ${byHand.length > 0 && html` <small>Reload ${byHand.map(nameOf).join(", ")} on the phone itself, then start the camera.</small>`}</p>
+    ${tripods.length > 0 && html`<button class="key small" disabled=${!free.length} onClick=${refresh}
+        title=${free.length ? "Reload the page on the phone; its camera starts again by itself" : "Only between takes, once the phone has sent everything"}>refresh</button>`}</div>`;
+}
+
+export function Deck({ status, busy, act, openDialog, go, say, refreshStatus }) {
   if (!status) return html`<p class="empty">Warming up the valves…</p>`;
   const state = status.state;
   const live = status.live;
@@ -122,6 +143,7 @@ export function Deck({ status, busy, act, openDialog, go }) {
           </button>`)}
       </div>
       <${PhonesSending} devices=${devices} />
+      <${OldPages} status=${status} say=${say} refreshStatus=${refreshStatus} />
 
       <div class="readouts">
         <p class=${budgetWarn ? "warn" : ""} title=${status.budget && status.budget.per ? Object.entries(status.budget.per).map(([k, v]) => `${k}: ${hoursMinutes(v)}`).join("\n") : ""}>

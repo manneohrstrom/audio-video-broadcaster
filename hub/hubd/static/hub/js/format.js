@@ -61,6 +61,12 @@ export function when(unixSeconds) {
   return new Date(unixSeconds * 1000).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 }
 
+/** Is this Pi recording? In LIVE that is saved its mode stays "live", and its take says it's on air. */
+export function isRecording(node) {
+  const status = (node.online && node.status) || {};
+  return status.mode === "recording" || !!(status.take && status.take.on_air);
+}
+
 /** A camera's mode as the page shows it. "snapshot" is a still being taken (the cameras
  * view takes one every 5 s while it is open): the camera is idle, and the page
  * shows a small camera icon by its name instead of changing the text (user, 2026-11-17:
