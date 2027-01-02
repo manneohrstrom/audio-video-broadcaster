@@ -72,7 +72,8 @@ vec3 taped(vec2 at) {
 }
 
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
-const vec2 PX = vec2(1.0 / 1920.0, 1.0 / 1080.0);   // one 1080p pixel in uv
+// One 1080p pixel in uv. An upright picture (the screens' portrait format) is 1080 across.
+#define PX (size.x < size.y ? vec2(1.0 / 1080.0, 1.0 / 1920.0) : vec2(1.0 / 1920.0, 1.0 / 1080.0))
 
 // Average of 8 taps on a ring of radius (1080p pixels) around at.
 vec3 ring(vec2 at, float radius) {
@@ -113,7 +114,7 @@ void main() {
     vec3 halo = vec3(0.0);
     for (int i = 0; i < 12; i++) {
       float a = float(i) * 0.5236;
-      halo += graded(at + vec2(cos(a), sin(a)) * vec2(14.0 / size.x, 14.0 / size.y) * size.y / 540.0);
+      halo += graded(at + vec2(cos(a), sin(a)) * vec2(14.0 / size.x, 14.0 / size.y) * min(size.x, size.y) / 540.0);
     }
     halo = halo / 12.0 * 1.15;
     c = 1.0 - (1.0 - c) * (1.0 - halo * 0.75 * glow);
@@ -135,8 +136,8 @@ void main() {
   if (vhs > 0.0) {
     c *= 1.0 - vhs * 0.35 * step(0.5, fract(gl_FragCoord.y / 3.0));
   }
-  if (tube > 0.0) {                        // 270 lines, and a bar as wide as a third of the picture
-    c *= 1.0 - 0.15 * tube * (1.0 + sin(uv.y * 270.0 * 6.283185));
+  if (tube > 0.0) {                        // 270 lines (480 in an upright picture), and a bar as wide as a third of the picture
+    c *= 1.0 - 0.15 * tube * (1.0 + sin(uv.y * (size.x < size.y ? 480.0 : 270.0) * 6.283185));
     float down = fract(1.0 - uv.y - seconds * 0.15);
     c *= 1.0 - 0.18 * tube * smoothstep(0.0, 0.2, down) * (1.0 - smoothstep(0.2, 0.45, down));
   }
@@ -155,8 +156,8 @@ void main() {
     float bar = 2.0 * floor(1080.0 * (1.0 - 1.7778 / aspect) / 4.0 + 0.5) / 1080.0;
     if (uv.y < bar || uv.y > 1.0 - bar) c = vec3(0.0);
   }
-  if (tvframe > 0.0) {                     // a rounded box whose sides bulge a little; heights are -1..1
-    vec2 p = (uv - 0.5) * vec2(3.5556, 2.0);
+  if (tvframe > 0.0) {                     // a rounded box whose sides bulge a little; the short side is -1..1
+    vec2 p = ((size.x < size.y ? uv.yx : uv) - 0.5) * vec2(3.5556, 2.0);
     vec2 box = vec2(1.7778 - 0.4444 * tvframe, 1.0);
     p *= 1.0 + 0.04 * vec2(p.y * p.y, p.x * p.x / (box.x * box.x));
     float edge = length(max(abs(p) - box + 0.16, 0.0)) - 0.16;

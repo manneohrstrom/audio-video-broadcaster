@@ -14,6 +14,10 @@ export function programAt(state, hubTime, current = null) {
   return program && current && hubTime < since + delay ? current : program;
 }
 
+/** When the change to this camera was, or is, due on the hub's clock: the same for all of the feed's screens.
+ *  @param {any} state @param {string | null} camera */
+export function momentOf(state, camera) { return state.next?.camera === camera ? state.next.at : state.since || 0; }
+
 /** The camera behind the one that is shown, for the colour key: where that is dark, this one is seen.
  *  The hub names it (`state.behind`), for the camera it has on itself: between two turns a screen is
  *  a little ahead of the hub, or behind it.

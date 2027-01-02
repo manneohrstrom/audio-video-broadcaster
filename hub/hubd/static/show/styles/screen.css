@@ -5,9 +5,15 @@ html, body { height: 100%; margin: 0; background: #000; overflow: hidden; cursor
 #videos video.on { visibility: visible; }
 #videos video.front { z-index: 1; }
 #picture { z-index: 1; }
+/* A TV that stands upright: the canvas is upright too (program-painter.js), and turned to lie in the screen.
+   Without a canvas, the videos: turned, as high as the screen is wide, their sides cut off. */
+.portrait #picture, .portrait.plain #videos video { inset: auto; top: 50%; left: 50%; transform: translate(-50%, -50%) rotate(90deg); }
+.portrait #picture { width: 100vh; height: 100vw; }
+.portrait.plain #videos video { width: calc(100vw * 16 / 9); height: 100vw; }
 /* The logo on a black screen: before and after LIVE, and on no feed.
    The file is white; the opacity makes it a dark grey (user). */
 #logo { position: fixed; z-index: 1; top: 50%; left: 50%; width: 16.8%; transform: translate(-50%, -50%); opacity: 0; transition: opacity 0.4s; }
+.portrait #logo { transform: translate(-50%, -50%) rotate(90deg); }
 .dark #logo { opacity: 0.4; transition: opacity 1.2s; }
 /* No look chosen (or the graphics card gave up): the videos themselves instead of the canvas. */
 /* The canvas goes a moment later, when the videos are back in the page and have a picture. */

@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { ART_EFFECTS, fitOf, hasArt, spacingOf } from "../../static/show/js/art-effects.js";
+import { changesPicture } from "../../static/show/js/program.js";
+import { ART_EFFECTS, ArtEffects, PORTRAIT, fitOf, hasArt, meltSeconds, spacingOf } from "../../static/show/js/art-effects.js";
 
 test("the screens' own effects: their own names, and strengths a slider has", () => {
   const editors = JSON.parse(readFileSync(new URL("../../static/editor/looks.json", import.meta.url), "utf8")).effects.map(one => one.id);
@@ -30,4 +31,17 @@ test("the camera behind fills the picture, whatever its shape", () => {
   assert.equal(across, 1);
   assert.ok(Math.abs(down - 81 / 256) < 1e-9);
   assert.deepEqual(fitOf(32 / 9, 16 / 9), [0.5, 1]);
+});
+
+test("portrait format isn't drawn: the page turns the finished picture", () => {
+  assert.equal(hasArt({ [PORTRAIT.id]: PORTRAIT.default_strength }), false);
+  assert.equal(changesPicture({ filter: {}, strength: 1, effects: { portrait: 1 } }), true);       // on the canvas, which is what is turned
+});
+
+test("melt: at every other cut, and never before there is a picture to melt", () => {
+  const art = { times: [], meltFull: false, meltRests: false, meltAt: null }, cut = () => { art.meltAt = null; ArtEffects.prototype.cut.call(art); return art.meltAt !== null; };
+  assert.equal(cut(), false);
+  art.meltFull = true;
+  assert.deepEqual([cut(), cut(), cut(), cut()], [true, false, true, false]);
+  assert.ok(meltSeconds(0.5) >= 4 && meltSeconds(1) > meltSeconds(0.5));
 });

@@ -7,8 +7,9 @@
 // With one it draws on the canvas: a light one with the <video>s out of the page, or one over them,
 // whichever the device can do (device.js).
 import { LookRenderer } from "/editor/js/look/look-renderer.js";
-import { ArtEffects, hasArt } from "./art-effects.js";
+import { ArtEffects, hasArt, replacesDissolve } from "./art-effects.js";
 import { DrawingSize } from "./drawing-size.js";
+import { placeOf, upright } from "./fit-picture.js";
 import { changesPicture } from "./program.js";
 
 export const DISSOLVE_MS = 600;
@@ -33,6 +34,7 @@ export class ProgramPainter {
     this.behindAmount = 0;            // how far that one is faded in, 0 to 1
     this.painted = 0;                 // pictures drawn on the canvas so far
     this.drawing = new DrawingSize();
+    this.portrait = false;            // for a TV that stands upright: the canvas is upright, and the page turns it
     this.plain = true;                // the page shows the <video>s, not the canvas
     this.changedAt = -Infinity;
     this.blackness = 1;               // starts black
@@ -50,7 +52,8 @@ export class ProgramPainter {
     canvas.addEventListener("webglcontextrestored", () => { this.renderer = new LookRenderer(canvas); });
   }
 
-  /** Call on every animation frame. show: { program, dissolve, black, look, behindOf }
+  /** Call on every animation frame. show: { program, moment, dissolve, black, look, behindOf }
+   *  moment: of the change to this camera, on the hub's clock
    *  behindOf: the camera to have behind this one (program.js, cameraBehind) */
   paint(show, now) {
     const passed = this.lastCall === null ? 0 : now - this.lastCall;
@@ -58,15 +61,16 @@ export class ProgramPainter {
     this.fade(show.black || !this.showing, passed);
     let cut = false;
     if (show.program !== this.showing && ready(this.videoOf(show.program))) {
-      this.leaving = show.dissolve && this.blackness < 1 ? this.showing : null;
+      this.leaving = show.dissolve && !replacesDissolve(show.look.effects) && this.blackness < 1 ? this.showing : null;
       this.showing = show.program;
       this.changedAt = now;
       this.freshFrame = true;
       cut = !this.leaving;
-      if (cut && this.art) this.art.cut();
+      if (cut && this.art) this.art.cut(show.moment);
     }
     this.putBehind(this.art !== false && show.behindOf ? show.behindOf(this.showing) : null, cut, passed);
-    const video = this.videoOf(this.showing);
+    const video = this.videoOf(this.showing), portrait = show.look.effects.portrait > 0;
+    if (this.plain || this.blackness === 1) this.portrait = portrait;       // otherwise with the next picture
     if (!ready(video)) return;          // the last picture stays
     this.watch(video);
     this.progress = this.leaving ? Math.min(1, (now - this.changedAt) / DISSOLVE_MS) : 1;
@@ -90,7 +94,8 @@ export class ProgramPainter {
       this.renderer.setLook({}, adjustments, filter, strength, effects.colorpop || 0);
       this.chosen = chosen;
     }
-    this.resize(this.drawing.size);
+    this.portrait = portrait;
+    this.resize(this.size);
     this.renderer.render(this.withArt(this.picture(video, this.progress), effects, now / 1000), effects, now / 1000);
     this.painted++;
     this.plain = false;
@@ -101,7 +106,7 @@ export class ProgramPainter {
     if (!hasArt(effects) || this.art === false) return picture;
     try {
       this.art ||= new ArtEffects(this.renderer.gl);
-      return this.art.draw(picture, effects, seconds, this.drawing.size, this.pictureBehind());
+      return this.art.draw(picture, effects, seconds, this.size, this.pictureBehind());
     } catch (error) {
       console.warn("no art effects:", error);
       this.art = false;
@@ -124,6 +129,9 @@ export class ProgramPainter {
     return ready(video) ? { picture: video, shape: video.videoWidth / video.videoHeight, amount: this.behindAmount } : null;
   }
 
+  /** Of the canvas: as large as the device can draw it. */
+  get size() { return this.portrait ? upright(this.drawing.size) : this.drawing.size; }
+
   /** Resizing clears a canvas, so only just before it is drawn again. */
   resize({ width, height }) {
     for (const canvas of [this.canvas, this.mix]) if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height });
@@ -136,12 +144,15 @@ export class ProgramPainter {
     this.mixer.globalAlpha = 1;
     this.mixer.fillRect(0, 0, this.mix.width, this.mix.height);
     if (ready(from)) {
-      drawWhole(this.mixer, from);
+      this.draw(from);
       this.mixer.globalAlpha = progress;
     }
-    drawWhole(this.mixer, video);
+    this.draw(video);
     return this.mix;
   }
+
+  /** In landscape the whole picture, black around a phone's that is held upright; in portrait its middle. */
+  draw(video) { this.mixer.drawImage(video, ...placeOf({ width: video.videoWidth, height: video.videoHeight }, this.mix, this.portrait)); }
 
   fade(toBlack, passed) {
     const step = passed / BLACK_FADE_MS;
@@ -167,11 +178,3 @@ export class ProgramPainter {
 export function ready(video) { return !!video && video.readyState >= 2 && video.videoWidth > 0; }
 
 function fills(video, { width, height }) { return Math.abs(video.videoWidth / video.videoHeight - width / height) < 0.01; }
-
-/** The whole picture, centred, black around it when it isn't 16:9 (a phone held upright). */
-function drawWhole(context, video) {
-  const { width: across, height: down } = context.canvas;
-  const scale = Math.min(across / video.videoWidth, down / video.videoHeight);
-  const width = video.videoWidth * scale, height = video.videoHeight * scale;
-  context.drawImage(video, (across - width) / 2, (down - height) / 2, width, height);
-}

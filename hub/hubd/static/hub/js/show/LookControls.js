@@ -21,16 +21,18 @@ export function LookControls({ store }) {
         ${changed && html`<button class="link" onClick=${() => store.setLook({ filter: "normal", strength: 1, effects: {} })}>clear</button>`}
       </div>
       ${filter !== "normal" && chosen && html`<${Strength} name=${chosen.name} value=${strength} onChange=${value => store.setLook({ strength: value })} />`}
-      ${liveEffects.filter(effect => effects[effect.id] != null).map(effect => html`
+      ${liveEffects.filter(effect => effects[effect.id] != null && !effect.on_or_off).map(effect => html`
         <${Strength} key=${effect.id} name=${effect.name} value=${effects[effect.id]}
                      onChange=${value => store.setLook({ effects: { ...store.state.look.effects, [effect.id]: value } })} />`)}
       ${store.looksDiffer && html`<button class="link" onClick=${() => store.lookOnAllFeeds()}>use this look on all feeds</button>`}
       ${store.looks && html`
         <div class="look-effects">${liveEffects.filter(effect => !effect.screens_only).map(button)}</div>
         <p class="look-group">art, for the screens only</p>
-        <div class="look-effects">${liveEffects.filter(effect => effect.screens_only && !effect.needs_movement).map(button)}</div>
+        <div class="look-effects">${liveEffects.filter(effect => effect.screens_only && !effect.needs_movement && !effect.at_cuts).map(button)}</div>
         <p class="look-group">art that needs movement: the small pictures don't show it</p>
-        <div class="look-effects">${liveEffects.filter(effect => effect.needs_movement).map(button)}</div>
+        <div class="look-effects">${liveEffects.filter(effect => effect.needs_movement && !effect.at_cuts).map(button)}</div>
+        <p class="look-group">at a change of camera: the small pictures don't show it</p>
+        <div class="look-effects">${liveEffects.filter(effect => effect.at_cuts).map(button)}</div>
         <${FilterTiles} store=${store} />`}
     </section>`;
 }

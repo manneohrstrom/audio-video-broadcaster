@@ -4,7 +4,7 @@
 import { CameraStream } from "./camera-stream.js";
 import { ProgramPainter } from "./program-painter.js";
 import { followShow } from "./follow-show.js";
-import { cameraBehind, camerasNeeded, programAt } from "./program.js";
+import { cameraBehind, camerasNeeded, momentOf, programAt } from "./program.js";
 import { loadLooks, lookToPaint } from "./looks.js";
 import { keepAwake } from "./keep-awake.js";
 import { deviceName, drawsWithoutVideos } from "./device.js";
@@ -93,13 +93,14 @@ function paint(now) {
   const hubTime = clock.time(performance.now() / 1000);
   const current = cameras.get(painter.showing)?.video ? painter.showing : null;
   const program = programAt(state, hubTime, current);
-  painter.paint({ program, dissolve: state.dissolve, black: !program, look: lookToPaint(looks, state.look),
+  painter.paint({ program, moment: momentOf(state, program), dissolve: state.dissolve, black: !program, look: lookToPaint(looks, state.look),
                   behindOf: showing => cameraBehind(state, showing, painter.behind) }, now);
   // After LIVE nothing is on, and the last camera mustn't be asked for again and again.
   const needed = camerasNeeded(state, hubTime, current, program ? [painter.showing, painter.leaving, painter.behind] : []);
   for (const id of needed) if (!cameras.has(id)) connect(id);
   for (const id of [...cameras.keys()]) if (!needed.has(id)) disconnect(id);
   showVideos();
+  document.body.classList.toggle("portrait", painter.portrait);
   document.body.classList.toggle("dark", painter.blackness === 1);          // the logo, once the picture is gone
 }
 requestAnimationFrame(paint);
@@ -108,7 +109,7 @@ setInterval(() => { for (const { stream } of cameras.values()) stream.check().ca
 const getLooks = () => loadLooks().then(loaded => { looks = loaded; }, () => setTimeout(getLooks, LOOKS_RETRY_MS));
 getLooks();
 keepAwake();
-reportEvery(2000, id, () => ({ camera: painter.blackness < 1 ? painter.showing : null, painted: painter.plain ? null : painter.painted, height: painter.plain ? null : painter.canvas.height,
+reportEvery(2000, id, () => ({ camera: painter.blackness < 1 ? painter.showing : null, painted: painter.plain ? null : painter.painted, height: painter.plain ? null : painter.drawing.size.height,
                                      streams: [...cameras].map(([id, { stream }]) => ({ id, stats: stream.stats })) }));
 
 document.addEventListener("click", () => {
