@@ -55,7 +55,7 @@ import checkpoint_files  # noqa: E402
 import notify  # noqa: E402
 import notices  # noqa: E402
 
-VERSION = "0.57.0"
+VERSION = "0.58.0"
 FPS = 30
 TIMESCALE = 90000            # mov track and movie timescale for rewrapped (real-timing) files
 TIME_TOLERANCE_MS = 1.0      # rewrap verify: each frame's time against the manifest (spike E1)
@@ -71,6 +71,10 @@ STEP_OVERHEAD_S = 2.0
 # take whose end was lost in a camera reboot failed verify over and over).
 GIVE_UP_AFTER = 3
 GIVE_UP_STEPS = ("conformed", "verified")
+# A camera whose copy failed is tried again after these waits, one after another, for as long as
+# another camera of the take is still being copied. After the last one it waits for the next round,
+# so that cameras which are off can't keep each other trying and hold up the rest of the take.
+PULL_RETRY_WAITS_S = (5, 10, 20, 40, 60, 60, 60, 60)
 
 
 RSYNC_TEMP_RE = re.compile(r"^\.(.+)\.[A-Za-z0-9]{6}$")    # ".video.h264.zEmXtj" -> "video.h264"
@@ -2632,29 +2636,68 @@ class Ingest:
             pass
 
     # -- one take
+    def pull_together(self, take_id, cams):
+        """Pull every camera in parallel (Wi-Fi airtime is the limit, S3).
+
+        A failure is logged and shown at once, and that camera is tried again while others are
+        still being copied. Returns {camera: error} for those that didn't make it; raises Paused
+        if the copying had to stop.
+        """
+        errors = {}
+        copying = set(cams)                 # being copied now, not waiting to try again
+
+        def pull(cam):
+            waits = iter(PULL_RETRY_WAITS_S)
+            while True:
+                try:
+                    if "pulled" not in self.cam_state(take_id, cam)["done"]:
+                        self.begin(take_id, cam, "pulled")
+                        self.pull(take_id, cam)
+                    errors.pop(cam, None)
+                    return
+                except Paused as e:
+                    errors[cam] = e
+                    return
+                except Exception as e:  # noqa: BLE001 - shown, and tried again
+                    errors[cam] = e
+                    self.pull_failed(take_id, cam, e)
+                finally:
+                    copying.discard(cam)
+                wait_s = next(waits, None)
+                if wait_s is None or not self.wait_while(lambda: copying, wait_s):
+                    return
+                copying.add(cam)
+        threads = [threading.Thread(target=pull, args=(cam,)) for cam in cams]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        if any(isinstance(e, Paused) for e in errors.values()):
+            raise Paused()
+        return errors
+
+    def pull_failed(self, take_id, cam, error):
+        """Log a failed copy and show it on the hub page."""
+        sys.stderr.write("%s %s: copy failed: %s\n" % (take_id, cam, error))
+        self.cam_state(take_id, cam).update(error="pull: %s" % error, step=None, progress=None)
+        self.save()
+
+    @staticmethod
+    def wait_while(condition, seconds, poll=0.5):
+        """Wait, but only while the condition holds. True if it held to the end."""
+        end = time.monotonic() + seconds
+        while condition():
+            left = end - time.monotonic()
+            if left <= 0:
+                return True
+            time.sleep(min(poll, left))
+        return False
+
     def ingest_take(self, take_id, cams):
         """Do every step for the take's cameras: pull together, then one camera after another."""
         todo = [c for c in sorted(cams) if "marked" not in self.cam_state(take_id, c)["done"]]
         self.save(current=take_id)
-        # Pull every camera in parallel (Wi-Fi airtime is the limit, S3).
-        errs = {}
-
-        def pull(c):
-            try:
-                if "pulled" not in self.cam_state(take_id, c)["done"]:
-                    self.begin(take_id, c, "pulled")
-                    self.pull(take_id, c)
-            except Exception as e:  # noqa: BLE001
-                errs[c] = e
-        ts = [threading.Thread(target=pull, args=(c,)) for c in todo]
-        for t in ts:
-            t.start()
-        for t in ts:
-            t.join()
-        if any(isinstance(e, Paused) for e in errs.values()):
-            raise Paused()
-        for c, e in errs.items():
-            self.cam_state(take_id, c).update(error="pull: %s" % e, step=None, progress=None)
+        errs = self.pull_together(take_id, todo)
         for c in todo:                      # a phone's manifest is complete once its pieces are joined
             src = self.phone_src(take_id, c)
             if src and c not in errs:

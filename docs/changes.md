@@ -8,6 +8,9 @@ The detailed session log up to 2026-12-31, and the plans and test reports from b
 
 ## January 2027
 
+### 2027-01-02
+- **A failed copy from a camera is shown and logged at once, and tried again** while the other cameras are still being copied. Before, it stood at 0 % without a word until they had all finished: the piano desk camera waited nine minutes that way. Why its first connection failed isn't known; the log will say next time. Not yet seen with a real failure.
+
 ### 2027-01-01
 - **Nine art effects for the screens,** after the video art of the 1970s: colour lag, feedback tunnel, movement paint, slit scan, solarise, liquid light, raster lines, kaleidoscope and colour key. They go under the editor's filters and effects, so a tunnel can be inside the old TV. Not in the editor or the finished videos, which are drawn by another program. With the colour key a screen fetches a second camera all the time; the hub names it. Smooth on a Mac. A Samsung TV draws 25 of 30 pictures a second at 540 lines, which looks fine; not tried on a stick.
 - **A slow screen tries a smaller picture again when the effects change.** It also tries every size before it decides. It used to give up for good when the first step hadn't helped enough: the Samsung TV was stuck at full size with 11 to 13 pictures a second.

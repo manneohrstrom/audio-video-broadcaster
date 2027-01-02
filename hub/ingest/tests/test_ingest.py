@@ -353,6 +353,76 @@ class IngestTest(Base):
         self.assertEqual(self.ing.tick(), "ingested")
         self.assertEqual(order, ["video", take2])
 
+    def copies_that_fail(self, failures, others_wait_for):
+        """cam1's copy fails `failures` times; cam2's lasts until others_wait_for() is true."""
+        for cam in ("cam1", "cam2"):
+            self.rig.add_take(cam)
+        run, tries = self.runner.run, []
+
+        def copy(cmd, **kw):
+            if cmd[0] == "rsync" and cmd[-2].startswith("cam1."):
+                tries.append(dict(self.ing.cam_state(TAKE, "cam1")))
+                if len(tries) <= failures:
+                    raise RuntimeError("rsync failed (255): no route to host")
+            elif cmd[0] == "rsync":
+                end = time.monotonic() + 10
+                while not others_wait_for() and time.monotonic() < end:
+                    time.sleep(0.005)
+                self.assertTrue(others_wait_for())
+            return run(cmd, **kw)
+        self.runner.run = copy
+        self.command("start")
+        return tries
+
+    def test_a_failed_copy_is_shown_at_once_and_tried_again_while_others_copy(self):
+        shown = []
+        failed = self.ing.pull_failed
+
+        def note(take_id, cam, error):
+            failed(take_id, cam, error)
+            with open(os.path.join(self.ing.cfg["state_dir"], "state.json")) as f:
+                shown.append(json.load(f)["takes"][take_id][cam]["error"])
+        self.ing.pull_failed = note
+        self.copies_that_fail(2, lambda: "pulled" in self.ing.cam_state(TAKE, "cam1")["done"])
+        with mock.patch.object(ingest, "PULL_RETRY_WAITS_S", (0.01, 0.01, 0.01)):
+            self.assertEqual(self.ing.tick(), "ingested")
+        self.assertEqual(shown, ["pull: rsync failed (255): no route to host"] * 2)
+        self.assertTrue(self.ing.state["takes"][TAKE]["complete"])
+        self.assertIsNone(self.ing.cam_state(TAKE, "cam1")["error"])
+
+    def test_a_failed_copy_isnt_waited_for_once_the_others_are_copied(self):
+        tries = self.copies_that_fail(99, lambda: self.ing.cam_state(TAKE, "cam1").get("error"))
+        start = time.monotonic()
+        with mock.patch.object(ingest, "PULL_RETRY_WAITS_S", (60,)):
+            self.ing.tick()
+        self.assertLess(time.monotonic() - start, 10)
+        self.assertEqual(len(tries), 1)
+        self.assertIn("no route to host", self.ing.cam_state(TAKE, "cam1")["error"])
+        self.assertIn("marked", self.ing.cam_state(TAKE, "cam2")["done"])
+
+    def test_a_copy_that_keeps_failing_is_left_for_the_next_round(self):
+        tries = self.copies_that_fail(99, lambda: len(tries) == 3)
+        with mock.patch.object(ingest, "PULL_RETRY_WAITS_S", (0.01, 0.01)):
+            self.ing.tick()
+        self.assertEqual(len(tries), 3)
+        self.assertIn("marked", self.ing.cam_state(TAKE, "cam2")["done"])
+
+    def test_rec_while_a_failed_copy_waits_stops_the_round(self):
+        tries = self.copies_that_fail(99, lambda: self.ing.cam_state(TAKE, "cam1").get("error"))
+        run = self.runner.run
+
+        def rec_comes(cmd, **kw):
+            if cmd[0] == "rsync" and cmd[-2].startswith("cam2."):
+                while not tries or not self.ing.cam_state(TAKE, "cam1").get("error"):
+                    time.sleep(0.005)
+                self.rig.busy = True
+                raise ingest.Paused()
+            return run(cmd, **kw)
+        self.runner.run = rec_comes
+        with mock.patch.object(ingest, "PULL_RETRY_WAITS_S", (60,)):
+            self.assertEqual(self.ing.tick(), "paused")
+        self.assertEqual(len(tries), 1)
+
     def test_a_youtube_video_waiting_for_its_take_goes_before_the_next_take(self):
         take2 = "20261116-110000"
         for take in (TAKE, take2):

@@ -74,6 +74,7 @@ After 30 quiet minutes, or on **ingest now**, the hub collects each take. For ea
 
 - **Copied, not re-encoded** (`-c copy`). The older way, re-encoding onto an exact 30 fps grid, is still there as `video_timing: conform`.
 - **It stops the moment you press REC or LIVE**, and picks up where it was.
+- **A copy from a camera that fails is shown at once,** and tried again while the other cameras are still being copied, else in the next round.
 - **A camera deletes its copy as soon as the hub has verified its own on the drive.** Until then it keeps it.
 - **Rough sections:** any 2 seconds missing 3 frames or more are marked, so an edit can avoid them.
 - A step that fails three times in a row is given up on and shown, and the recording stays on the camera.
